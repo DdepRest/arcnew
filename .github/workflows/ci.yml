@@ -1,0 +1,141 @@
+name: CI Gate
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Lint, Architecture, Test & Build Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type Check (TypeScript)
+        run: npm run lint
+
+      - name: Strict Type Check (Shared Contracts & Hardened Modules)
+        run: npm run lint:strict
+
+      - name: Static Vue / TS / IPC Boundary Checks
+        run: npm run check-boundaries
+
+      - name: File Size Guard (AGENTS.md limits)
+        run: npm run check-sizes
+
+      - name: Visual Constitution Latch (A.R.C. design tokens)
+        run: npm run check-visual-constitution
+
+      - name: Run Vitest Unit Tests
+        run: npm test
+
+      - name: Build Electron & Renderer bundles
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+          ARC_REQUIRE_BUILD_COMMIT: 'true'
+        run: npm run build
+
+      - name: Generate CycloneDX 1.5 SBOM
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: npm run generate:sbom
+
+  package-win:
+    name: Package Windows x64 (NSIS & Portable)
+    needs: validate
+    runs-on: windows-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Print Toolchain Versions
+        shell: pwsh
+        run: |
+          Write-Host "Node: $(node -v)"
+          Write-Host "npm: $(npm -v)"
+          Write-Host "Electron: $(node -p "require('./node_modules/electron/package.json').version")"
+          Write-Host "electron-builder: $(npx --no-install electron-builder --version)"
+
+      - name: Type Check (TypeScript)
+        run: npm run lint
+
+      - name: Strict Type Check (Shared Contracts & Hardened Modules)
+        run: npm run lint:strict
+
+      - name: Static Vue / TS / IPC Boundary Checks
+        run: npm run check-boundaries
+
+      - name: Run Vitest Unit Tests on Windows
+        run: npm test
+
+      - name: Run Windows Artifact Verifier Self-Tests
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-win-artifacts.ps1 -SelfTest
+
+      - name: Clean Previous Dist Directory
+        shell: pwsh
+        run: |
+          if (Test-Path -Path "dist") {
+            Remove-Item -Path "dist" -Recurse -Force
+          }
+
+      - name: Build & Package Windows x64 Installer
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+          ARC_REQUIRE_BUILD_COMMIT: 'true'
+        run: npm run pack:win
+
+      - name: Run Windows Soak Harness Self-Test
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 -SelfTest
+
+      - name: Verify Artifacts & Generate SHA-256 Checksums
+        id: verify
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-win-artifacts.ps1
+
+      - name: Generate CycloneDX 1.5 SBOM
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: npm run generate:sbom
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: arc-windows-x64-${{ github.sha }}
+          path: |
+            ${{ steps.verify.outputs.nsis_path }}
+            ${{ steps.verify.outputs.portable_path }}
+            ${{ steps.verify.outputs.nsis_blockmap_path }}
+            dist/SHA256SUMS.txt
+            dist/ARTIFACT_VERIFICATION.json
+            dist/sbom-cyclonedx.json
+          if-no-files-found: error
+          retention-days: 14

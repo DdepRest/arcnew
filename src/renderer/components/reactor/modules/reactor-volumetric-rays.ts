@@ -1,0 +1,112 @@
+import * as THREE from 'three';
+
+export interface VolumetricRaysUpdateParams {
+  enabled: boolean;
+  color: THREE.Color;
+  intensity: number;
+  time: number;
+  midLevel: number;
+}
+
+const VOLUMETRIC_RAYS_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
+  varying vec3 vNormalView;
+
+  void main() {
+    vLocalPos = position;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mvPosition.xyz);
+    vNormalView = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const VOLUMETRIC_RAYS_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uIntensity;
+  uniform float uTime;
+  uniform float uMidLevel;
+
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
+  varying vec3 vNormalView;
+
+  void main() {
+    float r = length(vLocalPos.xy);
+
+    // Protect central A / R / C emblem readability: attenuate inner disc r < 0.48
+    // and fade smoothly toward the outer chamber aperture rim r = 1.16
+    float innerClear = smoothstep(0.24, 0.58, r);
+    float outerFade = 1.0 - smoothstep(0.74, 1.16, r);
+    float radialBand = innerClear * outerFade;
+
+    // 6-blade aperture light shafts aligned with the mechanical iris geometry
+    float theta = atan(vLocalPos.y, vLocalPos.x);
+    float shaftPrimary = 0.5 + 0.5 * cos(theta * 6.0 - uTime * 0.28);
+    float shaftSecondary = 0.5 + 0.5 * sin(theta * 3.0 + uTime * 0.18);
+    float shaftPattern = mix(0.42, 1.0, pow(shaftPrimary, 1.45) * 0.72 + shaftSecondary * 0.28);
+
+    // Depth fade along Z (-0.32 at plasma well to +0.16 below optic glass)
+    float zNorm = clamp((vLocalPos.z + 0.32) / 0.48, 0.0, 1.0);
+    float depthFade = (1.0 - zNorm * 0.55) * smoothstep(0.0, 0.22, zNorm);
+
+    float viewFacing = 0.55 + 0.45 * abs(dot(vNormalView, vViewDir));
+    float energy = radialBand * shaftPattern * depthFade * viewFacing * uIntensity * (1.0 + uMidLevel * 0.38);
+
+    vec3 warmCoreTint = mix(uColor, vec3(1.0, 0.58, 0.26), 0.24);
+    gl_FragColor = vec4(warmCoreTint * energy, clamp(energy * 0.65, 0.0, 0.58));
+  }
+`;
+
+/**
+ * Builds the localized 3D aperture light-scattering cone (`arc-core-volumetric-rays`).
+ * Positioned at z = -0.32..+0.16 (strictly behind the optic glass z = 0.34 and A.R.C. emblem z = 0.38).
+ * Controlled by `GraphicsConfig.volumetricRays` (active in Cinematic / Showcase, zero cost when hidden).
+ */
+export function createCoreVolumetricRays(initialColorHex: number): THREE.Mesh {
+  const geo = new THREE.CylinderGeometry(1.14, 0.44, 0.48, 36, 1, true);
+  geo.rotateX(Math.PI / 2);
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(initialColorHex) },
+      uIntensity: { value: 0.0 },
+      uTime: { value: 0.0 },
+      uMidLevel: { value: 0.0 },
+    },
+    vertexShader: VOLUMETRIC_RAYS_VERTEX_SHADER,
+    fragmentShader: VOLUMETRIC_RAYS_FRAGMENT_SHADER,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'arc-core-volumetric-rays';
+  mesh.position.set(0, 0, -0.08);
+  mesh.renderOrder = 5;
+  mesh.visible = false;
+  return mesh;
+}
+
+export function updateCoreVolumetricRays(
+  mesh: THREE.Mesh | null,
+  params: VolumetricRaysUpdateParams
+): void {
+  if (!mesh) return;
+  const shouldShow = params.enabled && params.intensity > 0.005;
+  if (mesh.visible !== shouldShow) {
+    mesh.visible = shouldShow;
+  }
+  if (!shouldShow) return;
+
+  const mat = mesh.material as THREE.ShaderMaterial;
+  if (mat && mat.uniforms) {
+    mat.uniforms.uColor.value.copy(params.color);
+    mat.uniforms.uIntensity.value = Math.max(0.0, Math.min(1.35, params.intensity));
+    mat.uniforms.uTime.value = params.time;
+    mat.uniforms.uMidLevel.value = Math.max(0.0, Math.min(1.0, params.midLevel));
+  }
+}
