@@ -66,6 +66,11 @@ jobs:
           npm run check-boundaries
           npm run check-visual-constitution
 
+      - name: Provision Electron Runtime & Native SQLite ABI (better-sqlite3)
+        run: |
+          node node_modules/electron/install.js
+          npm run rebuild:electron
+
       - name: Run Dual-ABI Unit Test Suite
         run: npm run test
 

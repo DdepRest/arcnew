@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * A.R.C. — ARC-072.1 Dual-ABI Vitest Runner
+ * A.R.C. — ARC-072.1 / ARC-078.2 Dual-ABI Vitest Runner
  *
  * Executes Vitest inside the installed Electron binary with ELECTRON_RUN_AS_NODE=1
- * so that native modules compiled for Electron ABI 132 (e.g. better-sqlite3 on Windows)
+ * so that native modules compiled for the dynamically resolved Electron ABI (e.g. better-sqlite3)
  * load natively without overwriting node_modules/better-sqlite3/build/Release/better_sqlite3.node.
  *
  * Includes a bounded-timeout pre-flight check (8000ms) with 4 deterministic failure codes:
  *   41 - GATE_TIMEOUT (Electron process hung / GUI mode opened instead of runAsNode)
  *   42 - RUN_AS_NODE_DISABLED (Electron exited without executing -e script in Node mode)
- *   43 - ABI_MISMATCH (process.versions.modules !== EXPECTED_ELECTRON_ABI)
+ *   43 - ABI_MISMATCH (process.versions.modules !== expectedElectronAbi)
  *   44 - NATIVE_MODULE_LOAD_FAILED (ABI matched, but better-sqlite3 failed to load/query)
  *
  * In headless Linux containers where Electron's shared GUI libraries (e.g. libgtk-3.so.0)
@@ -19,9 +19,47 @@
 
 const cp = require('child_process');
 const fs = require('fs');
+const path = require('path');
+const { resolveElectronTargetInfo } = require('./postinstall-check.js');
 
-const EXPECTED_ELECTRON_ABI = process.env.ARC_EXPECTED_ELECTRON_ABI || '132';
 const PREFLIGHT_TIMEOUT_MS = Number(process.env.ARC_VITEST_PREFLIGHT_TIMEOUT_MS) || 8000;
+
+function resolveExpectedElectronAbi(options = {}) {
+  const env = options.env || process.env;
+  if (env.ARC_EXPECTED_ELECTRON_ABI && String(env.ARC_EXPECTED_ELECTRON_ABI).trim()) {
+    return {
+      ok: true,
+      expectedAbi: String(env.ARC_EXPECTED_ELECTRON_ABI).trim(),
+      electronVersion: null,
+      source: 'env-override',
+      error: null
+    };
+  }
+
+  const targetInfo = resolveElectronTargetInfo({
+    rootDir: options.rootDir || path.resolve(__dirname, '..'),
+    fs: options.fs || fs,
+    getAbi: options.getAbi
+  });
+
+  if (!targetInfo.ok) {
+    return {
+      ok: false,
+      expectedAbi: null,
+      electronVersion: targetInfo.electronVersion,
+      source: 'node-abi',
+      error: targetInfo.error
+    };
+  }
+
+  return {
+    ok: true,
+    expectedAbi: targetInfo.expectedAbi,
+    electronVersion: targetInfo.electronVersion,
+    source: 'node-abi',
+    error: null
+  };
+}
 
 function terminateTimedOutProcess(pid) {
   if (!pid) return;
@@ -64,7 +102,6 @@ function canSystemNodeLoadSqlite() {
 }
 
 function resolveVitestEntry() {
-  const path = require('path');
   const candidate = path.resolve(__dirname, '..', 'node_modules', 'vitest', 'vitest.mjs');
   if (fs.existsSync(candidate)) {
     return candidate;
@@ -81,6 +118,13 @@ function resolveVitestEntry() {
 }
 
 function runElectronPreflight(electronBin, requireElectron) {
+  const abiInfo = resolveExpectedElectronAbi();
+  if (!abiInfo.ok) {
+    console.error(`[ARC-072.1 FAIL][43 ABI_MISMATCH] ${abiInfo.error}`);
+    process.exit(43);
+  }
+  const expectedElectronAbi = abiInfo.expectedAbi;
+
   const childScript = [
     'const out = {',
     '  arcGateMarker: "RUN_AS_NODE_OK",',
@@ -160,16 +204,16 @@ function runElectronPreflight(electronBin, requireElectron) {
     process.exit(42);
   }
 
-  if (String(parsed.modules) !== String(EXPECTED_ELECTRON_ABI)) {
+  if (String(parsed.modules) !== String(expectedElectronAbi)) {
     console.error(
-      `[ARC-072.1 FAIL][43 ABI_MISMATCH] Expected Electron runtime ABI ${EXPECTED_ELECTRON_ABI}, got ${parsed.modules} (node ${parsed.node}, electron ${parsed.electron}).`
+      `[ARC-072.1 FAIL][43 ABI_MISMATCH] Expected Electron runtime ABI ${expectedElectronAbi}, got ${parsed.modules} (node ${parsed.node}, electron ${parsed.electron}).`
     );
     process.exit(43);
   }
 
   if (!parsed.sqliteOk) {
     console.error(
-      `[ARC-072.1 FAIL][44 NATIVE_MODULE_LOAD_FAILED] Electron ABI ${parsed.modules} confirmed, but better-sqlite3 failed to load/query. Run "npm run postinstall-check" to restore the Electron ABI binary.`,
+      `[ARC-072.1 FAIL][44 NATIVE_MODULE_LOAD_FAILED] Electron ABI ${parsed.modules} confirmed, but better-sqlite3 failed to load/query. Run "npm run rebuild:electron" to restore the Electron ABI binary.`,
       parsed.sqliteErr
     );
     process.exit(44);
@@ -250,4 +294,14 @@ function main() {
   process.exit(result.status ?? 1);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  resolveExpectedElectronAbi,
+  resolveElectronBinary,
+  canSystemNodeLoadSqlite,
+  runElectronPreflight,
+  main
+};
