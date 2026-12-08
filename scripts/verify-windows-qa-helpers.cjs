@@ -151,6 +151,29 @@ function scanDirectoryForLinks(rootDir, options = {}) {
   return errors;
 }
 
+function findEvidenceFilesRecursive(rootDir, predicate, options = {}) {
+  const results = [];
+  if (!rootDir || !fs.existsSync(rootDir)) return results;
+  const walk = (dir, relPrefix = '') => {
+    const entries = fs.readdirSync(dir).sort();
+    for (const entry of entries) {
+      const full = path.join(dir, entry);
+      const rel = relPrefix ? `${relPrefix}/${entry}` : entry;
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink() || isWindowsReparsePoint(full, options.isReparsePoint)) {
+        continue;
+      }
+      if (st.isDirectory()) {
+        walk(full, rel);
+      } else if (st.isFile() && predicate(rel, entry)) {
+        results.push(rel);
+      }
+    }
+  };
+  walk(rootDir);
+  return results.sort();
+}
+
 function validateImageBufferMagic(relPath, buf) {
   if (!Buffer.isBuffer(buf) || buf.length === 0) {
     return `Screenshot file ${relPath} is empty (0 bytes)`;
@@ -202,12 +225,8 @@ function evaluateElectronReleasesList(installedVersion, releaseVersions, options
   const mInstalled = cleanInstalled.match(/^(\d+)\.(\d+)\.(\d+)$/);
   if (!mInstalled) {
     return {
-      status: 'END_OF_SUPPORT',
-      installedVersion: cleanInstalled,
-      installedMajor: null,
-      supportedMajors: [],
-      latestStableInMajor: null,
-      eosDate: null,
+      status: 'END_OF_SUPPORT', installedVersion: cleanInstalled, installedMajor: null,
+      supportedMajors: [], latestStableInMajor: null, eosDate: null,
       reason: `Installed Electron version "${cleanInstalled}" is non-stable or unparseable`
     };
   }
@@ -229,12 +248,8 @@ function evaluateElectronReleasesList(installedVersion, releaseVersions, options
 
   if (stableByMajor.size < 3) {
     return {
-      status: 'SUPPORT_STATUS_UNVERIFIED',
-      installedVersion: cleanInstalled,
-      installedMajor,
-      supportedMajors: [],
-      latestStableInMajor: null,
-      eosDate: KNOWN_ELECTRON_EOS_DATES[installedMajor] || null,
+      status: 'SUPPORT_STATUS_UNVERIFIED', installedVersion: cleanInstalled, installedMajor,
+      supportedMajors: [], latestStableInMajor: null, eosDate: KNOWN_ELECTRON_EOS_DATES[installedMajor] || null,
       reason: 'Insufficient stable major lines in Electron release feed (< 3 majors)'
     };
   }
@@ -248,23 +263,15 @@ function evaluateElectronReleasesList(installedVersion, releaseVersions, options
 
   if (isMajorSupported && isLatestPatchInMajor) {
     return {
-      status: 'SUPPORTED',
-      installedVersion: cleanInstalled,
-      installedMajor,
-      supportedMajors,
-      latestStableInMajor: latestInMajor,
-      eosDate,
+      status: 'SUPPORTED', installedVersion: cleanInstalled, installedMajor,
+      supportedMajors, latestStableInMajor: latestInMajor, eosDate,
       reason: `Electron ${cleanInstalled} is the latest stable release in supported major line ${installedMajor}`
     };
   }
 
   return {
-    status: 'END_OF_SUPPORT',
-    installedVersion: cleanInstalled,
-    installedMajor,
-    supportedMajors,
-    latestStableInMajor: latestInMajor,
-    eosDate,
+    status: 'END_OF_SUPPORT', installedVersion: cleanInstalled, installedMajor,
+    supportedMajors, latestStableInMajor: latestInMajor, eosDate,
     reason: !isMajorSupported
       ? `Electron major ${installedMajor} is outside the 3 supported stable major lines (${supportedMajors.join(', ')})`
       : `Electron ${cleanInstalled} is outdated within major ${installedMajor} (latest stable: ${latestInMajor})`
@@ -282,15 +289,10 @@ function fetchHttpsTextSync(url, timeoutMs = 4000) {
           res.resume();
           return get(new URL(res.headers.location, u).toString());
         }
-        if (res.statusCode !== 200) {
-          process.exit(2);
-        }
+        if (res.statusCode !== 200) process.exit(2);
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          process.stdout.write(Buffer.concat(chunks).toString('utf8'));
-          process.exit(0);
-        });
+        res.on('end', () => { process.stdout.write(Buffer.concat(chunks).toString('utf8')); process.exit(0); });
       });
       req.on('error', () => process.exit(3));
       req.setTimeout(timeoutMs, () => { req.destroy(); process.exit(4); });
@@ -321,14 +323,9 @@ function resolveElectronSupportStatusSync(options = {}) {
 
   if (options.offlineUnverified === true) {
     return {
-      status: 'SUPPORT_STATUS_UNVERIFIED',
-      installedVersion,
-      installedMajor: major,
-      supportedMajors: [],
-      latestStableInMajor: null,
-      eosDate: KNOWN_ELECTRON_EOS_DATES[major] || null,
-      source: 'offline-unverified',
-      reason: 'Official Electron release feed unavailable or unverified'
+      status: 'SUPPORT_STATUS_UNVERIFIED', installedVersion, installedMajor: major,
+      supportedMajors: [], latestStableInMajor: null, eosDate: KNOWN_ELECTRON_EOS_DATES[major] || null,
+      source: 'offline-unverified', reason: 'Official Electron release feed unavailable or unverified'
     };
   }
 
@@ -364,14 +361,9 @@ function resolveElectronSupportStatusSync(options = {}) {
   }
 
   return {
-    status: 'SUPPORT_STATUS_UNVERIFIED',
-    installedVersion,
-    installedMajor: major,
-    supportedMajors: [],
-    latestStableInMajor: null,
-    eosDate: KNOWN_ELECTRON_EOS_DATES[major] || null,
-    source: 'unverified-network-failure',
-    reason: 'Failed to retrieve or verify live official Electron release data'
+    status: 'SUPPORT_STATUS_UNVERIFIED', installedVersion, installedMajor: major,
+    supportedMajors: [], latestStableInMajor: null, eosDate: KNOWN_ELECTRON_EOS_DATES[major] || null,
+    source: 'unverified-network-failure', reason: 'Failed to retrieve or verify live official Electron release data'
   };
 }
 
@@ -381,6 +373,7 @@ module.exports = {
   normalizeSafeRelativePath,
   readAndHashFileSafe,
   scanDirectoryForLinks,
+  findEvidenceFilesRecursive,
   validateImageBufferMagic,
   evaluateElectronReleasesList,
   getInstalledElectronVersion,

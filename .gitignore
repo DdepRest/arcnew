@@ -2,8 +2,7 @@
 node_modules/
 bun.lock
 
-# Build & Dist
-build/*
+# Build & Dist (build/icon.ico and build/icon.png are tracked packaging assets)
 !build/icon.ico
 !build/icon.png
 dist/

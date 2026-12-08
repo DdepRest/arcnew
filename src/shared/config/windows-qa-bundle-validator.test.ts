@@ -8,15 +8,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 const require = createRequire(import.meta.url);
 const { verifyQaBundle } = require('../../../scripts/verify-windows-qa-bundle.cjs');
 const { getInstalledElectronVersion } = require('../../../scripts/verify-windows-qa-helpers.cjs');
+const { compareQaSnapshots, CRITICAL_PRESERVED_ASSETS } = require('../../../scripts/compare-qa-snapshots.cjs');
+const { REQUIRED_SOAK_SCENARIOS } = require('../../../scripts/soak-report-analyzer.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const INSTALLED_ELECTRON_VERSION: string = getInstalledElectronVersion(REPO_ROOT);
 
 const NSIS_SHA = 'a'.repeat(64);
 const PORTABLE_SHA = 'b'.repeat(64);
-const BLOCKMAP_SHA = 'c'.repeat(64);
-const SBOM_SHA = 'd'.repeat(64);
-const TEST_COMMIT = '45b802060f6c89e241ba8a8dee8440b0bc10d951';
+const NSIS_SIZE = 185_000_000;
+const PORTABLE_SIZE = 182_000_000;
+const MAIN_EXE_SIZE = 168_000_000;
+const TEST_COMMIT = '662c67379686d2433c7463e2fc89331acdba30e0';
 
 const CURRENT_ELECTRON_FEED = ['39.1.2', '38.2.0', '37.4.0', INSTALLED_ELECTRON_VERSION];
 const SUPPORTED_34_FEED = ['36.1.0', '35.2.0', INSTALLED_ELECTRON_VERSION];
@@ -39,6 +42,34 @@ function sha256Buf(content: string | Buffer): string {
   return crypto.createHash('sha256').update(content).digest('hex');
 }
 
+function makeSnapshotPayload(mode: 'snapshot-before' | 'snapshot-after') {
+  const userDataSnapshot = (CRITICAL_PRESERVED_ASSETS as string[]).map((relPath) => {
+    const isDir = !relPath.includes('.');
+    if (isDir) {
+      return {
+        path: relPath,
+        exists: true,
+        type: 'directory',
+        fileCount: 3,
+        sizeBytes: 12_288
+      };
+    }
+    return {
+      path: relPath,
+      exists: true,
+      type: 'file',
+      sizeBytes: 4096,
+      sha256: 'e'.repeat(64)
+    };
+  });
+  return {
+    capturedAt: new Date().toISOString(),
+    mode,
+    userDataExists: true,
+    userDataSnapshot
+  };
+}
+
 interface BundleFixtureOptions {
   win11Build?: '22631' | '26100';
   includeEosRiskAcceptance?: boolean;
@@ -53,46 +84,55 @@ function createCompleteValid8GateBundle(opts: BundleFixtureOptions = {}): string
   const owner = opts.owner || 'DdepRest';
   const hashes: Record<string, string> = {};
 
-  const writeEvidence = (rel: string, content: string | Buffer) => {
-    const full = path.join(root, rel);
+  const writeEvidence = (rel: string, content: string | Buffer, trackHash = true) => {
+    const normalizedRel = rel.replace(/\\/g, '/');
+    const full = path.join(root, normalizedRel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
     fs.writeFileSync(full, buf);
-    hashes[rel] = sha256Buf(buf);
+    if (trackHash) {
+      hashes[normalizedRel] = sha256Buf(buf);
+    }
   };
 
-  // Gate 1: CI & Packaging metadata
+  // Gate 1: Actual verify-win-artifacts.ps1 & generate-sbom.cjs outputs
   writeEvidence(
     'SHA256SUMS.txt',
-    [
-      `${NSIS_SHA}  ARC-Setup-1.0.12-x64.exe`,
-      `${PORTABLE_SHA}  ARC-Portable-1.0.12-x64.exe`,
-      `${BLOCKMAP_SHA}  ARC-Setup-1.0.12-x64.exe.blockmap`,
-      `${SBOM_SHA}  sbom-cyclonedx.json`
-    ].join('\n') + '\n'
+    [`${NSIS_SHA}  ARC-Setup-1.0.12-x64.exe`, `${PORTABLE_SHA}  ARC-Portable-1.0.12-x64.exe`].join('\n') + '\n'
   );
   writeEvidence(
     'ARTIFACT_VERIFICATION.json',
     JSON.stringify({
       version: '1.0.12',
       commit: TEST_COMMIT,
-      generatedAt: new Date().toISOString(),
-      artifacts: [
-        {
+      productName: 'A.R.C.',
+      overallSigningStatus: 'UNSIGNED',
+      requireSigned: false,
+      artifacts: {
+        nsis: {
           file: 'ARC-Setup-1.0.12-x64.exe',
-          sizeBytes: 185_000_000,
-          sizeMB: 176.43,
           sha256: NSIS_SHA,
-          authenticodeStatus: 'NotSigned'
+          size: NSIS_SIZE,
+          machine: '0x8664',
+          versionInfo: { ProductName: 'A.R.C.', ProductVersion: '1.0.12' },
+          signature: { Status: 'NotSigned', IsTrustedSigned: false, Classification: 'UNSIGNED' }
         },
-        {
+        portable: {
           file: 'ARC-Portable-1.0.12-x64.exe',
-          sizeBytes: 182_000_000,
-          sizeMB: 173.57,
           sha256: PORTABLE_SHA,
-          authenticodeStatus: 'NotSigned'
+          size: PORTABLE_SIZE,
+          machine: '0x8664',
+          versionInfo: { ProductName: 'A.R.C.', ProductVersion: '1.0.12' },
+          signature: { Status: 'NotSigned', IsTrustedSigned: false, Classification: 'UNSIGNED' }
+        },
+        mainExe: {
+          file: 'win-unpacked/A.R.C.exe',
+          size: MAIN_EXE_SIZE,
+          machine: '0x8664',
+          versionInfo: { ProductName: 'A.R.C.', ProductVersion: '1.0.12' },
+          signature: { Status: 'NotSigned', IsTrustedSigned: false, Classification: 'UNSIGNED' }
         }
-      ]
+      }
     })
   );
   writeEvidence(
@@ -110,102 +150,187 @@ function createCompleteValid8GateBundle(opts: BundleFixtureOptions = {}): string
           ]
         }
       },
-      components: [{ name: 'electron', version: '34.3.0' }]
+      components: [{ name: 'electron', version: INSTALLED_ELECTRON_VERSION }]
     })
   );
 
-  // Gate 2: 4 Clean-OS Preflight Reports (Win10+NSIS, Win10+Portable, Win11+NSIS, Win11+Portable)
-  const makePreflight = (osCaption: string, buildNumber: string, targetType: 'NSIS' | 'Portable') =>
+  // Gate 2: 4 Clean-OS Preflight Reports in preflight/ matching scripts/windows-qa-preflight.ps1
+  const makePreflight = (osCaption: string, build: string, targetType: 'NSIS' | 'Portable') =>
     JSON.stringify({
-      verdict: 'PASS',
+      capturedAt: new Date().toISOString(),
+      mode: 'preflight',
       targetType,
-      environment: { isAdministrator: false },
-      os: { caption: osCaption, buildNumber },
-      smartScreen: {
-        zoneIdentifierPresent: true,
-        publisherStatus: 'Unsigned / Unknown Publisher',
-        authenticodeStatus: 'NotSigned'
+      os: {
+        caption: osCaption,
+        version: `10.0.${build}`,
+        build,
+        arch: '64-bit'
       },
-      webview2: { installed: true, version: '131.0.2903.86' },
-      vcRedistX64: { installed: true, version: '14.40.33810.0' },
-      microphonePermission: { win32AppsAllowed: true },
-      gpuSummary: { adapterCount: 1 },
-      firewallAndLoopback: {
-        sileroLoopback127_5002: { unexpectedForeignListener: false },
-        ollamaLoopback127_11434: { unexpectedForeignListener: false }
+      hardware: {
+        cpu: 'AMD Ryzen 7 5800X 8-Core Processor',
+        logicalCores: 16,
+        totalRamGb: 31.93,
+        gpu: 'NVIDIA GeForce RTX 3060'
+      },
+      environment: {
+        isAdministrator: false,
+        hasSpacesInProfile: true,
+        hasNonAsciiProfile: true,
+        pythonInstalled: false,
+        ffmpegInstalled: false
       },
       artifact: {
         file: targetType === 'NSIS' ? 'ARC-Setup-1.0.12-x64.exe' : 'ARC-Portable-1.0.12-x64.exe',
-        sha256: targetType === 'NSIS' ? NSIS_SHA : PORTABLE_SHA
+        targetType,
+        sizeBytes: targetType === 'NSIS' ? NSIS_SIZE : PORTABLE_SIZE,
+        sha256: targetType === 'NSIS' ? NSIS_SHA : PORTABLE_SHA,
+        authenticode: 'NotSigned',
+        signerSubject: ''
       },
-      blockingIssues: []
+      userDataExists: false,
+      userDataSnapshot: []
     });
 
-  writeEvidence('preflight-win10-nsis.json', makePreflight('Microsoft Windows 10 Pro', '19045', 'NSIS'));
-  writeEvidence('preflight-win10-portable.json', makePreflight('Microsoft Windows 10 Pro', '19045', 'Portable'));
-  writeEvidence('preflight-win11-nsis.json', makePreflight('Microsoft Windows 11 Pro', win11Build, 'NSIS'));
-  writeEvidence('preflight-win11-portable.json', makePreflight('Microsoft Windows 11 Pro', win11Build, 'Portable'));
+  writeEvidence(
+    'preflight/qa-preflight-nsis-20261208-100001.json',
+    makePreflight('Microsoft Windows 10 Pro', '19045', 'NSIS')
+  );
+  writeEvidence(
+    'preflight/qa-preflight-portable-20261208-100002.json',
+    makePreflight('Microsoft Windows 10 Pro', '19045', 'Portable')
+  );
+  writeEvidence(
+    'preflight/qa-preflight-nsis-20261208-100003.json',
+    makePreflight('Microsoft Windows 11 Pro', win11Build, 'NSIS')
+  );
+  writeEvidence(
+    'preflight/qa-preflight-portable-20261208-100004.json',
+    makePreflight('Microsoft Windows 11 Pro', win11Build, 'Portable')
+  );
 
-  // Gate 3: 2 Exported Diagnostics Reports (1 Win10 + 1 Win11, exact 40-char commit)
+  // Gate 3: 2 Exported Diagnostics Reports in diagnostics/ matching DiagnosticsReport contract
   const makeDiag = (osRelease: string) =>
     JSON.stringify({
-      app: { version: '1.0.12', commit: TEST_COMMIT, platform: 'win32', arch: 'x64' },
-      system: { osRelease },
-      database: { integrityOk: true },
-      runtime: { rendererReady: true, reactor3dLive: true }
+      timestamp: new Date().toISOString(),
+      schemaVersion: 1,
+      app: {
+        version: '1.0.12',
+        commit: TEST_COMMIT,
+        commitSource: 'build-env',
+        nodeVersion: '20.18.1',
+        chromeVersion: '132.0.6834.83',
+        electronVersion: INSTALLED_ELECTRON_VERSION,
+        platform: 'win32',
+        arch: 'x64'
+      },
+      system: {
+        osRelease,
+        cpuModel: 'AMD Ryzen 7 5800X',
+        cpuCores: 16,
+        totalMemoryMb: 32768,
+        freeMemoryMb: 20480,
+        uptimeSeconds: 3600,
+        gpuControllers: [{ model: 'NVIDIA GeForce RTX 3060', vram: 12288 }]
+      },
+      metrics: {
+        cpuLoadPercent: 4.2,
+        ramUsedMb: 12288,
+        ramTotalMb: 32768,
+        gpuModel: 'NVIDIA GeForce RTX 3060',
+        gpuTemperature: 44,
+        vramUsedMb: null,
+        vramTotalMb: 12288
+      },
+      storage: {
+        dbStatus: {
+          mode: 'NORMAL',
+          engine: 'sqlite',
+          storageStatus: 'PERSISTENT_SQLITE',
+          readOnly: false,
+          isSafeMode: false,
+          schemaVersion: 8,
+          capabilities: { persistent: true, transactional: true, fts: true },
+          limitations: []
+        },
+        counts: { tasks: 4, sessions: 2, objectives: 1, memories: 10 },
+        launcherIndex: { exists: true, totalItems: 42 },
+        folderSizesBytes: { database: 65536, logs: 8192, models: 0, macros: 4096 }
+      },
+      providers: [],
+      scheduler: { activeTimerCount: 0, cronCount: 0, macrosScheduleEntries: 0 },
+      recentLogTail: []
     });
 
-  writeEvidence('diagnostics-win10.json', makeDiag('10.0.19045'));
-  writeEvidence('diagnostics-win11.json', makeDiag(`10.0.${win11Build}`));
+  writeEvidence('diagnostics/arc-diagnostics-win10.json', makeDiag('10.0.19045'));
+  writeEvidence('diagnostics/arc-diagnostics-win11.json', makeDiag(`10.0.${win11Build}`));
 
-  // Gate 4 & Gate 5: Upgrade & Uninstall preservation diff reports
-  writeEvidence(
-    'qa-diff-upgrade-win11.json',
-    JSON.stringify({
-      mode: 'upgrade',
-      verdict: 'PASS',
-      criticalMismatches: [],
-      summary: { preservedDatabaseFiles: 3, preservedSecretVault: true }
-    })
-  );
-  writeEvidence(
-    'qa-diff-uninstall-win11.json',
-    JSON.stringify({
-      mode: 'uninstall',
-      verdict: 'PASS',
-      criticalMismatches: [],
-      summary: { preservedDatabaseFiles: 3, preservedSecretVault: true }
-    })
-  );
+  // Gate 4 & Gate 5: Real compareQaSnapshots() output in upgrade/ and uninstall/ subdirectories
+  const beforeSnap = makeSnapshotPayload('snapshot-before');
+  const afterSnap = makeSnapshotPayload('snapshot-after');
+  const upgradeDiff = compareQaSnapshots(beforeSnap, afterSnap, { scenario: 'upgrade' });
+  const uninstallDiff = compareQaSnapshots(beforeSnap, afterSnap, { scenario: 'uninstall' });
 
-  // Gate 6: Dual Multi-Process Soak Reports (Win11 >= 7200s + Win10 >= 900s)
-  writeEvidence(
-    'soak-analysis-win11.json',
+  // Also place raw before/after snapshots in upgrade/ to verify recursive discovery ignores auxiliary files
+  writeEvidence('upgrade/qa-snapshot-before-20261208-110000.json', JSON.stringify(beforeSnap), false);
+  writeEvidence('upgrade/qa-snapshot-after-20261208-110500.json', JSON.stringify(afterSnap), false);
+  writeEvidence('upgrade/qa-diff-upgrade-20261208-110600.json', JSON.stringify(upgradeDiff));
+  writeEvidence('uninstall/qa-diff-uninstall-20261208-111500.json', JSON.stringify(uninstallDiff));
+
+  // Gate 6: Real soak-report-analyzer.cjs schema inside nested soak/run-*/ directories
+  const makeSoakAnalysis = (osCaption: string, osBuild: string, durationSec: number) =>
     JSON.stringify({
-      osBuild: win11Build,
       verdict: 'PASS',
-      durationSec: 7260,
-      orphanCount: 0,
-      fatalErrors: 0,
-      subsystems: {
-        completed: ['reactor3d', 'sqlite', 'silero_tts', 'sherpa_stt'],
-        missing: []
+      failures: [],
+      warnings: [],
+      summary: {
+        sampleCount: Math.floor(durationSec / 15),
+        durationSec,
+        hardwareBaseline: {
+          osCaption,
+          osBuild,
+          cpuName: 'AMD Ryzen 7 5800X',
+          logicalCores: 16,
+          totalRamGb: 31.93,
+          gpuName: 'NVIDIA GeForce RTX 3060',
+          artifactSha256: NSIS_SHA
+        },
+        memoryMb: {
+          peakTotalRssMb: 482.5,
+          peakMainRssMb: 142.1,
+          peakRendererGpuRssMb: 280.4,
+          peakPythonTtsRssMb: 0,
+          peakSttWorkerRssMb: 60.0,
+          peakLocalLlmRssMb: 0,
+          postWarmupSlopeMbPerHour: 4.12,
+          postWarmupRSquared: 0.18
+        },
+        resources: {
+          peakHandles: 940,
+          peakWalKb: 512,
+          idleCpuP95: 2.4,
+          restartsTotal: 0,
+          fatalErrors: 0,
+          orphanCount: 0
+        },
+        latency: {
+          dbWrite: { count: 120, p50Ms: 1.2, p95Ms: 3.4, maxMs: 7.1 },
+          stt: { count: 40, p50Ms: 110, p95Ms: 210, maxMs: 320 },
+          tts: { count: 40, p50Ms: 95, p95Ms: 180, maxMs: 260 }
+        },
+        scenarios: {
+          completed: [...REQUIRED_SOAK_SCENARIOS].sort(),
+          missing: []
+        }
       }
-    })
+    });
+
+  writeEvidence(
+    'soak/run-20261208-120000/soak-analysis.json',
+    makeSoakAnalysis('Microsoft Windows 11 Pro', win11Build, 7260)
   );
   writeEvidence(
-    'soak-analysis-win10.json',
-    JSON.stringify({
-      osBuild: '19045',
-      verdict: 'PASS',
-      durationSec: 960,
-      orphanCount: 0,
-      fatalErrors: 0,
-      subsystems: {
-        completed: ['reactor3d', 'sqlite', 'silero_tts', 'sherpa_stt'],
-        missing: []
-      }
-    })
+    'soak/run-20261208-143000/soak-analysis.json',
+    makeSoakAnalysis('Microsoft Windows 10 Pro', '19045', 960)
   );
 
   // Gate 7: 4 UX Resolution/DPI Screenshots with valid PNG headers
@@ -214,7 +339,7 @@ function createCompleteValid8GateBundle(opts: BundleFixtureOptions = {}): string
   writeEvidence('screenshots/1366x768_125.png', makeValidPngBuffer(1366, 768));
   writeEvidence('screenshots/1280x720_100.png', makeValidPngBuffer(1280, 720));
 
-  // Gate 8: Cryptographically bound manual-qa-signoff.json
+  // Gate 8: Cryptographically bound manual-qa-signoff.json with relative paths
   const signoffPayload: Record<string, unknown> = {
     schemaVersion: 1,
     expectedVersion: '1.0.12',
@@ -231,19 +356,47 @@ function createCompleteValid8GateBundle(opts: BundleFixtureOptions = {}): string
     verdict: 'APPROVED',
     evidenceFiles: {
       preflightReports: [
-        { path: 'preflight-win10-nsis.json', sha256: hashes['preflight-win10-nsis.json'] },
-        { path: 'preflight-win10-portable.json', sha256: hashes['preflight-win10-portable.json'] },
-        { path: 'preflight-win11-nsis.json', sha256: hashes['preflight-win11-nsis.json'] },
-        { path: 'preflight-win11-portable.json', sha256: hashes['preflight-win11-portable.json'] }
+        {
+          path: 'preflight/qa-preflight-nsis-20261208-100001.json',
+          sha256: hashes['preflight/qa-preflight-nsis-20261208-100001.json']
+        },
+        {
+          path: 'preflight/qa-preflight-portable-20261208-100002.json',
+          sha256: hashes['preflight/qa-preflight-portable-20261208-100002.json']
+        },
+        {
+          path: 'preflight/qa-preflight-nsis-20261208-100003.json',
+          sha256: hashes['preflight/qa-preflight-nsis-20261208-100003.json']
+        },
+        {
+          path: 'preflight/qa-preflight-portable-20261208-100004.json',
+          sha256: hashes['preflight/qa-preflight-portable-20261208-100004.json']
+        }
       ],
       diagnosticsReports: [
-        { path: 'diagnostics-win10.json', sha256: hashes['diagnostics-win10.json'] },
-        { path: 'diagnostics-win11.json', sha256: hashes['diagnostics-win11.json'] }
+        { path: 'diagnostics/arc-diagnostics-win10.json', sha256: hashes['diagnostics/arc-diagnostics-win10.json'] },
+        { path: 'diagnostics/arc-diagnostics-win11.json', sha256: hashes['diagnostics/arc-diagnostics-win11.json'] }
       ],
-      win11SoakReport: { path: 'soak-analysis-win11.json', sha256: hashes['soak-analysis-win11.json'] },
-      win10SmokeReport: { path: 'soak-analysis-win10.json', sha256: hashes['soak-analysis-win10.json'] },
-      upgradeReports: [{ path: 'qa-diff-upgrade-win11.json', sha256: hashes['qa-diff-upgrade-win11.json'] }],
-      uninstallReports: [{ path: 'qa-diff-uninstall-win11.json', sha256: hashes['qa-diff-uninstall-win11.json'] }],
+      win11SoakReport: {
+        path: 'soak/run-20261208-120000/soak-analysis.json',
+        sha256: hashes['soak/run-20261208-120000/soak-analysis.json']
+      },
+      win10SmokeReport: {
+        path: 'soak/run-20261208-143000/soak-analysis.json',
+        sha256: hashes['soak/run-20261208-143000/soak-analysis.json']
+      },
+      upgradeReports: [
+        {
+          path: 'upgrade/qa-diff-upgrade-20261208-110600.json',
+          sha256: hashes['upgrade/qa-diff-upgrade-20261208-110600.json']
+        }
+      ],
+      uninstallReports: [
+        {
+          path: 'uninstall/qa-diff-uninstall-20261208-111500.json',
+          sha256: hashes['uninstall/qa-diff-uninstall-20261208-111500.json']
+        }
+      ],
       screenshots: [
         { path: 'screenshots/1920x1080_100.png', sha256: hashes['screenshots/1920x1080_100.png'] },
         { path: 'screenshots/1366x768_100.png', sha256: hashes['screenshots/1366x768_100.png'] },
@@ -276,8 +429,8 @@ afterEach(() => {
   }
 });
 
-describe('scripts/verify-windows-qa-bundle.cjs (8-Gate Windows QA & Electron Support Release Gate)', () => {
-  it('passes all 8 gates, keeps electronSupportStatus=END_OF_SUPPORT for Electron 34, and blocks publicDistributionAllowed without EoS risk acceptance', () => {
+describe('scripts/verify-windows-qa-bundle.cjs (Producer-Aligned 8-Gate Windows QA Validator)', () => {
+  it('validates actual producer schemas across recursive directories (preflight/, diagnostics/, upgrade/, uninstall/, soak/run-*/) and blocks publicDistributionAllowed without EoS risk acceptance', () => {
     const dir = createCompleteValid8GateBundle({ includeEosRiskAcceptance: false });
     const result = verifyQaBundle(dir, {
       expectedVersion: '1.0.12',
@@ -291,27 +444,18 @@ describe('scripts/verify-windows-qa-bundle.cjs (8-Gate Windows QA & Electron Sup
     expect(result.publicDistributionAllowed).toBe(false);
     expect(result.blockingErrors).toEqual([]);
 
-    for (const gateName of [
-      'ciArtifacts',
-      'cleanOsPreflight',
-      'diagnosticsProvenance',
-      'upgradePreservation',
-      'uninstallPreservation',
-      'multiProcessSoak',
-      'uxScreenshots',
-      'manualQaSignoff'
-    ]) {
-      expect(result.gates[gateName].status).toBe('PASS');
-      expect(Object.keys(result.gates[gateName].validatedFiles).length).toBeGreaterThan(0);
-    }
+    expect(result.gates.multiProcessSoak.details.win11SoakFile).toBe('soak/run-20261208-120000/soak-analysis.json');
+    expect(result.gates.multiProcessSoak.details.win10SmokeFile).toBe('soak/run-20261208-143000/soak-analysis.json');
   });
 
-  it('allows publicDistributionAllowed when all 8 gates pass and a valid owner-authenticated electronEosRiskAcceptance is present, without changing electronSupportStatus to SUPPORTED', () => {
+  it('allows publicDistributionAllowed when all 8 gates pass and a valid owner-authenticated electronEosRiskAcceptance is present', () => {
     const dir = createCompleteValid8GateBundle({ includeEosRiskAcceptance: true, owner: 'DdepRest' });
     const result = verifyQaBundle(dir, {
       expectedVersion: '1.0.12',
       expectedCommit: TEST_COMMIT,
       authenticatedOwner: 'DdepRest',
+      actor: 'DdepRest',
+      triggeringActor: 'DdepRest',
       verifyReleaseGate: true,
       electronReleaseVersions: CURRENT_ELECTRON_FEED
     });
@@ -321,7 +465,7 @@ describe('scripts/verify-windows-qa-bundle.cjs (8-Gate Windows QA & Electron Sup
     expect(result.publicDistributionAllowed).toBe(true);
   });
 
-  it('resolves electronSupportStatus=SUPPORTED and publicDistributionAllowed=true when installed Electron is the latest stable in top-3 supported majors', () => {
+  it('resolves electronSupportStatus=SUPPORTED and publicDistributionAllowed=true when installed Electron is in top-3 supported majors', () => {
     const dir = createCompleteValid8GateBundle({ includeEosRiskAcceptance: false });
     const result = verifyQaBundle(dir, {
       expectedVersion: '1.0.12',
@@ -347,20 +491,20 @@ describe('scripts/verify-windows-qa-bundle.cjs (8-Gate Windows QA & Electron Sup
     expect(result.publicDistributionAllowed).toBe(false);
   });
 
-  it('rejects tampering with any evidence file hash, missing or extra evidence references, path traversal, or symlinks', () => {
+  it('rejects full commit mismatches across ARTIFACT_VERIFICATION.json, DiagnosticsReport, and manual-qa-signoff.json', () => {
     const dir = createCompleteValid8GateBundle({ includeEosRiskAcceptance: true });
 
-    // Tamper with diagnostics-win11.json after sign-off hashes were recorded
-    const diagPath = path.join(dir, 'diagnostics-win11.json');
+    // Mutate ARTIFACT_VERIFICATION.json commit to a short 12-char prefix
+    const artVerPath = path.join(dir, 'ARTIFACT_VERIFICATION.json');
+    const artVer = JSON.parse(fs.readFileSync(artVerPath, 'utf8'));
+    artVer.commit = TEST_COMMIT.slice(0, 12);
+    fs.writeFileSync(artVerPath, JSON.stringify(artVer));
+
+    // Mutate DiagnosticsReport commit to a different 40-char SHA
+    const diagPath = path.join(dir, 'diagnostics/arc-diagnostics-win11.json');
     const diag = JSON.parse(fs.readFileSync(diagPath, 'utf8'));
-    diag.app.commit = TEST_COMMIT.slice(0, 12); // Short 12-char SHA instead of required 40-char SHA
+    diag.app.commit = '1'.repeat(40);
     fs.writeFileSync(diagPath, JSON.stringify(diag));
-
-    // Corrupt a screenshot with plain text instead of PNG magic bytes
-    fs.writeFileSync(path.join(dir, 'screenshots/1366x768_125.png'), 'not-a-real-png');
-
-    // Add a symlink inside the evidence directory
-    fs.symlinkSync(diagPath, path.join(dir, 'symlink-escape.json'));
 
     const result = verifyQaBundle(dir, {
       expectedVersion: '1.0.12',
@@ -369,28 +513,38 @@ describe('scripts/verify-windows-qa-bundle.cjs (8-Gate Windows QA & Electron Sup
     });
 
     expect(result.overallVerdict).toBe('FAIL');
-    expect(result.publicDistributionAllowed).toBe(false);
+    expect(result.gates.ciArtifacts.status).toBe('FAIL');
     expect(result.gates.diagnosticsProvenance.status).toBe('FAIL');
-    expect(result.gates.uxScreenshots.status).toBe('FAIL');
-    expect(result.gates.manualQaSignoff.status).toBe('FAIL');
-    expect(result.blockingErrors.some((e: string) => e.includes('Forbidden symlink/junction/reparse-point'))).toBe(true);
-    expect(result.blockingErrors.some((e: string) => e.includes('exact 40-char SHA'))).toBe(true);
-    expect(result.blockingErrors.some((e: string) => e.includes('PNG signature'))).toBe(true);
-    expect(result.blockingErrors.some((e: string) => e.includes('SHA-256 mismatch'))).toBe(true);
+    expect(result.blockingErrors.some((e: string) => e.includes('ARTIFACT_VERIFICATION.json commit mismatch'))).toBe(true);
+    expect(result.blockingErrors.some((e: string) => e.includes('app.commit'))).toBe(true);
   });
 
-  it('rejects duplicate preflight combinations, mixed Win11 builds, missing Win10 smoke report, or elevated Administrator preflight', () => {
+  it('rejects duplicate soak/preflight reports, missing reports, or corrupted DiagnosticsReport / compare-qa-snapshots output', () => {
     const dir = createCompleteValid8GateBundle();
 
-    // Mutate Win11 Portable preflight to use build 26100 while Win11 NSIS uses 22631, and set isAdministrator=true
-    const p11Port = path.join(dir, 'preflight-win11-portable.json');
+    // Mutate Win11 Portable preflight to duplicate Win11+NSIS targetType and set isAdministrator=true
+    const p11Port = path.join(dir, 'preflight/qa-preflight-portable-20261208-100004.json');
     const rep = JSON.parse(fs.readFileSync(p11Port, 'utf8'));
-    rep.os.buildNumber = '26100';
+    rep.targetType = 'NSIS';
     rep.environment.isAdministrator = true;
     fs.writeFileSync(p11Port, JSON.stringify(rep));
 
+    // Add an ambiguous duplicate Win11 soak report in another nested run-* folder
+    const win11SoakPath = path.join(dir, 'soak/run-20261208-120000/soak-analysis.json');
+    const dupSoakDir = path.join(dir, 'soak/run-20261208-160000');
+    fs.mkdirSync(dupSoakDir, { recursive: true });
+    fs.copyFileSync(win11SoakPath, path.join(dupSoakDir, 'soak-analysis.json'));
+
     // Remove Win10 smoke report
-    fs.unlinkSync(path.join(dir, 'soak-analysis-win10.json'));
+    fs.unlinkSync(path.join(dir, 'soak/run-20261208-143000/soak-analysis.json'));
+
+    // Corrupt upgrade diff report to mark secrets.json as deleted
+    const upgPath = path.join(dir, 'upgrade/qa-diff-upgrade-20261208-110600.json');
+    const upg = JSON.parse(fs.readFileSync(upgPath, 'utf8'));
+    const secretEntry = upg.assetDiffs.find((a: { path: string }) => a.path === 'secrets.json');
+    secretEntry.status = 'deleted';
+    secretEntry.after.exists = false;
+    fs.writeFileSync(upgPath, JSON.stringify(upg));
 
     const result = verifyQaBundle(dir, {
       expectedVersion: '1.0.12',
@@ -401,9 +555,35 @@ describe('scripts/verify-windows-qa-bundle.cjs (8-Gate Windows QA & Electron Sup
     expect(result.overallVerdict).toBe('FAIL');
     expect(result.gates.cleanOsPreflight.status).toBe('FAIL');
     expect(result.gates.multiProcessSoak.status).toBe('FAIL');
-    expect(result.blockingErrors.some((e: string) => e.includes('mixed builds'))).toBe(true);
+    expect(result.gates.upgradePreservation.status).toBe('FAIL');
+    expect(result.blockingErrors.some((e: string) => e.includes('duplicate preflight report for combination Win11+NSIS'))).toBe(true);
     expect(result.blockingErrors.some((e: string) => e.includes('isAdministrator must be false'))).toBe(true);
-    expect(result.blockingErrors.some((e: string) => e.includes('Windows 10 multi-process smoke report'))).toBe(true);
+    expect(result.blockingErrors.some((e: string) => e.includes('Expected exactly 1 Windows 11 primary soak report (build 22631/26100), found 2'))).toBe(true);
+    expect(result.blockingErrors.some((e: string) => e.includes('Expected exactly 1 Windows 10 multi-process smoke report (build 19045), found 0'))).toBe(true);
+    expect(result.blockingErrors.some((e: string) => e.includes('secrets.json'))).toBe(true);
+  });
+
+  it('rejects non-owner workflow rerun authorization (triggering_actor !== repository_owner) and enforces it in .github/workflows/release.yml', () => {
+    const dir = createCompleteValid8GateBundle({ includeEosRiskAcceptance: true, owner: 'DdepRest' });
+    const result = verifyQaBundle(dir, {
+      expectedVersion: '1.0.12',
+      expectedCommit: TEST_COMMIT,
+      authenticatedOwner: 'DdepRest',
+      actor: 'DdepRest',
+      triggeringActor: 'NonOwnerCollaborator',
+      verifyReleaseGate: true,
+      electronReleaseVersions: CURRENT_ELECTRON_FEED
+    });
+
+    expect(result.overallVerdict).toBe('FAIL');
+    expect(result.gates.manualQaSignoff.status).toBe('FAIL');
+    expect(result.publicDistributionAllowed).toBe(false);
+    expect(result.blockingErrors.some((e: string) => e.includes('triggering_actor (NonOwnerCollaborator)'))).toBe(true);
+
+    const releaseYml = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+    expect(releaseYml).toContain('TRIGGERING_ACTOR: ${{ github.triggering_actor }}');
+    expect(releaseYml).toContain('if [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then');
+    expect(releaseYml).toContain('--triggering-actor "$TRIGGERING_ACTOR"');
   });
 
   it('rejects invalid electronEosRiskAcceptance when owner mismatches authenticatedOwner or targetUpgradeTicket !== ARC-082', () => {

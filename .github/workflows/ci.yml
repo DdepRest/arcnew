@@ -118,6 +118,8 @@ jobs:
 
       - name: Verify Artifacts & Generate SHA-256 Checksums
         id: verify
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-win-artifacts.ps1
 

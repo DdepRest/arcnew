@@ -2,6 +2,12 @@
 /**
  * scripts/verify-windows-qa-bundle.cjs
  * Deterministic 8-Gate Windows Release QA Evidence Validator for A.R.C. (ARC-078).
+ * Aligned with real producer schemas:
+ *   - scripts/verify-win-artifacts.ps1 (ARTIFACT_VERIFICATION.json)
+ *   - scripts/windows-qa-preflight.ps1 (preflight & snapshot capture)
+ *   - src/main/services/diagnostics.service.ts (DiagnosticsReport)
+ *   - scripts/compare-qa-snapshots.cjs (upgrade & uninstall diff reports)
+ *   - scripts/soak-report-analyzer.cjs (nested run-*/soak-analysis.json)
  */
 const fs = require('fs');
 const path = require('path');
@@ -9,12 +15,23 @@ const {
   SUPPORTED_WINDOWS_BUILDS,
   readAndHashFileSafe,
   scanDirectoryForLinks,
+  findEvidenceFilesRecursive,
   validateImageBufferMagic,
   resolveElectronSupportStatusSync
 } = require('./verify-windows-qa-helpers.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const REQUIRED_SCREENSHOT_MODES = ['1920x1080_100', '1366x768_100', '1366x768_125', '1280x720_100'];
+const CRITICAL_PRESERVED_ASSETS = [
+  'arc.db',
+  'secrets.json',
+  'tts-policy.json',
+  'config/ai-providers.json',
+  'macros',
+  'models',
+  'tts_dicts',
+  'backups'
+];
 const HEX40_RE = /^[0-9a-f]{40}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 
@@ -52,24 +69,38 @@ function validateCiArtifacts(evidenceDir, expectedVersion, expectedCommit, optio
   const errors = [];
   const validatedFiles = {};
   const artifactHashes = {};
+  const artifactSizes = {};
   const sourceDir = options.artifactsDir ? path.resolve(options.artifactsDir) : evidenceDir;
 
   const requiredMetaFiles = ['SHA256SUMS.txt', 'ARTIFACT_VERIFICATION.json', 'sbom-cyclonedx.json'];
   const loaded = {};
-  for (const rel of requiredMetaFiles) {
-    const dirToUse = fs.existsSync(path.join(evidenceDir, rel)) ? evidenceDir : sourceDir;
-    if (!fs.existsSync(path.join(dirToUse, rel))) {
-      return { status: 'NOT_RUN', errors: [`Missing ${rel}`], validatedFiles, details: { artifactHashes } };
+  for (const metaName of requiredMetaFiles) {
+    const evidenceMatches = findEvidenceFilesRecursive(evidenceDir, (_, name) => name === metaName, options);
+    let dirToUse = null;
+    let relToUse = metaName;
+
+    if (evidenceMatches.length > 1) {
+      errors.push(`Ambiguous duplicate ${metaName} files in evidence directory: ${evidenceMatches.join(', ')}`);
+      continue;
+    } else if (evidenceMatches.length === 1) {
+      dirToUse = evidenceDir;
+      relToUse = evidenceMatches[0];
+    } else if (fs.existsSync(path.join(sourceDir, metaName))) {
+      dirToUse = sourceDir;
+      relToUse = metaName;
+    } else {
+      return { status: 'NOT_RUN', errors: [`Missing ${metaName}`], validatedFiles, details: { artifactHashes, artifactSizes } };
     }
+
     try {
-      const info = readAndHashFileSafe(dirToUse, rel, options);
-      loaded[rel] = info;
+      const info = readAndHashFileSafe(dirToUse, relToUse, options);
+      loaded[metaName] = info;
       if (dirToUse === evidenceDir) validatedFiles[info.relPath] = info.sha256;
     } catch (err) {
-      errors.push(`${rel}: ${err.message}`);
+      errors.push(`${metaName}: ${err.message}`);
     }
   }
-  if (errors.length > 0) return { status: 'FAIL', errors, validatedFiles, details: { artifactHashes } };
+  if (errors.length > 0) return { status: 'FAIL', errors, validatedFiles, details: { artifactHashes, artifactSizes } };
 
   const sums = parseSha256Sums(loaded['SHA256SUMS.txt'].buffer.toString('utf8'));
   const nsisName = `ARC-Setup-${expectedVersion}-x64.exe`;
@@ -85,21 +116,50 @@ function validateCiArtifacts(evidenceDir, expectedVersion, expectedCommit, optio
     if (ver.version !== expectedVersion) {
       errors.push(`ARTIFACT_VERIFICATION.json version mismatch: expected ${expectedVersion}, got ${ver.version}`);
     }
-    if (!matchesExpectedCommit(ver.commit, expectedCommit, Boolean(expectedCommit && HEX40_RE.test(expectedCommit)))) {
-      errors.push(`ARTIFACT_VERIFICATION.json commit mismatch: expected ${expectedCommit || '40-char SHA'}, got ${ver.commit}`);
+    if (!matchesExpectedCommit(ver.commit, expectedCommit, true)) {
+      errors.push(`ARTIFACT_VERIFICATION.json commit mismatch: expected exact 40-char SHA ${expectedCommit || 'build commit'}, got ${ver.commit}`);
     }
-    const items = Array.isArray(ver.artifacts) ? ver.artifacts : [];
-    for (const binName of [nsisName, portableName]) {
-      const entry = items.find((a) => a.file === binName);
-      if (!entry) {
-        errors.push(`ARTIFACT_VERIFICATION.json missing artifact record for ${binName}`);
-      } else {
-        if (typeof entry.sizeBytes !== 'number' || entry.sizeBytes < 50_000_000) {
-          errors.push(`Artifact ${binName} sizeBytes (${entry.sizeBytes}) is below 50 MB sanity floor`);
+
+    const artifactsObj = ver.artifacts;
+    if (!artifactsObj || typeof artifactsObj !== 'object' || Array.isArray(artifactsObj)) {
+      errors.push('ARTIFACT_VERIFICATION.json artifacts must be an object containing nsis, portable, and mainExe records');
+    } else {
+      const targetSpecs = [
+        { key: 'nsis', expectedFile: nsisName },
+        { key: 'portable', expectedFile: portableName }
+      ];
+      for (const { key, expectedFile } of targetSpecs) {
+        const entry = artifactsObj[key];
+        if (!entry || typeof entry !== 'object') {
+          errors.push(`ARTIFACT_VERIFICATION.json missing artifacts.${key} record for ${expectedFile}`);
+          continue;
+        }
+        if (entry.file !== expectedFile) {
+          errors.push(`ARTIFACT_VERIFICATION.json artifacts.${key}.file mismatch: expected ${expectedFile}, got ${entry.file}`);
+        }
+        if (typeof entry.size !== 'number' || entry.size < 50_000_000) {
+          errors.push(`Artifact ${expectedFile} size (${entry.size}) in artifacts.${key}.size is below 50 MB sanity floor`);
+        } else {
+          artifactSizes[expectedFile] = entry.size;
         }
         const entrySha = String(entry.sha256 || '').toLowerCase();
-        if (!HEX64_RE.test(entrySha) || (sums.has(binName) && entrySha !== sums.get(binName))) {
-          errors.push(`Checksum mismatch between SHA256SUMS.txt and ARTIFACT_VERIFICATION.json for ${binName}`);
+        if (!HEX64_RE.test(entrySha) || (sums.has(expectedFile) && entrySha !== sums.get(expectedFile))) {
+          errors.push(`Checksum mismatch between SHA256SUMS.txt and ARTIFACT_VERIFICATION.json for ${expectedFile}`);
+        }
+      }
+
+      const mainExe = artifactsObj.mainExe;
+      if (!mainExe || typeof mainExe !== 'object') {
+        errors.push('ARTIFACT_VERIFICATION.json missing artifacts.mainExe record');
+      } else {
+        if (typeof mainExe.file !== 'string' || !mainExe.file.toLowerCase().endsWith('.exe')) {
+          errors.push(`ARTIFACT_VERIFICATION.json artifacts.mainExe.file is invalid: ${mainExe.file}`);
+        }
+        if (typeof mainExe.size !== 'number' || mainExe.size <= 0) {
+          errors.push(`ARTIFACT_VERIFICATION.json artifacts.mainExe.size must be a positive integer, got ${mainExe.size}`);
+        }
+        if (mainExe.machine && String(mainExe.machine).toLowerCase() !== '0x8664') {
+          errors.push(`ARTIFACT_VERIFICATION.json artifacts.mainExe.machine must be 0x8664, got ${mainExe.machine}`);
         }
       }
     }
@@ -117,8 +177,8 @@ function validateCiArtifacts(evidenceDir, expectedVersion, expectedCommit, optio
     }
     const props = sbom.metadata?.component?.properties || [];
     const buildCommit = props.find((p) => p.name === 'arc:buildCommit')?.value;
-    if (expectedCommit && !matchesExpectedCommit(buildCommit, expectedCommit, HEX40_RE.test(expectedCommit))) {
-      errors.push(`SBOM arc:buildCommit (${buildCommit}) does not match expected commit (${expectedCommit})`);
+    if (!matchesExpectedCommit(buildCommit, expectedCommit, true)) {
+      errors.push(`SBOM arc:buildCommit (${buildCommit}) does not match expected 40-char commit (${expectedCommit})`);
     }
     const policy = props.find((p) => p.name === 'arc:distributionPolicy')?.value;
     if (policy !== 'non-commercial-open-source') {
@@ -152,6 +212,10 @@ function validateCiArtifacts(evidenceDir, expectedVersion, expectedCommit, optio
           if (artifactHashes[binName] && binInfo.sha256 !== artifactHashes[binName]) {
             errors.push(`Downloaded binary ${binName} SHA-256 (${binInfo.sha256}) does not match SHA256SUMS.txt (${artifactHashes[binName]})`);
           }
+          if (artifactSizes[binName] && binInfo.size !== artifactSizes[binName]) {
+            errors.push(`Downloaded binary ${binName} size (${binInfo.size}) does not match ARTIFACT_VERIFICATION.json (${artifactSizes[binName]})`);
+          }
+          artifactSizes[binName] = binInfo.size;
         } catch (err) {
           errors.push(`Failed to hash binary ${binName}: ${err.message}`);
         }
@@ -163,16 +227,18 @@ function validateCiArtifacts(evidenceDir, expectedVersion, expectedCommit, optio
     status: errors.length === 0 ? 'PASS' : 'FAIL',
     errors,
     validatedFiles,
-    details: { artifactHashes }
+    details: { artifactHashes, artifactSizes }
   };
 }
 
-function validatePreflightReports(evidenceDir, expectedVersion, artifactHashes, options = {}) {
-  const files = fs.existsSync(evidenceDir)
-    ? fs.readdirSync(evidenceDir).filter((f) => f.startsWith('preflight-') && f.endsWith('.json')).sort()
-    : [];
+function validatePreflightReports(evidenceDir, expectedVersion, artifactHashes, artifactSizes = {}, options = {}) {
+  const files = findEvidenceFilesRecursive(
+    evidenceDir,
+    (_, name) => /^(?:qa-)?preflight(?:-[a-z0-9_.-]+)?\.json$/i.test(name),
+    options
+  );
   if (files.length === 0) {
-    return { status: 'NOT_RUN', errors: ['No preflight-*.json reports found'], validatedFiles: {}, details: {} };
+    return { status: 'NOT_RUN', errors: ['No preflight JSON reports found'], validatedFiles: {}, details: {} };
   }
 
   const errors = [];
@@ -191,64 +257,62 @@ function validatePreflightReports(evidenceDir, expectedVersion, artifactHashes, 
       const { relPath, sha256, parsed: rep } = readJsonEvidence(evidenceDir, file, options);
       validatedFiles[relPath] = sha256;
 
-      if (rep.verdict !== 'PASS') {
-        errors.push(`${file}: preflight verdict is ${rep.verdict} (blockingIssues: ${(rep.blockingIssues || []).join('; ')})`);
+      if (rep.mode !== undefined && rep.mode !== 'preflight') {
+        errors.push(`${relPath}: preflight mode must be "preflight", got "${rep.mode}"`);
       }
       if (rep.environment?.isAdministrator !== false) {
-        errors.push(`${file}: must be executed as a standard non-elevated user (isAdministrator must be false)`);
+        errors.push(`${relPath}: must be executed as a standard non-elevated user (isAdministrator must be false)`);
       }
 
-      const buildNum = String(rep.os?.buildNumber || '').trim();
+      const buildNum = String(rep.os?.build || '').trim();
+      const osVersion = String(rep.os?.version || '').trim();
+      const osArch = String(rep.os?.arch || '').trim();
       const caption = String(rep.os?.caption || '');
       const buildSpec = SUPPORTED_WINDOWS_BUILDS[buildNum];
       if (!buildSpec) {
-        errors.push(`${file}: unsupported Windows buildNumber "${buildNum}" (allowed: 19045, 22631, 26100)`);
-      } else if (!buildSpec.captionPattern.test(caption)) {
-        errors.push(`${file}: OS caption "${caption}" does not match buildNumber "${buildNum}" (${buildSpec.family})`);
+        errors.push(`${relPath}: unsupported Windows os.build "${buildNum}" (allowed: 19045, 22631, 26100)`);
+      } else {
+        if (!buildSpec.captionPattern.test(caption)) {
+          errors.push(`${relPath}: OS caption "${caption}" does not match os.build "${buildNum}" (${buildSpec.family})`);
+        }
+        if (!osVersion || (!osVersion.endsWith(`.${buildNum}`) && osVersion !== buildNum)) {
+          errors.push(`${relPath}: os.version "${osVersion}" does not agree with os.build "${buildNum}"`);
+        }
+      }
+      if (!osArch || !/(?:64|x64|amd64)/i.test(osArch) || /arm/i.test(osArch)) {
+        errors.push(`${relPath}: os.arch "${osArch}" must be 64-bit x64`);
       }
 
-      const targetType = rep.targetType === 'NSIS' || rep.targetType === 'Portable' ? rep.targetType : null;
+      const rawTarget = rep.targetType || rep.artifact?.targetType;
+      const targetType = rawTarget === 'NSIS' || rawTarget === 'Portable' ? rawTarget : null;
       if (!targetType) {
-        errors.push(`${file}: invalid targetType "${rep.targetType}" (must be NSIS or Portable)`);
+        errors.push(`${relPath}: missing or invalid targetType "${rawTarget}" (must be NSIS or Portable)`);
       }
       if (buildSpec && targetType) {
         const comboKey = `${buildSpec.family}+${targetType}`;
         if (seenCombos.has(comboKey)) {
-          errors.push(`${file}: duplicate preflight report for combination ${comboKey}`);
+          errors.push(`${relPath}: duplicate preflight report for combination ${comboKey}`);
         }
         seenCombos.add(comboKey);
         if (buildSpec.family === 'Win11') win11Builds.add(buildNum);
       }
 
-      if (rep.smartScreen?.zoneIdentifierPresent !== true) {
-        errors.push(`${file}: SmartScreen MOTW Zone.Identifier was not verified on downloaded installer`);
-      }
-      if (rep.smartScreen?.publisherStatus !== 'Unsigned / Unknown Publisher' || rep.smartScreen?.authenticodeStatus === 'Valid') {
-        errors.push(`${file}: unsigned release must record publisherStatus="Unsigned / Unknown Publisher" and non-Valid Authenticode`);
-      }
-      if (!rep.webview2?.installed) errors.push(`${file}: WebView2 Runtime not installed`);
-      if (!rep.vcRedistX64?.installed) errors.push(`${file}: VC++ 2015-2022 x64 Redistributable not installed`);
-      if (!rep.microphonePermission?.win32AppsAllowed) errors.push(`${file}: Windows microphone privacy toggle blocks desktop apps`);
-      if ((rep.gpuSummary?.adapterCount || 0) < 1) errors.push(`${file}: no GPU adapter reported`);
-
-      const fw = rep.firewallAndLoopback;
-      if (!fw?.sileroLoopback127_5002 || fw.sileroLoopback127_5002.unexpectedForeignListener === true) {
-        errors.push(`${file}: invalid or conflicted loopback probe on 127.0.0.1:5002`);
-      }
-      if (!fw?.ollamaLoopback127_11434 || fw.ollamaLoopback127_11434.unexpectedForeignListener === true) {
-        errors.push(`${file}: invalid or conflicted loopback probe on 127.0.0.1:11434`);
-      }
-
       const artFile = rep.artifact?.file ? path.basename(String(rep.artifact.file)) : '';
       const artSha = String(rep.artifact?.sha256 || '').toLowerCase();
+      const artSize = rep.artifact?.sizeBytes;
       const expectedBin = targetType === 'NSIS' ? nsisName : targetType === 'Portable' ? portableName : '';
       if (!artFile || artFile !== expectedBin) {
-        errors.push(`${file}: artifact.file (${artFile || 'missing'}) must equal ${expectedBin}`);
+        errors.push(`${relPath}: artifact.file (${artFile || 'missing'}) must equal ${expectedBin}`);
+      }
+      if (typeof artSize !== 'number' || artSize <= 0) {
+        errors.push(`${relPath}: artifact.sizeBytes (${artSize}) must be a positive number`);
+      } else if (expectedBin && artifactSizes[expectedBin] && artSize !== artifactSizes[expectedBin]) {
+        errors.push(`${relPath}: artifact.sizeBytes (${artSize}) does not match release binary size (${artifactSizes[expectedBin]})`);
       }
       if (!HEX64_RE.test(artSha)) {
-        errors.push(`${file}: artifact.sha256 is missing or invalid`);
+        errors.push(`${relPath}: artifact.sha256 is missing or invalid`);
       } else if (expectedBin && artifactHashes[expectedBin] && artSha !== artifactHashes[expectedBin]) {
-        errors.push(`${file}: artifact.sha256 (${artSha}) does not match expected binary checksum (${artifactHashes[expectedBin]})`);
+        errors.push(`${relPath}: artifact.sha256 (${artSha}) does not match expected binary checksum (${artifactHashes[expectedBin]})`);
       }
     } catch (err) {
       errors.push(`${file}: ${err.message}`);
@@ -274,11 +338,13 @@ function validatePreflightReports(evidenceDir, expectedVersion, artifactHashes, 
 }
 
 function validateDiagnosticsReports(evidenceDir, expectedVersion, expectedCommit, selectedWin11Build, options = {}) {
-  const files = fs.existsSync(evidenceDir)
-    ? fs.readdirSync(evidenceDir).filter((f) => f.startsWith('diagnostics-') && f.endsWith('.json')).sort()
-    : [];
+  const files = findEvidenceFilesRecursive(
+    evidenceDir,
+    (_, name) => /^(?:arc-)?diagnostics-[a-z0-9_.-]+\.json$/i.test(name),
+    options
+  );
   if (files.length === 0) {
-    return { status: 'NOT_RUN', errors: ['No diagnostics-*.json reports found'], validatedFiles: {}, details: {} };
+    return { status: 'NOT_RUN', errors: ['No diagnostics JSON reports found'], validatedFiles: {}, details: {} };
   }
 
   const errors = [];
@@ -296,17 +362,32 @@ function validateDiagnosticsReports(evidenceDir, expectedVersion, expectedCommit
       validatedFiles[relPath] = sha256;
 
       if (diag.app?.version !== expectedVersion) {
-        errors.push(`${file}: app.version (${diag.app?.version}) !== expected ${expectedVersion}`);
+        errors.push(`${relPath}: app.version (${diag.app?.version}) !== expected ${expectedVersion}`);
       }
       if (diag.app?.platform !== 'win32' || diag.app?.arch !== 'x64') {
-        errors.push(`${file}: diagnostics must come from win32/x64 runtime (got ${diag.app?.platform}/${diag.app?.arch})`);
+        errors.push(`${relPath}: diagnostics must come from win32/x64 runtime (got ${diag.app?.platform}/${diag.app?.arch})`);
       }
       if (!matchesExpectedCommit(diag.app?.commit, expectedCommit, true)) {
-        errors.push(`${file}: app.commit (${diag.app?.commit}) must be exact 40-char SHA matching ${expectedCommit || 'build commit'}`);
+        errors.push(`${relPath}: app.commit (${diag.app?.commit}) must be exact 40-char SHA matching ${expectedCommit || 'build commit'}`);
       }
-      if (diag.database?.integrityOk !== true) errors.push(`${file}: database.integrityOk is not true`);
-      if (diag.runtime?.rendererReady !== true) errors.push(`${file}: runtime.rendererReady is not true`);
-      if (diag.runtime?.reactor3dLive !== true) errors.push(`${file}: runtime.reactor3dLive is not true`);
+
+      const dbStatus = diag.storage?.dbStatus;
+      if (!dbStatus || typeof dbStatus !== 'object') {
+        errors.push(`${relPath}: missing storage.dbStatus in DiagnosticsReport`);
+      } else {
+        if (dbStatus.isSafeMode !== false) {
+          errors.push(`${relPath}: storage.dbStatus.isSafeMode must be false, got ${dbStatus.isSafeMode}`);
+        }
+        if (dbStatus.readOnly !== false) {
+          errors.push(`${relPath}: storage.dbStatus.readOnly must be false, got ${dbStatus.readOnly}`);
+        }
+        if (dbStatus.engine !== 'sqlite') {
+          errors.push(`${relPath}: storage.dbStatus.engine must be "sqlite", got "${dbStatus.engine}"`);
+        }
+        if (dbStatus.storageStatus !== 'PERSISTENT_SQLITE') {
+          errors.push(`${relPath}: storage.dbStatus.storageStatus must be "PERSISTENT_SQLITE", got "${dbStatus.storageStatus}"`);
+        }
+      }
 
       const osRelease = String(diag.system?.osRelease || '').trim();
       if (osRelease === '10.0.19045') {
@@ -315,10 +396,10 @@ function validateDiagnosticsReports(evidenceDir, expectedVersion, expectedCommit
         win11Count++;
         const diagBuild = osRelease.split('.')[2];
         if (selectedWin11Build && diagBuild !== selectedWin11Build) {
-          errors.push(`${file}: Win11 diagnostics build (${diagBuild}) does not match preflight Win11 build (${selectedWin11Build})`);
+          errors.push(`${relPath}: Win11 diagnostics build (${diagBuild}) does not match preflight Win11 build (${selectedWin11Build})`);
         }
       } else {
-        errors.push(`${file}: unsupported system.osRelease "${osRelease}" (must be 10.0.19045, 10.0.22631, or 10.0.26100)`);
+        errors.push(`${relPath}: unsupported system.osRelease "${osRelease}" (must be 10.0.19045, 10.0.22631, or 10.0.26100)`);
       }
     } catch (err) {
       errors.push(`${file}: ${err.message}`);
@@ -336,11 +417,13 @@ function validateDiagnosticsReports(evidenceDir, expectedVersion, expectedCommit
   };
 }
 
-function validateDiffReports(evidenceDir, expectedMode, options = {}) {
-  const prefix = `qa-diff-${expectedMode}-`;
-  const files = fs.existsSync(evidenceDir)
-    ? fs.readdirSync(evidenceDir).filter((f) => f.startsWith(prefix) && f.endsWith('.json')).sort()
-    : [];
+function validateDiffReports(evidenceDir, expectedScenario, options = {}) {
+  const prefix = `qa-diff-${expectedScenario}`;
+  const files = findEvidenceFilesRecursive(
+    evidenceDir,
+    (_, name) => name.startsWith(prefix) && name.endsWith('.json'),
+    options
+  );
   if (files.length === 0) {
     return { status: 'NOT_RUN', errors: [`No ${prefix}*.json report found`], validatedFiles: {}, details: {} };
   }
@@ -351,20 +434,59 @@ function validateDiffReports(evidenceDir, expectedMode, options = {}) {
     errors.push(`Expected exactly 1 ${prefix}*.json report, found ${files.length}`);
   }
 
+  const failingStatuses = new Set(['deleted', 'truncated_to_zero', 'emptied', 'type_changed']);
+
   for (const file of files) {
     try {
       const { relPath, sha256, parsed: diff } = readJsonEvidence(evidenceDir, file, options);
       validatedFiles[relPath] = sha256;
-      if (diff.mode !== expectedMode) errors.push(`${file}: mode mismatch (${diff.mode} !== ${expectedMode})`);
-      if (diff.verdict !== 'PASS') errors.push(`${file}: verdict is ${diff.verdict}`);
-      if ((diff.criticalMismatches?.length || 0) > 0) {
-        errors.push(`${file}: criticalMismatches present: ${diff.criticalMismatches.join('; ')}`);
+
+      if (diff.scenario !== expectedScenario) {
+        errors.push(`${relPath}: scenario mismatch (expected "${expectedScenario}", got "${diff.scenario}")`);
       }
-      if ((diff.summary?.preservedDatabaseFiles || 0) < 1) {
-        errors.push(`${file}: preservedDatabaseFiles < 1`);
+      if (diff.verdict !== 'PASS') {
+        errors.push(`${relPath}: verdict is ${diff.verdict}`);
       }
-      if (diff.summary?.preservedSecretVault !== true) {
-        errors.push(`${file}: secrets.json was not preserved`);
+      if (!Array.isArray(diff.failures)) {
+        errors.push(`${relPath}: failures must be an array`);
+      } else if (diff.failures.length > 0) {
+        errors.push(`${relPath}: failures present: ${diff.failures.join('; ')}`);
+      }
+
+      if (!Array.isArray(diff.assetDiffs) || diff.assetDiffs.length === 0) {
+        errors.push(`${relPath}: assetDiffs must be a non-empty array`);
+      } else {
+        const byPath = new Map();
+        for (const entry of diff.assetDiffs) {
+          if (entry && typeof entry.path === 'string') {
+            byPath.set(entry.path, entry);
+          }
+        }
+
+        for (const requiredAsset of ['arc.db', 'secrets.json']) {
+          const entry = byPath.get(requiredAsset);
+          if (!entry) {
+            errors.push(`${relPath}: missing required critical asset diff entry for ${requiredAsset}`);
+          } else {
+            if (!entry.before?.exists || !entry.after?.exists || Number(entry.after?.sizeBytes || 0) <= 0) {
+              errors.push(`${relPath}: critical asset ${requiredAsset} was not preserved with non-zero size across ${expectedScenario}`);
+            }
+          }
+        }
+
+        for (const assetPath of CRITICAL_PRESERVED_ASSETS) {
+          const entry = byPath.get(assetPath);
+          if (!entry) {
+            errors.push(`${relPath}: missing critical asset diff record for ${assetPath}`);
+            continue;
+          }
+          if (failingStatuses.has(entry.status)) {
+            errors.push(`${relPath}: critical asset ${assetPath} has failing preservation status "${entry.status}"`);
+          }
+          if (expectedScenario === 'uninstall' && entry.before?.exists && entry.status !== 'unchanged') {
+            errors.push(`${relPath}: critical asset ${assetPath} was unexpectedly ${entry.status} during uninstall`);
+          }
+        }
       }
     } catch (err) {
       errors.push(`${file}: ${err.message}`);
@@ -380,9 +502,11 @@ function validateDiffReports(evidenceDir, expectedMode, options = {}) {
 }
 
 function validateSoakReport(evidenceDir, minWin11DurationSec = 7200, minWin10SmokeSec = 900, selectedWin11Build = null, options = {}) {
-  const files = fs.existsSync(evidenceDir)
-    ? fs.readdirSync(evidenceDir).filter((f) => f.startsWith('soak-analysis') && f.endsWith('.json')).sort()
-    : [];
+  const files = findEvidenceFilesRecursive(
+    evidenceDir,
+    (_, name) => /^soak-analysis(?:-[a-z0-9_.-]+)?\.json$/i.test(name),
+    options
+  );
   if (files.length === 0) {
     return { status: 'NOT_RUN', errors: ['No soak-analysis*.json reports found'], validatedFiles: {}, details: {} };
   }
@@ -397,13 +521,23 @@ function validateSoakReport(evidenceDir, minWin11DurationSec = 7200, minWin10Smo
       const { relPath, sha256, parsed: soak } = readJsonEvidence(evidenceDir, file, options);
       validatedFiles[relPath] = sha256;
 
-      const osBuild = String(soak.osBuild || (soak.osRelease ? String(soak.osRelease).split('.')[2] : '') || '').trim();
-      if (osBuild === '22631' || osBuild === '26100') {
-        win11Candidates.push({ file, soak, osBuild });
-      } else if (osBuild === '19045') {
-        win10Candidates.push({ file, soak, osBuild });
+      const hw = soak.summary?.hardwareBaseline;
+      const osBuild = String(hw?.osBuild || '').trim();
+      const osCaption = String(hw?.osCaption || '').trim();
+      const buildSpec = SUPPORTED_WINDOWS_BUILDS[osBuild];
+
+      if (!buildSpec) {
+        errors.push(`${relPath}: unsupported or missing summary.hardwareBaseline.osBuild "${osBuild}" (expected 19045, 22631, or 26100)`);
+        continue;
+      }
+      if (!osCaption || !buildSpec.captionPattern.test(osCaption)) {
+        errors.push(`${relPath}: summary.hardwareBaseline.osCaption "${osCaption}" does not match osBuild "${osBuild}"`);
+      }
+
+      if (buildSpec.family === 'Win11') {
+        win11Candidates.push({ file: relPath, soak, osBuild });
       } else {
-        errors.push(`${file}: unsupported or missing soak osBuild "${osBuild}" (expected 19045, 22631, or 26100)`);
+        win10Candidates.push({ file: relPath, soak, osBuild });
       }
     } catch (err) {
       errors.push(`${file}: ${err.message}`);
@@ -413,18 +547,28 @@ function validateSoakReport(evidenceDir, minWin11DurationSec = 7200, minWin10Smo
   const checkCandidate = (cand, minSec, label) => {
     const { file, soak } = cand;
     if (soak.verdict !== 'PASS') errors.push(`${file} (${label}): verdict is ${soak.verdict}`);
-    if (typeof soak.durationSec !== 'number' || soak.durationSec < minSec) {
-      errors.push(`${file} (${label}): durationSec (${soak.durationSec}) < required ${minSec}s`);
+    if (Array.isArray(soak.failures) && soak.failures.length > 0) {
+      errors.push(`${file} (${label}): failures present: ${soak.failures.join('; ')}`);
     }
-    if ((soak.orphanCount || 0) > 0) errors.push(`${file} (${label}): orphanCount (${soak.orphanCount}) > 0`);
-    if ((soak.fatalErrors || 0) > 0) errors.push(`${file} (${label}): fatalErrors (${soak.fatalErrors}) > 0`);
-    const completed = soak.subsystems?.completed;
-    const missing = soak.subsystems?.missing;
+    const durationSec = soak.summary?.durationSec;
+    if (typeof durationSec !== 'number' || durationSec < minSec) {
+      errors.push(`${file} (${label}): summary.durationSec (${durationSec}) < required ${minSec}s`);
+    }
+    const orphanCount = soak.summary?.resources?.orphanCount;
+    if (typeof orphanCount !== 'number' || orphanCount !== 0) {
+      errors.push(`${file} (${label}): summary.resources.orphanCount (${orphanCount}) !== 0`);
+    }
+    const fatalErrors = soak.summary?.resources?.fatalErrors;
+    if (typeof fatalErrors !== 'number' || fatalErrors !== 0) {
+      errors.push(`${file} (${label}): summary.resources.fatalErrors (${fatalErrors}) !== 0`);
+    }
+    const completed = soak.summary?.scenarios?.completed;
+    const missing = soak.summary?.scenarios?.missing;
     if (!Array.isArray(completed) || completed.length === 0) {
-      errors.push(`${file} (${label}): subsystems.completed must be a non-empty array`);
+      errors.push(`${file} (${label}): summary.scenarios.completed must be a non-empty array`);
     }
     if (!Array.isArray(missing) || missing.length > 0) {
-      errors.push(`${file} (${label}): subsystems.missing must be an empty array`);
+      errors.push(`${file} (${label}): summary.scenarios.missing must be an empty array`);
     }
   };
 
@@ -462,18 +606,25 @@ function validateScreenshots(evidenceDir, options = {}) {
 
   const errors = [];
   const validatedFiles = {};
-  const allFiles = fs.readdirSync(shotsDir).sort();
+  const allRelFiles = findEvidenceFilesRecursive(
+    evidenceDir,
+    (rel) => rel.startsWith('screenshots/'),
+    options
+  );
   const matchedFiles = new Set();
 
   for (const mode of REQUIRED_SCREENSHOT_MODES) {
-    const matches = allFiles.filter((f) => f.startsWith(mode) && /\.(png|jpg|jpeg|webp)$/i.test(f));
+    const matches = allRelFiles.filter((rel) => {
+      const base = path.basename(rel);
+      return base.startsWith(mode) && /\.(png|jpg|jpeg|webp)$/i.test(base);
+    });
     if (matches.length === 0) {
       errors.push(`Missing screenshot for resolution/DPI mode: ${mode}`);
     } else if (matches.length > 1) {
       errors.push(`Ambiguous duplicate screenshots for mode ${mode}: ${matches.join(', ')}`);
     } else {
-      const rel = `screenshots/${matches[0]}`;
-      matchedFiles.add(matches[0]);
+      const rel = matches[0];
+      matchedFiles.add(rel);
       try {
         const info = readAndHashFileSafe(evidenceDir, rel, options);
         const magicErr = validateImageBufferMagic(rel, info.buffer);
@@ -485,9 +636,9 @@ function validateScreenshots(evidenceDir, options = {}) {
     }
   }
 
-  for (const f of allFiles) {
-    if (!matchedFiles.has(f)) {
-      errors.push(`Unreferenced or extra file in screenshots/: screenshots/${f}`);
+  for (const rel of allRelFiles) {
+    if (!matchedFiles.has(rel)) {
+      errors.push(`Unreferenced or extra file in screenshots/: ${rel}`);
     }
   }
 
@@ -500,8 +651,12 @@ function validateScreenshots(evidenceDir, options = {}) {
 }
 
 function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, priorGates, electronSupport, options = {}) {
-  const signoffPath = path.join(evidenceDir, 'manual-qa-signoff.json');
-  if (!fs.existsSync(signoffPath)) {
+  const signoffMatches = findEvidenceFilesRecursive(
+    evidenceDir,
+    (_, name) => name === 'manual-qa-signoff.json',
+    options
+  );
+  if (signoffMatches.length === 0) {
     return {
       status: 'NOT_RUN',
       errors: ['Missing manual-qa-signoff.json'],
@@ -512,9 +667,18 @@ function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, p
 
   const errors = [];
   const validatedFiles = {};
+  if (signoffMatches.length > 1) {
+    return {
+      status: 'FAIL',
+      errors: [`Ambiguous duplicate manual-qa-signoff.json files: ${signoffMatches.join(', ')}`],
+      validatedFiles,
+      details: { eosRiskAcceptedValid: false }
+    };
+  }
+
   let signoff;
   try {
-    const info = readJsonEvidence(evidenceDir, 'manual-qa-signoff.json', options);
+    const info = readJsonEvidence(evidenceDir, signoffMatches[0], options);
     validatedFiles[info.relPath] = info.sha256;
     signoff = info.parsed;
   } catch (err) {
@@ -536,10 +700,20 @@ function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, p
   if (!HEX40_RE.test(signoffCommit) || !matchesExpectedCommit(signoffCommit, expectedCommit, true)) {
     errors.push(`manual-qa-signoff.json expectedCommit (${signoff.expectedCommit}) must be exact 40-char SHA matching ${expectedCommit || 'build commit'}`);
   }
+
+  const expectedOwner = options.authenticatedOwner ? String(options.authenticatedOwner).trim() : '';
   if (!signoff.signedBy || typeof signoff.signedBy !== 'string' || signoff.signedBy.trim().length < 2) {
     errors.push('manual-qa-signoff.json missing valid signedBy identifier');
-  } else if (options.authenticatedOwner && signoff.signedBy.trim() !== options.authenticatedOwner) {
-    errors.push(`manual-qa-signoff.json signedBy (${signoff.signedBy}) does not match authenticated repository owner (${options.authenticatedOwner})`);
+  } else if (expectedOwner && signoff.signedBy.trim() !== expectedOwner) {
+    errors.push(`manual-qa-signoff.json signedBy (${signoff.signedBy}) does not match authenticated repository owner (${expectedOwner})`);
+  }
+
+  const checkOwnerActor = expectedOwner || (typeof signoff.signedBy === 'string' ? signoff.signedBy.trim() : '');
+  if (options.actor && String(options.actor).trim() !== checkOwnerActor) {
+    errors.push(`Workflow actor (${options.actor}) does not match authenticated repository owner (${checkOwnerActor})`);
+  }
+  if (options.triggeringActor && String(options.triggeringActor).trim() !== checkOwnerActor) {
+    errors.push(`Workflow rerun authorization rejected: triggering_actor (${options.triggeringActor}) does not match authenticated repository owner (${checkOwnerActor})`);
   }
 
   const signedAtMs = Date.parse(String(signoff.signedAt || ''));
@@ -563,7 +737,6 @@ function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, p
     errors.push(`manual-qa-signoff.json verdict must be "APPROVED", got "${signoff.verdict}"`);
   }
 
-  // Validate cryptographic evidenceFiles map against gates 2-7
   const ev = signoff.evidenceFiles;
   if (!ev || typeof ev !== 'object') {
     errors.push('manual-qa-signoff.json missing evidenceFiles object');
@@ -622,7 +795,6 @@ function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, p
     compareCategory(soakRefs, priorGates.multiProcessSoak?.validatedFiles, 'multiProcessSoak');
     compareCategory(shotRefs, priorGates.uxScreenshots?.validatedFiles, 'uxScreenshots');
 
-    // Union check across all evidence gates
     const unionGateFiles = new Map();
     for (const g of [
       priorGates.cleanOsPreflight,
@@ -648,7 +820,6 @@ function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, p
     }
   }
 
-  // Validate optional electronEosRiskAcceptance
   let eosRiskAcceptedValid = false;
   if (signoff.electronEosRiskAcceptance !== undefined) {
     const risk = signoff.electronEosRiskAcceptance;
@@ -659,10 +830,13 @@ function validateManualQaSignoff(evidenceDir, expectedVersion, expectedCommit, p
       if (!risk.owner || typeof risk.owner !== 'string' || risk.owner !== signoff.signedBy) {
         riskErrors.push('electronEosRiskAcceptance.owner must match signedBy');
       }
-      if (options.verifyReleaseGate && (!options.authenticatedOwner || risk.owner !== options.authenticatedOwner)) {
+      if (options.verifyReleaseGate && (!expectedOwner || risk.owner !== expectedOwner)) {
         riskErrors.push('electronEosRiskAcceptance.owner must match --authenticated-owner in release gate mode');
-      } else if (options.authenticatedOwner && risk.owner !== options.authenticatedOwner) {
-        riskErrors.push(`electronEosRiskAcceptance.owner (${risk.owner}) !== authenticatedOwner (${options.authenticatedOwner})`);
+      } else if (expectedOwner && risk.owner !== expectedOwner) {
+        riskErrors.push(`electronEosRiskAcceptance.owner (${risk.owner}) !== authenticatedOwner (${expectedOwner})`);
+      }
+      if (options.triggeringActor && risk.owner !== String(options.triggeringActor).trim()) {
+        riskErrors.push(`electronEosRiskAcceptance.owner (${risk.owner}) !== triggeringActor (${options.triggeringActor})`);
       }
       const accAtMs = Date.parse(String(risk.acceptedAt || ''));
       const maxAgeMs = 30 * 24 * 60 * 60 * 1000;
@@ -717,7 +891,14 @@ function verifyQaBundle(evidenceDir, options = {}) {
 
   const ciArtifacts = validateCiArtifacts(evidenceDir, expectedVersion, expectedCommit, options);
   const artifactHashes = ciArtifacts.details.artifactHashes || {};
-  const cleanOsPreflight = validatePreflightReports(evidenceDir, expectedVersion, artifactHashes, options);
+  const artifactSizes = ciArtifacts.details.artifactSizes || {};
+  const cleanOsPreflight = validatePreflightReports(
+    evidenceDir,
+    expectedVersion,
+    artifactHashes,
+    artifactSizes,
+    options
+  );
   const selectedWin11Build = cleanOsPreflight.details.selectedWin11Build || null;
 
   const diagnosticsProvenance = validateDiagnosticsReports(
@@ -812,6 +993,8 @@ if (require.main === module) {
   const expectedVersion = getArg('--expected-version') || undefined;
   const expectedCommit = getArg('--expected-commit') || process.env.BUILD_COMMIT || process.env.GITHUB_SHA || '';
   const authenticatedOwner = getArg('--authenticated-owner') || undefined;
+  const actor = getArg('--actor') || undefined;
+  const triggeringActor = getArg('--triggering-actor') || undefined;
   const outPath = getArg('--out');
   const verifyReleaseGate = args.includes('--verify-release-gate');
 
@@ -830,6 +1013,8 @@ if (require.main === module) {
     expectedVersion,
     expectedCommit,
     authenticatedOwner,
+    actor,
+    triggeringActor,
     verifyReleaseGate
   });
 

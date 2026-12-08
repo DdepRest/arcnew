@@ -10,6 +10,8 @@ param(
   [ValidateSet("preflight", "snapshot-before", "snapshot-after", "compare-snapshots", "verify-bundle")]
   [string]$Mode = "preflight",
   [string]$ArtifactPath = "",
+  [ValidateSet("", "NSIS", "Portable")]
+  [string]$TargetType = "",
   [string]$UserDataDir = "",
   [string]$OutputDir = "qa-artifacts/windows-qa",
   [string]$BeforeSnapshotPath = "",
@@ -120,16 +122,35 @@ $profilePath = $env:USERPROFILE
 $hasSpacesInProfile = $profilePath -match '\s'
 $hasNonAsciiProfile = $profilePath -match '[^\x00-\x7F]'
 
+$resolvedTargetType = $TargetType
 $artifactInfo = $null
 if (-not [string]::IsNullOrWhiteSpace($ArtifactPath) -and (Test-Path -Path $ArtifactPath -PathType Leaf)) {
+  $leafName = Split-Path -Leaf $ArtifactPath
+  $inferredTarget = ""
+  if ($leafName -match '(?i)Setup') {
+    $inferredTarget = "NSIS"
+  } elseif ($leafName -match '(?i)Portable') {
+    $inferredTarget = "Portable"
+  }
+  if ([string]::IsNullOrWhiteSpace($resolvedTargetType)) {
+    $resolvedTargetType = $inferredTarget
+  } elseif (-not [string]::IsNullOrWhiteSpace($inferredTarget) -and $resolvedTargetType -ne $inferredTarget) {
+    throw "TargetType '$resolvedTargetType' conflicts with artifact filename '$leafName' (inferred '$inferredTarget')."
+  }
+
   $sig = Get-AuthenticodeSignature -FilePath $ArtifactPath
   $artifactInfo = [ordered]@{
-    file             = (Split-Path -Leaf $ArtifactPath)
+    file             = $leafName
+    targetType       = if (-not [string]::IsNullOrWhiteSpace($resolvedTargetType)) { $resolvedTargetType } else { $null }
     sizeBytes        = (Get-Item -Path $ArtifactPath).Length
     sha256           = (Get-FileHash -Path $ArtifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
     authenticode     = [string]$sig.Status
     signerSubject    = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { "" }
   }
+}
+
+if ($Mode -eq "preflight" -and [string]::IsNullOrWhiteSpace($resolvedTargetType)) {
+  throw "Preflight mode requires an explicit NSIS/Portable target identifier (-TargetType NSIS|Portable or -ArtifactPath pointing to ARC-Setup-*.exe / ARC-Portable-*.exe)."
 }
 
 $trackedUserAssets = @(
@@ -154,6 +175,7 @@ foreach ($rel in $trackedUserAssets) {
 $payload = [ordered]@{
   capturedAt         = (Get-Date).ToString("o")
   mode               = $Mode
+  targetType         = if (-not [string]::IsNullOrWhiteSpace($resolvedTargetType)) { $resolvedTargetType } else { $null }
   os                 = [ordered]@{
     caption = $os.Caption
     version = $os.Version
@@ -179,6 +201,7 @@ $payload = [ordered]@{
 }
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
-$outFile = Join-Path $absOut ("qa-{0}-{1}.json" -f $Mode, $ts)
+$targetSuffix = if (-not [string]::IsNullOrWhiteSpace($resolvedTargetType)) { "-$($resolvedTargetType.ToLowerInvariant())" } else { "" }
+$outFile = Join-Path $absOut ("qa-{0}{1}-{2}.json" -f $Mode, $targetSuffix, $ts)
 $payload | ConvertTo-Json -Depth 6 | Set-Content -Path $outFile -Encoding UTF8
 Write-Host "[Windows QA Preflight] Saved evidence snapshot to $outFile"

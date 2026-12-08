@@ -47,18 +47,18 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
 | 10 | `sleep_resume_lock_unlock` | Выход из сна/блокировки экрана восстанавливает планировщик, STT/TTS и UI | `NOT RUN` | |
 | 11 | `shutdown_active_tasks` | Закрытие при активных STT/TTS/download оставляет **0 orphan** процессов Python/STT | `NOT RUN` | |
 
-После окончания прогона проверить два обязательных отчёта для гейта `multiProcessSoak`:
-- `soak-analysis-win11.json` (первичный 2-часовой soak на Windows 11 build `22631` или `26100`, `durationSec >= 7200`, `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`);
-- `soak-analysis-win10.json` (многопроцессный smoke-soak на Windows 10 build `19045`, `durationSec >= 900`, `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`).
+После окончания прогона проверить два обязательных отчёта `soak/run-<id>/soak-analysis.json` (`scripts/soak-report-analyzer.cjs`) для гейта `multiProcessSoak`:
+- первичный 2-часовой soak на Windows 11 (`summary.hardwareBaseline.osBuild` = `22631` или `26100`, `summary.durationSec >= 7200`, `verdict: "PASS"`, `summary.resources.orphanCount === 0`, `summary.resources.fatalErrors === 0`, `summary.scenarios.missing: []`);
+- многопроцессный smoke-soak на Windows 10 (`summary.hardwareBaseline.osBuild` = `19045`, `summary.durationSec >= 900`, `verdict: "PASS"`, `summary.resources.orphanCount === 0`, `summary.resources.fatalErrors === 0`, `summary.scenarios.missing: []`).
 
 ---
 
 ## 2. S4-02 — Upgrade, Data Preservation & Uninstall QA
 
-1. Снять снимок `userData` на предыдущей версии: `windows-qa-preflight.ps1 -Mode snapshot-before`.
+1. Снять снимок `userData` на предыдущей версии: `windows-qa-preflight.ps1 -Mode snapshot-before -OutputDir C:\ARC-QA\evidence\upgrade`.
 2. Выполнить установку Release Candidate поверх существующей версии, запустить и корректно закрыть A.R.C.
-3. Снять снимок после обновления: `windows-qa-preflight.ps1 -Mode snapshot-after`.
-4. Проверить деинсталляцию (NSIS Uninstall) и убедиться, что `userData` сохраняется (`deleteAppDataOnUninstall: false`).
+3. Снять снимок после обновления: `windows-qa-preflight.ps1 -Mode snapshot-after -OutputDir C:\ARC-QA\evidence\upgrade` и сформировать отчёт `upgrade/qa-diff-upgrade-<ts>.json` (`windows-qa-preflight.ps1 -Mode compare-snapshots -Scenario upgrade`).
+4. Проверить деинсталляцию (NSIS Uninstall), сформировать отчёт `uninstall/qa-diff-uninstall-<ts>.json` (`-Scenario uninstall`) и убедиться, что `userData` сохраняется (`deleteAppDataOnUninstall: false`, `verdict: "PASS"`, `failures: []`, все критические активы `arc.db`, `secrets.json` и др. сохранены).
 
 | Проверка | Критерий | Статус | Evidence |
 |---|---|---|---|
@@ -75,9 +75,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
 
 | # | Конфигурация среды | NSIS | Portable | OS Build / Hardware / SHA / Логи |
 |---|---|---|---|---|
-| 1 | Чистая Windows 10 22H2 x64 (build `19045`, `preflight-win10-nsis.json` + `preflight-win10-portable.json` + `diagnostics-win10.json`) | `NOT RUN` | `NOT RUN` | |
-| 2 | Чистая Windows 11 23H2/24H2 x64 (единый выбранный build `22631` или `26100`, `preflight-win11-nsis.json` + `preflight-win11-portable.json` + `diagnostics-win11.json`) | `NOT RUN` | `NOT RUN` | |
-| 3 | Обычная учётная запись (без прав администратора, `isAdministrator: false`, `asInvoker`) | `NOT RUN` | `NOT RUN` | |
+| 1 | Чистая Windows 10 22H2 x64 (`os.build: "19045"`, `preflight/qa-preflight-nsis-*.json` + `preflight/qa-preflight-portable-*.json` + `diagnostics/arc-diagnostics-win10.json`) | `NOT RUN` | `NOT RUN` | |
+| 2 | Чистая Windows 11 23H2/24H2 x64 (единый выбранный `os.build: "22631"` или `"26100"`, `preflight/qa-preflight-nsis-*.json` + `preflight/qa-preflight-portable-*.json` + `diagnostics/arc-diagnostics-win11.json`) | `NOT RUN` | `NOT RUN` | |
+| 3 | Обычная учётная запись (без прав администратора, `environment.isAdministrator: false`, `asInvoker`) | `NOT RUN` | `NOT RUN` | |
 | 4 | Профиль пользователя с кириллицей и пробелами (`C:\Users\Тест Пользователь`) + SAPI TTS | `NOT RUN` | `NOT RUN` | |
 | 5 | Система без установленного Python | `NOT RUN` | `NOT RUN` | |
 | 6 | Система без FFmpeg | `NOT RUN` | `NOT RUN` | |
@@ -99,6 +99,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
 
 ---
 
-## 5. S4-06 / Gate 8 — Криптографический `manual-qa-signoff.json` и контроль поддержки Electron (`ARC-078`)
+## 5. S4-06 / Gate 8 — Криптографический `manual-qa-signoff.json`, архив `ARC-Windows-QA-Bundle-<full-commit-sha>.zip` и контроль поддержки Electron (`ARC-078`)
 
-Финальный 8-й гейт (`manualQaSignoff` в `scripts/verify-windows-qa-bundle.cjs`) требует наличия `manual-qa-signoff.json` с полным 40-символьным `expectedCommit`, булевыми флагами всех 7 чек-листов (`true`), `verdict: "APPROVED"` и криптографической картой `evidenceFiles` (`path` + `sha256`), строго совпадающей с множеством `validatedFiles` гейтов 2–7. Пока движок Electron остаётся на ветке `34.3.0` (`END_OF_SUPPORT`), для разрешения `publicDistributionAllowed: true` в Stage 2 требуется подписанный владельцем (`DdepRest`) блок `electronEosRiskAcceptance` с привязкой к `targetUpgradeTicket: "ARC-082"`.
+Финальный 8-й гейт (`manualQaSignoff` в `scripts/verify-windows-qa-bundle.cjs`) требует наличия `manual-qa-signoff.json` с полным 40-символьным `expectedCommit`, булевыми флагами всех 7 чек-листов (`true`), `verdict: "APPROVED"` и криптографической картой `evidenceFiles` (`path` относительно корня `evidence/` + `sha256`), строго совпадающей с множеством `validatedFiles` гейтов 2–7. Собранная папка упаковывается в архив `ARC-Windows-QA-Bundle-<full-commit-sha>.zip` для загрузки в Draft Release перед запуском Stage 2 (`publish-release`). Пока движок Electron остаётся на ветке `34.3.0` (`END_OF_SUPPORT`), для разрешения `publicDistributionAllowed: true` в Stage 2 требуется подписанный владельцем (`DdepRest`) блок `electronEosRiskAcceptance` с привязкой к `targetUpgradeTicket: "ARC-082"`.

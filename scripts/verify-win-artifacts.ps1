@@ -1,6 +1,7 @@
 param(
   [string]$DistDir = "dist",
   [string]$PackageJsonPath = "package.json",
+  [string]$Commit = "",
   [switch]$RequireSigned,
   [switch]$SelfTest
 )
@@ -354,8 +355,23 @@ $sumsPath = Join-Path $absDistDir "SHA256SUMS.txt"
 $sumLines = @("$nsisHash  $nsisName", "$portableHash  $portableName")
 [System.IO.File]::WriteAllText($sumsPath, ($sumLines -join "`n") + "`n", $utf8NoBom)
 
+$resolvedCommit = if (-not [string]::IsNullOrWhiteSpace($Commit)) {
+  $Commit.Trim().ToLowerInvariant()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_COMMIT)) {
+  $env:BUILD_COMMIT.Trim().ToLowerInvariant()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:GITHUB_SHA)) {
+  $env:GITHUB_SHA.Trim().ToLowerInvariant()
+} else {
+  try {
+    (git rev-parse HEAD 2>$null).Trim().ToLowerInvariant()
+  } catch {
+    ""
+  }
+}
+
 $verificationReport = [ordered]@{
   version              = $version
+  commit               = $resolvedCommit
   productName          = $productName
   overallSigningStatus = $overallSigningStatus
   requireSigned        = [bool]$RequireSigned

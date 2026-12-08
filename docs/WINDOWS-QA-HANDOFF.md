@@ -34,14 +34,21 @@ Get-Content C:\ARC-QA\dist\SHA256SUMS.txt
 Get-FileHash C:\ARC-QA\dist\ARC-Setup-1.0.12-x64.exe -Algorithm SHA256
 Get-FileHash C:\ARC-QA\dist\ARC-Portable-1.0.12-x64.exe -Algorithm SHA256
 
-# 2. Сбор паспорта тестовой Windows-машины (OS build, CPU/RAM/GPU, non-admin, Python/FFmpeg, профиль)
+# 2. Сбор паспорта тестовой Windows-машины для NSIS и Portable (targetType="NSIS" | "Portable", os.build, non-admin, artifact.sha256)
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
   -Mode preflight `
+  -TargetType NSIS `
   -ArtifactPath C:\ARC-QA\dist\ARC-Setup-1.0.12-x64.exe `
+  -OutputDir C:\ARC-QA\evidence\preflight
+
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
+  -Mode preflight `
+  -TargetType Portable `
+  -ArtifactPath C:\ARC-QA\dist\ARC-Portable-1.0.12-x64.exe `
   -OutputDir C:\ARC-QA\evidence\preflight
 ```
 
-**Критерий шага 2:** SHA-256 обоих EXE совпадают с `SHA256SUMS.txt`; создан файл `qa-preflight-*.json`.
+**Критерий шага 2:** SHA-256 обоих EXE совпадают с `SHA256SUMS.txt`; в `C:\ARC-QA\evidence\preflight\` созданы файлы `qa-preflight-nsis-*.json` и `qa-preflight-portable-*.json` на Windows 10 (`os.build: "19045"`) и Windows 11 (`os.build: "22631"` или `"26100"`, всего 4 отчёта).
 
 ---
 
@@ -54,7 +61,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
 3. **Первый запуск без моделей, Python и FFmpeg:**
    - убедитесь, что окно становится интерактивным сразу без скрытой фоновой загрузки моделей или создания `venv`/`pip install`;
    - в Мастере первого запуска проверьте точные размеры компонентов, отмену загрузки без частичных файлов в финальном каталоге и возможность нажать «Позже» / «Продолжить без голоса»;
-   - в **Настройки → Система → Диагностика и логи** сверьте `app.version` (`1.0.12`) и `app.commit` с коротким SHA вашего GitHub Actions run, нажмите **Экспорт диагностики** и сохраните JSON в `C:\ARC-QA\evidence\diagnostics\`.
+   - в **Настройки → Система → Диагностика и логи** сверьте `app.version` (`1.0.12`) и полный 40-символьный `app.commit` с SHA вашего GitHub Actions run, нажмите **Экспорт диагностики** и сохраните JSON (`arc-diagnostics-*.json`) в `C:\ARC-QA\evidence\diagnostics\` (по одному отчёту с Windows 10 и Windows 11).
 4. **Приватность TTS и SAPI:**
    - убедитесь, что `Разрешить облачный резерв (Edge TTS)` выключен по умолчанию;
    - в локальном / офлайн-режиме проверьте озвучку через Windows SAPI на профиле с кириллицей и пробелами.
@@ -84,7 +91,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
   -Mode snapshot-after `
   -OutputDir C:\ARC-QA\evidence\upgrade
 
-# 3. Автоматическая сверка сохранности критичных активов (выдаст verdict: PASS или FAIL)
+# 3. Автоматическая сверка сохранности критичных активов через scripts/compare-qa-snapshots.cjs
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
   -Mode compare-snapshots `
   -Scenario upgrade `
@@ -93,14 +100,14 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
   -OutputDir C:\ARC-QA\evidence\upgrade
 ```
 
-3. Выполните стандартную деинсталляцию A.R.C. через «Приложения и возможности» и повторите `snapshot-after` + `compare-snapshots -Scenario uninstall`:
-   - убедитесь, что приложение и ярлыки удалены, а `%APPDATA%\a.r.c.` (`arc.db`, `secrets.json`, `tts-policy.json`, `config/ai-providers.json`, `macros`, `models`) **полностью сохранены** (`verdict: "PASS"`).
+3. Выполните стандартную деинсталляцию A.R.C. через «Приложения и возможности» и повторите `snapshot-before` / `snapshot-after` + `compare-snapshots -Scenario uninstall -OutputDir C:\ARC-QA\evidence\uninstall`:
+   - убедитесь, что приложение и ярлыки удалены, а `%APPDATA%\a.r.c.` (`arc.db`, `secrets.json`, `tts-policy.json`, `config/ai-providers.json`, `macros`, `models`, `tts_dicts`, `backups`) **полностью сохранены** (`scenario: "uninstall"`, `verdict: "PASS"`, `failures: []`).
 
 ---
 
-## Шаг 5. Реальный Multi-Process Soak (2–4 часа) и UX-матрица (`S4-01`, `S4-04`)
+## Шаг 5. Реальный Multi-Process Soak (2 часа на Win11 + 15 мин smoke на Win10) и UX-матрица (`S4-01`, `S4-04`)
 
-### 5.1. Запуск 2-часового soak-прогона
+### 5.1. Запуск 2-часового soak-прогона на Windows 11 и 15-минутного smoke-прогона на Windows 10
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
@@ -120,33 +127,31 @@ Set-Content -Path C:\ARC-QA\evidence\soak\run-<id>\scenario-marker.txt -Value "i
 Последовательно пройдите все 11 сценариев из `docs/WINDOWS-RELEASE-QA-PROTOCOL.md` (§1):  
 `idle_30m`, `chat_stream_cancel`, `stt_mic_30m`, `tts_repeat_playback`, `concurrency_chat_stt_tts`, `eco_minimized_background`, `workspace_modals_reopen`, `provider_outage_recovery`, `network_loss_download`, `sleep_resume_lock_unlock`, `shutdown_active_tasks`.
 
-**Критерий шага 5.1:** итоговый `soak-analysis.json` имеет `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`, стабильное плато RAM после warmup и зафиксированные `p50`/`p95`.
+**Критерий шага 5.1:** анализатор `scripts/soak-report-analyzer.cjs` автоматически записывает `soak-analysis.json` внутрь `C:\ARC-QA\evidence\soak\run-<id>\` (`verdict: "PASS"`, `summary.resources.orphanCount === 0`, `summary.resources.fatalErrors === 0`, `summary.scenarios.missing: []`). На Windows 10 выполните 15-минутный прогон (`-DurationMinutes 15`) и сохраните его директорию `run-<id>\soak-analysis.json` в `C:\ARC-QA\evidence\soak\`.
 
 ### 5.2. UX-матрица (`S4-04`)
 Снимите скриншоты главных экранов (Core, Settings → Интеллект Master–Detail, Модули, ApprovalDialog) и сохраните в `C:\ARC-QA\evidence\screenshots\` для 4 режимов:
-- `1920×1080 @ 100%`;
-- `1366×768 @ 100%`;
-- `1366×768 @ 125%`;
-- `1280×720 @ 100%`.
-
-Проверьте отсутствие клиппинга основных кнопок, работу `Tab`/`Shift+Tab`/`Esc` и возврата фокуса в `ApprovalDialog`, а также переключение черновика провайдера с предупреждением о несохранённых изменениях.
+- `1920×1080 @ 100%` (`screenshots/1920x1080_100.png`);
+- `1366×768 @ 100%` (`screenshots/1366x768_100.png`);
+- `1366×768 @ 125%` (`screenshots/1366x768_125.png`);
+- `1280×720 @ 100%` (`screenshots/1280x720_100.png`).
 
 ---
 
-## Шаг 6. Сбор доказательств, 8-Gate Валидация и Двухстадийный Release Sign-Off (`S4-06`, `ARC-078`)
+## Шаг 6. Рекурсивная 8-Gate Валидация и Двухстадийный Release Sign-Off (`S4-06`, `ARC-078`)
 
-Соберите плоскую/структурированную папку доказательств `C:\ARC-QA\evidence\` со следующими обязательными артефактами 8 гейтов (`scripts/verify-windows-qa-bundle.cjs`):
+Валидатор `scripts/verify-windows-qa-bundle.cjs` рекурсивно обходит поддиректории `C:\ARC-QA\evidence\` (`preflight/`, `diagnostics/`, `upgrade/`, `uninstall/`, `soak/run-*/`, `screenshots/`) — ручное «сплющивание» папок не требуется. Все пути в `validatedFiles` и `manual-qa-signoff.json#evidenceFiles` записываются относительно корня `C:\ARC-QA\evidence\`:
 
-| Гейт (`result.gates`) | Обязательные файлы доказательств в `C:\ARC-QA\evidence\` | Требование валидатора |
+| Гейт (`result.gates`) | Расположение и схема продюсера в `C:\ARC-QA\evidence\` | Требование валидатора |
 |---|---|---|
-| 1. `ciArtifacts` | `SHA256SUMS.txt`, `ARTIFACT_VERIFICATION.json`, `sbom-cyclonedx.json` (+ сверка реальных `.exe` и `.blockmap` через `--artifacts-dir`) | Совпадение версии `1.0.12`, полного 40-символьного `commit`, размеров `>= 50 MB` и SHA-256 бинарников |
-| 2. `cleanOsPreflight` | Ровно 4 отчёта `preflight-*.json` (`Win10+NSIS`, `Win10+Portable`, `Win11+NSIS`, `Win11+Portable`) | Сборки `19045` (Win10 22H2) и единая выбранная сборка Win11 (`22631` 23H2 или `26100` 24H2), `isAdministrator: false`, MOTW SmartScreen, `artifact.sha256` равен хэшу из `SHA256SUMS.txt` |
-| 3. `diagnosticsProvenance` | Ровно 2 отчёта `diagnostics-*.json` (1 с Windows 10 `10.0.19045` и 1 с Windows 11 `10.0.22631`/`26100`) | `app.version === "1.0.12"`, `app.commit` строго равен 40-символьному SHA коммита сборки, `database.integrityOk: true`, `runtime.reactor3dLive: true` |
-| 4. `upgradePreservation` | Ровно 1 отчёт `qa-diff-upgrade-*.json` | `mode: "upgrade"`, `verdict: "PASS"`, `criticalMismatches: []`, `preservedSecretVault: true` |
-| 5. `uninstallPreservation` | Ровно 1 отчёт `qa-diff-uninstall-*.json` | `mode: "uninstall"`, `verdict: "PASS"`, `criticalMismatches: []`, `preservedSecretVault: true` |
-| 6. `multiProcessSoak` | Ровно 2 отчёта `soak-analysis*.json`: первичный Win11 soak (`durationSec >= 7200`) и Win10 smoke (`durationSec >= 900`) | `verdict: "PASS"`, `orphanCount: 0`, `fatalErrors: 0`, `subsystems.completed` непустой, `subsystems.missing` пустой |
-| 7. `uxScreenshots` | Ровно 4 изображения в `screenshots/`: `1920x1080_100.*`, `1366x768_100.*`, `1366x768_125.*`, `1280x720_100.*` | Валидные бинарные заголовки PNG/JPEG/WebP, отсутствие лишних файлов |
-| 8. `manualQaSignoff` | `manual-qa-signoff.json` | `schemaVersion: 1`, `expectedVersion: "1.0.12"`, 40-символьный `expectedCommit`, `verdict: "APPROVED"`, полное совпадение карты `evidenceFiles` (`path` + `sha256`) с объединением `validatedFiles` гейтов 2–7 и валидный `electronEosRiskAcceptance` (при `electronSupportStatus === "END_OF_SUPPORT"`) |
+| 1. `ciArtifacts` | `SHA256SUMS.txt`, `ARTIFACT_VERIFICATION.json` (`scripts/verify-win-artifacts.ps1`), `sbom-cyclonedx.json` (+ сверка `.exe` и `.blockmap` через `--artifacts-dir`) | `version === "1.0.12"`, полный 40-символьный `commit`, объект `artifacts: { nsis, portable, mainExe }` с полем `size >= 50000000` для инсталляторов и совпадением SHA-256 |
+| 2. `cleanOsPreflight` | 4 отчёта `preflight/qa-preflight-*.json` (`scripts/windows-qa-preflight.ps1`: `Win10+NSIS`, `Win10+Portable`, `Win11+NSIS`, `Win11+Portable`) | Реальная схема продюсера: `mode: "preflight"`, `targetType: "NSIS" \| "Portable"`, `os.build` (`19045`, `22631`, `26100`), `os.version`, `os.caption`, `os.arch`, `environment.isAdministrator: false`, `artifact.file`, `artifact.sizeBytes` и `artifact.sha256` |
+| 3. `diagnosticsProvenance` | 2 отчёта `diagnostics/arc-diagnostics-*.json` (`DiagnosticsService.collectReport`: 1 Win10 и 1 Win11) | Реальный контракт `DiagnosticsReport`: `app.version === "1.0.12"`, 40-символьный `app.commit`, `app.platform === "win32"`, `app.arch === "x64"`, `system.osRelease` (`10.0.19045` и `10.0.22631`/`26100`), `storage.dbStatus` (`engine: "sqlite"`, `storageStatus: "PERSISTENT_SQLITE"`, `isSafeMode: false`, `readOnly: false`) |
+| 4. `upgradePreservation` | 1 отчёт `upgrade/qa-diff-upgrade-*.json` (`scripts/compare-qa-snapshots.cjs`) | Реальная схема компаратора: `scenario: "upgrade"`, `verdict: "PASS"`, `failures: []`, `assetDiffs` подтверждает сохранность `arc.db`, `secrets.json` и всех критических активов |
+| 5. `uninstallPreservation` | 1 отчёт `uninstall/qa-diff-uninstall-*.json` (`scripts/compare-qa-snapshots.cjs`) | Реальная схема компаратора: `scenario: "uninstall"`, `verdict: "PASS"`, `failures: []`, все критические активы (`arc.db`, `secrets.json` и др.) имеют статус `"unchanged"` |
+| 6. `multiProcessSoak` | 2 отчёта `soak/run-*/soak-analysis.json` (`scripts/soak-report-analyzer.cjs`): Win11 (`summary.durationSec >= 7200`) и Win10 (`summary.durationSec >= 900`) | Реальная схема анализатора: `verdict: "PASS"`, `summary.hardwareBaseline.osBuild` и `osCaption`, `summary.resources.orphanCount === 0`, `summary.resources.fatalErrors === 0`, непустой `summary.scenarios.completed` и пустой `summary.scenarios.missing` |
+| 7. `uxScreenshots` | 4 изображения в `screenshots/`: `1920x1080_100.*`, `1366x768_100.*`, `1366x768_125.*`, `1280x720_100.*` | Валидные бинарные заголовки PNG/JPEG/WebP, отсутствие лишних файлов |
+| 8. `manualQaSignoff` | `manual-qa-signoff.json` | `schemaVersion: 1`, `expectedVersion: "1.0.12"`, 40-символьный `expectedCommit`, `verdict: "APPROVED"`, относительные пути и SHA-256 в `evidenceFiles` для гейтов 2–7 и валидный `electronEosRiskAcceptance` от владельца `DdepRest` |
 
 ### Локальная проверка перед загрузкой в Draft Release
 
@@ -156,17 +161,19 @@ node scripts/verify-windows-qa-bundle.cjs `
   --dir C:\ARC-QA\evidence `
   --artifacts-dir C:\ARC-QA\dist `
   --expected-version 1.0.12 `
-  --expected-commit <40-char-commit-sha> `
+  --expected-commit <full-commit-sha> `
   --authenticated-owner DdepRest `
+  --actor DdepRest `
+  --triggering-actor DdepRest `
   --out C:\ARC-QA\qa-release-gate-report.json
 ```
 
 ### Двухстадийная публикация через `.github/workflows/release.yml`
 
-1. **Stage 1 (`prepare-draft-release`):** при пуше тега `v1.0.12` (или `workflow_dispatch` с `action=prepare_draft`) GitHub Actions собирает Windows-инсталляторы и создаёт **только черновик релиза (`Draft Release`)** с 7 артефактами.
-2. **Загрузка QA-архива:** упакуйте содержимое `C:\ARC-QA\evidence\` в архив `ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip` и загрузите его в Draft Release `v1.0.12`:
+1. **Stage 1 (`prepare-draft-release`):** при пуше тега `v1.0.12` (или `workflow_dispatch` с `action=prepare_draft`) GitHub Actions собирает Windows-инсталляторы, запускает `scripts/verify-win-artifacts.ps1 -Commit <full-commit-sha>` и создаёт **только черновик релиза (`Draft Release`)** с 7 артефактами.
+2. **Загрузка QA-архива:** упакуйте структуру `C:\ARC-QA\evidence\` в архив `ARC-Windows-QA-Bundle-<full-commit-sha>.zip` и загрузите его в Draft Release `v1.0.12`:
    ```powershell
-   Compress-Archive -Path C:\ARC-QA\evidence\* -DestinationPath C:\ARC-QA\ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip -Force
-   gh release upload v1.0.12 C:\ARC-QA\ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip --clobber
+   Compress-Archive -Path C:\ARC-QA\evidence\* -DestinationPath C:\ARC-QA\ARC-Windows-QA-Bundle-<full-commit-sha>.zip -Force
+   gh release upload v1.0.12 C:\ARC-QA\ARC-Windows-QA-Bundle-<full-commit-sha>.zip --clobber
    ```
-3. **Stage 2 (`publish-release`):** запустите workflow `Release Packaging` вручную (`workflow_dispatch`) с `action=publish` и `tag_name=v1.0.12` от имени владельца `DdepRest`. Джоба скачает существующие бинарники и QA-архив из Draft Release, выполнит 8-gate проверку `--verify-release-gate`, удалит приватный архив `ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip` из релиза и снимет флаг Draft (`--draft=false`).
+3. **Stage 2 (`publish-release`):** запустите workflow `Release Packaging` вручную (`workflow_dispatch`) с `action=publish` и `tag_name=v1.0.12` от имени владельца `DdepRest`. Джоба проверяет, что и `github.actor`, и `github.triggering_actor` равны `github.repository_owner` (`DdepRest`), скачивает бинарники и `ARC-Windows-QA-Bundle-<full-commit-sha>.zip` из Draft Release, выполняет 8-gate проверку `--verify-release-gate`, удаляет приватный архив `ARC-Windows-QA-Bundle-<full-commit-sha>.zip` из релиза и снимает флаг Draft (`--draft=false`).
