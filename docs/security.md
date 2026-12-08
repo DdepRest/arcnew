@@ -40,8 +40,41 @@
   3. Если доступны `details.webContents` или `details.initiator` (кроме opaque `'null'` / `'file://'`), они обязаны проходить проверку `isTrustedOrigin`.
 - Все автозагрузки STT/TTS моделей (Sherpa, GigaAM, Silero) выполняются в Main-процессе через `network-security.util.ts` с pin-манифестом SHA-256 и защитой от SSRF/DNS rebinding (`S2-04`).
 
-## 4. Зафиксированный технический долг и ограничения (`P2` / Windows QA)
+## 4. Зафиксированный технический долг CSP и компенсирующие меры (`PROD_CSP`)
 
-- **`'unsafe-eval'` в `script-src` (`PROD_CSP`)**: временно сохранён до полной изоляции вычислений `litegraph.js` и `onnxruntime-web` либо переноса оставшегося браузерного Whisper fallback полностью в Main (`S3-03` намеренно не затрагивает защищённые `useVoice.ts` и `useMacroEditor.ts`).
-- **Удаление CORS-перехвата HuggingFace**: станет возможным после отдельной задачи по переводу fallback-загрузки `@xenova/transformers` из `whisper.worker.ts` / `useVoice.ts` в Main IPC.
-- **Живая проверка на Windows**: совместимость `sandbox: true`, WebGL/Three.js Reactor, AudioWorklet, `whisper.worker.ts` и обложек VK Музыки под ужесточённым `PROD_CSP` требует натурной проверки в packaged Windows-сборке (`NOT RUN` в Linux-контейнере).
+Полная инвентаризация ослаблений `PROD_CSP` (`src/shared/config/csp.config.ts`) и компенсирующих контуров защиты:
+
+1. **`'unsafe-eval'` в `script-src`**:
+   - **Причина сохранения:** компиляция шаблонов/графов в `litegraph.js` (`useMacroEditor.ts`, защищённая зона) и динамическая инициализация `onnxruntime-web` (`whisper.worker.ts`).
+   - **Компенсирующие меры:** полное удаление `'unsafe-inline'` из `script-src`; строгая изоляция рендерера (`nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, `webSecurity: true`); валидация `isTrustedOrigin` на всех IPC-каналах; санитизация HTML через `DOMPurify` (`dompurify`).
+2. **`'wasm-unsafe-eval'` в `script-src`**:
+   - **Причина сохранения:** выполнение локальных WebAssembly-модулей ONNX Runtime в `whisper.worker.ts`.
+   - **Компенсирующие меры:** загрузка скриптов разрешена только из `'self'` и локальных `blob:` воркеров (`default-src 'self' blob: data:`, `object-src 'none'`, `base-uri 'self'`).
+3. **`blob:` в `script-src`, `worker-src`, `media-src`, `img-src`, `connect-src`**:
+   - **Причина сохранения:** создание бандлированных Web Workers / AudioWorklet, буферизация синтезированного TTS-аудио (`URL.createObjectURL`) и локальные превью медиа-вложений.
+   - **Компенсирующие меры:** `blob:`-ресурсы наследуют origin только доверенного главного окна (`out/renderer`); внешняя навигация (`will-navigate`) и `window.open` (`setWindowOpenHandler`) заблокированы.
+4. **`'unsafe-inline'` в `style-src`**:
+   - **Причина сохранения:** реактивные `:style` привязки Vue 3 HUD и динамическое позиционирование узлов канвы `litegraph.js`.
+   - **Компенсирующие меры:** все шрифты загружаются локально (`font-src 'self' data:`), внешние табличные стили запрещены.
+
+---
+
+## 5. Аудит зависимостей (`docs/security-audit-2026-12-08.json`) и статус поддержки движка Electron (`ARC-082`)
+
+Регулярный снимок `npm audit --json` после синхронизации `package-lock.json` (перенос `jimp` в `devDependencies`, пиннинг `electron-builder@26.15.3`) сохранён в [`docs/security-audit-2026-12-08.json`](security-audit-2026-12-08.json).
+
+### 5.1. Сводка `npm audit` (снимок `2026-12-08`)
+
+- **Записи уязвимых пакетов (`metadata.vulnerabilities`):** всего **`42`** пакета (`critical: 3`, `high: 22`, `moderate: 17`, `low: 0`, `info: 0`) при графе зависимостей `prod: 286`, `dev: 392`, `optional: 52`, `peer: 17` (`total: 698`).
+- **Уникальные идентификаторы GHSA (`via[].url`):** всего **`152`** уникальных консультативных бюллетеня GitHub Security Advisory (большинство сосредоточено в кумулятивной истории `electron` и `vite`/`vitest`).
+- **Критичные и высокоприоритетные цепочки и их статус в runtime:**
+  1. **`electron` (`^34.3.0`, `high`, 125+ GHSA в кумулятивном диапазоне `<39.x`):**
+     - **Классификация:** **Shipped Runtime Engine** (`arc:dependencyCategory = 'shipped-runtime-engine'` в `dist/sbom-cyclonedx.json`). В отличие от сборочных утилит, бинарный движок Electron поставляется внутри каждого Windows-дистрибутива (`ARC-Setup-1.0.12-x64.exe`, `ARC-Portable-1.0.12-x64.exe`).
+     - **Статус поддержки:** ветка Electron `34.x` достигла End-of-Support (`2025-06-23`) согласно официальной политике поддержки 3 последних стабильных мажорных веток Electron (`https://releases.electronjs.org`).
+     - **Релизный гейт (`verify-windows-qa-bundle.cjs` + `.github/workflows/release.yml`):** валидатор динамически сверяет установленную версию Electron с официальным фидом релизов Electron. При статусе `END_OF_SUPPORT` или `SUPPORT_STATUS_UNVERIFIED` флаг `publicDistributionAllowed` принудительно выставляется в `false`, а Stage 2 (`publish-release`) блокирует снятие статуса Draft без валидного owner-signed `electronEosRiskAcceptance`, привязанного к тикету миграции [`docs/adr/ARC-082-electron-supported-major-migration.md`](adr/ARC-082-electron-supported-major-migration.md).
+  2. **Цепочка `tar` / `simple-git` / `cross-spawn` через `node-llama-cpp -> cmake-js` (`critical` / `high`):**
+     - **Анализ достижимости:** `node-llama-cpp@3.19.0` включает `cmake-js` и `simple-git` для fallback-компиляции `llama.cpp` из исходников при отсутствии prebuilt-бинаря. В продакшн-поставке Windows x64 используются готовые нативные бинарные пакеты `@node-llama-cpp/win-x64*`; `cmake-js`, `tar` и `simple-git` **не вызываются** в runtime и не обрабатывают недоверенные архивы или git-репозитории от внешних пользователей.
+  3. **Сборочные и тестовые зависимости (`jimp`, `electron-builder`, `app-builder-lib`, `@electron/asar`, `vite`, `vitest`):**
+     - **Анализ достижимости:** `jimp` перенесён в `devDependencies` (используется исключительно скриптом `scripts/generate-arc-icons.cjs` на этапе генерации `build/icon.png` и `build/icon.ico` из доверенного SVG в `TitleBar.vue`) и исключён из runtime-бандла и SBOM. Пакеты `electron-builder@26.15.3`, `vite` и `vitest` исполняются только в CI/dev-среде и не входят в `app.asar`.
+  4. **Runtime-зависимости (`axios`, `ws`, `dompurify`, `systeminformation`, `@xenova/transformers` / `onnxruntime-web` / `protobufjs`):**
+     - **Компенсирующие меры:** все сетевые вызовы в Main ограничены allowlist-проверкой `network-security.util.ts` и SHA-256 пиннингом моделей (`model-supply-chain.manifest.ts`); `systeminformation` вызывается только с фиксированными внутренними параметрами без пользовательского ввода в shell; плановое обновление минорных версий зафиксировано в роадмапе `ARC-082`.

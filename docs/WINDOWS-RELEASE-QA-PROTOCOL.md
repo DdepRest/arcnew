@@ -47,7 +47,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
 | 10 | `sleep_resume_lock_unlock` | Выход из сна/блокировки экрана восстанавливает планировщик, STT/TTS и UI | `NOT RUN` | |
 | 11 | `shutdown_active_tasks` | Закрытие при активных STT/TTS/download оставляет **0 orphan** процессов Python/STT | `NOT RUN` | |
 
-После окончания прогона проверить `soak-analysis.json` (`verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`, реальные `p50`/`p95` и post-warmup slope).
+После окончания прогона проверить два обязательных отчёта для гейта `multiProcessSoak`:
+- `soak-analysis-win11.json` (первичный 2-часовой soak на Windows 11 build `22631` или `26100`, `durationSec >= 7200`, `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`);
+- `soak-analysis-win10.json` (многопроцессный smoke-soak на Windows 10 build `19045`, `durationSec >= 900`, `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`).
 
 ---
 
@@ -69,13 +71,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
 
 ---
 
-## 3. S4-03 — Clean OS Matrix (NSIS & Portable)
+## 3. S4-03 — Clean OS Matrix (NSIS & Portable — поддерживаемые сборки `19045`, `22631`, `26100`)
 
 | # | Конфигурация среды | NSIS | Portable | OS Build / Hardware / SHA / Логи |
 |---|---|---|---|---|
-| 1 | Чистая Windows 10 x64 | `NOT RUN` | `NOT RUN` | |
-| 2 | Чистая Windows 11 x64 | `NOT RUN` | `NOT RUN` | |
-| 3 | Обычная учётная запись (без прав администратора, `asInvoker`) | `NOT RUN` | `NOT RUN` | |
+| 1 | Чистая Windows 10 22H2 x64 (build `19045`, `preflight-win10-nsis.json` + `preflight-win10-portable.json` + `diagnostics-win10.json`) | `NOT RUN` | `NOT RUN` | |
+| 2 | Чистая Windows 11 23H2/24H2 x64 (единый выбранный build `22631` или `26100`, `preflight-win11-nsis.json` + `preflight-win11-portable.json` + `diagnostics-win11.json`) | `NOT RUN` | `NOT RUN` | |
+| 3 | Обычная учётная запись (без прав администратора, `isAdministrator: false`, `asInvoker`) | `NOT RUN` | `NOT RUN` | |
 | 4 | Профиль пользователя с кириллицей и пробелами (`C:\Users\Тест Пользователь`) + SAPI TTS | `NOT RUN` | `NOT RUN` | |
 | 5 | Система без установленного Python | `NOT RUN` | `NOT RUN` | |
 | 6 | Система без FFmpeg | `NOT RUN` | `NOT RUN` | |
@@ -88,9 +90,15 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-soak-harness.ps1 `
 
 | Разрешение / Масштаб | Первый экран / Primary Actions | Overflow / Scroll Traps / Clipping | Focus Trap & `Esc` | Keyboard / Tab / Reduced Motion | Контраст / Honest States / Provider Draft | Статус | Скриншот |
 |---|---|---|---|---|---|---|---|
-| `1920×1080`, `100%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | |
-| `1366×768`, `100%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | |
-| `1366×768`, `125%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | |
-| `1280×720`, `100%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | |
+| `1920×1080`, `100%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `screenshots/1920x1080_100.png` |
+| `1366×768`, `100%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `screenshots/1366x768_100.png` |
+| `1366×768`, `125%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `screenshots/1366x768_125.png` |
+| `1280×720`, `100%` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `NOT RUN` | `screenshots/1280x720_100.png` |
 
 *(Примечание: `390×844` не проверяется как обязательный релизный критерий, поскольку A.R.C. — десктопное приложение Windows.)*
+
+---
+
+## 5. S4-06 / Gate 8 — Криптографический `manual-qa-signoff.json` и контроль поддержки Electron (`ARC-078`)
+
+Финальный 8-й гейт (`manualQaSignoff` в `scripts/verify-windows-qa-bundle.cjs`) требует наличия `manual-qa-signoff.json` с полным 40-символьным `expectedCommit`, булевыми флагами всех 7 чек-листов (`true`), `verdict: "APPROVED"` и криптографической картой `evidenceFiles` (`path` + `sha256`), строго совпадающей с множеством `validatedFiles` гейтов 2–7. Пока движок Electron остаётся на ветке `34.3.0` (`END_OF_SUPPORT`), для разрешения `publicDistributionAllowed: true` в Stage 2 требуется подписанный владельцем (`DdepRest`) блок `electronEosRiskAcceptance` с привязкой к `targetUpgradeTicket: "ARC-082"`.

@@ -27,6 +27,7 @@ A.R.C. (Autonomous Reactor Core) — локальное настольное п�
 ## 3. Сообщение об уязвимостях (Vulnerability Disclosure)
 
 Если вы обнаружили потенциальную уязвимость безопасности в A.R.C.:
-- **НЕ создавайте публичный Issue** в GitHub.
-- Отправьте приватный отчёт через **GitHub Private Vulnerability Reporting (Security Advisories)** репозитория: [https://github.com/DdepRest/A.R.C/security/advisories/new](https://github.com/DdepRest/A.R.C/security/advisories/new).
-- Укажите затронутый компонент, версию приложения и пошаговый сценарий воспроизведения (PoC). Отчёты рассматриваются мейнтейнерами по мере поступления в порядке приоритета критичности.
+- **НЕ создавайте публичный Issue** в GitHub (`https://github.com/DdepRest/arcnew/issues`).
+- Отправьте приватный отчёт через **GitHub Private Vulnerability Reporting (Security Advisories)** репозитория: [https://github.com/DdepRest/arcnew/security/advisories/new](https://github.com/DdepRest/arcnew/security/advisories/new).
+- Укажите затронутый компонент, версию приложения (`1.0.12`) и пошаговый сценарий воспроизведения (PoC). Отчёты рассматриваются мейнтейнерами по мере поступления в порядке приоритета критичности.
+- Детальная политика CSP, граница доверия Electron, статус поддержки движка (`ARC-082`) и результаты аудита зависимостей (`docs/security-audit-2026-12-08.json`) задокументированы в [`docs/security.md`](docs/security.md).

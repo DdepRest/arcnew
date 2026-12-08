@@ -36,9 +36,10 @@
 
 **Вывод**: В однопроцессном синтетическом тесте Node.js + `better-sqlite3` отсутствуют признаки линейного накопления памяти (memory leak). Синтетический прогон **не заменяет** реальный многопроцессный Soak-тест на Windows.
 
-### 1.4 Реальный многопроцессный Soak Harness на Windows (`S4-01`)
+### 1.4 Реальный многопроцессный Soak Harness на Windows (`S4-01`, `ARC-078`)
 - **Инструментарий:** `scripts/windows-soak-harness.ps1` (живой мониторинг дерева процессов `Electron Main`, `Chromium Renderer/GPU`, `Python Silero TTS`, `STT Worker`, `Local LLM`, `Download Workers`, размеров `arc.db`/`arc.db-wal`, дескрипторов, потоков, перезапусков и post-exit проверки orphan-процессов) + `scripts/soak-report-analyzer.cjs` (расчёт `p50`/`p95` задержек, линейного наклона памяти после warmup в МБ/час и полноты 11 обязательных сценариев).
-- **Статус живого 2–4-часового прогона на Windows 10/11:** **`NOT RUN`** (выполняется владельцем на целевом Windows-оборудовании; лимиты RAM фиксируются по фактическому low-end hardware baseline из `soak-meta.json`).
+- **Двойной критерий гейта `multiProcessSoak` (`scripts/verify-windows-qa-bundle.cjs`):** требует **ровно один** первичный 2-часовой отчёт на Windows 11 (`osBuild` `22631` или `26100`, `durationSec >= 7200`, `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`) и **ровно один** многопроцессный smoke-отчёт на Windows 10 (`osBuild` `19045`, `durationSec >= 900`, `verdict: "PASS"`, `orphanCount === 0`, `fatalErrors === 0`).
+- **Статус живого прогона на Windows 10/11:** **`NOT RUN`** (выполняется владельцем на целевом Windows-оборудовании; лимиты RAM фиксируются по фактическому low-end hardware baseline из `soak-meta.json`).
 
 ---
 

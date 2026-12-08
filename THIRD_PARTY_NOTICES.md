@@ -1,9 +1,9 @@
 # A.R.C. (Autonomous Reactor Core) — Third-Party Notices & License Attribution
 
-**Date of generation:** 2026-11-20  
+**Date of generation:** 2026-12-08  
 **Application version:** 1.0.12  
 **Project:** A.R.C. (Autonomous Reactor Core)  
-**Maintainer / Author:** DdepRest (`https://github.com/DdepRest/ARC`)
+**Maintainer / Author:** DdepRest (`https://github.com/DdepRest/arcnew`)
 
 This file contains third-party software notices and license information for components, runtime libraries, and machine learning models distributed with or utilized by A.R.C.
 
@@ -22,19 +22,19 @@ This file contains third-party software notices and license information for comp
 
 ---
 
-## 2. Runtime NPM Dependencies (`dependencies`)
+## 2. Runtime NPM Dependencies (`dependencies`) & Shipped Runtime Engine
 
-The following 20 packages are bundled or loaded as direct runtime dependencies of A.R.C.:
+The following 19 packages are bundled or loaded as direct runtime dependencies (`dependencies`) of A.R.C., alongside the shipped Electron runtime engine (`arc:dependencyCategory = 'shipped-runtime-engine'` in `dist/sbom-cyclonedx.json`):
 
 | Package | Version Spec | License | Source / Repository |
 |---|---|---|---|
+| `electron` *(Shipped Runtime Engine)* | `^34.3.0` (`34.3.0`) | MIT | `https://github.com/electron/electron` |
 | `@google/genai` | `^2.11.0` | Apache-2.0 | `https://github.com/googleapis/js-genai` |
 | `@xenova/transformers` | `^2.17.2` | Apache-2.0 | `https://github.com/xenova/transformers.js` |
 | `axios` | `^1.15.2` | MIT | `https://axios-http.com` |
 | `better-sqlite3` | `^12.9.0` | MIT | `https://github.com/WiseLibs/better-sqlite3` |
 | `dompurify` | `^3.4.14` | MPL-2.0 OR Apache-2.0 | `https://github.com/cure53/DOMPurify` |
 | `form-data` | `^4.0.5` | MIT | `https://github.com/form-data/form-data` |
-| `jimp` | `^0.22.12` | MIT | `https://github.com/jimp-dev/jimp` |
 | `jsep` | `^1.4.0` | MIT | `https://ericsmekens.github.io/jsep/` |
 | `litegraph.js` | `^0.7.18` | MIT | `https://github.com/jagenjo/litegraph.js` |
 | `lucide-vue-next` | `^0.546.0` | ISC | `https://lucide.dev` |
@@ -79,16 +79,17 @@ Installed on-demand inside the user's local Python environment when Silero TTS i
 | **JetBrains Mono** (`.woff2`) | `src/renderer/assets/fonts/jetbrains-mono-*.woff2` | SIL Open Font License 1.1 (`OFL-1.1`) | `https://www.jetbrains.com/lp/mono/` |
 | **Onest** (`.woff2`) | `src/renderer/assets/fonts/onest-*.woff2` | SIL Open Font License 1.1 (`OFL-1.1`) | `https://onest.md/` |
 | **Tektur** (`.woff2`) | `src/renderer/assets/fonts/tektur-*.woff2` | SIL Open Font License 1.1 (`OFL-1.1`) | `https://fonts.google.com/specimen/Tektur` |
-| **A.R.C. Application Icons** | `build/icon.ico`, `build/icon.png` | MIT (A.R.C. Project Artwork) | `https://github.com/DdepRest/ARC` |
+| **A.R.C. Application Icons** | `build/icon.ico`, `build/icon.png` | MIT (A.R.C. Project Artwork) | `https://github.com/DdepRest/arcnew` |
 
 ---
 
 ## 5. Development & Build Toolchain Notice
 
-The development and packaging toolchain utilizes the following core packages:
-- `electron` (MIT License)
-- `electron-builder` (MIT License)
+The development, icon-generation, and packaging toolchain utilizes the following core packages:
+- `electron` (MIT License — also distributed as the shipped Windows runtime engine)
+- `electron-builder` (`26.15.3`, MIT License)
 - `electron-vite` (MIT License)
+- `jimp` (`^0.22.12`, MIT License — build-time icon rasterizer used by `scripts/generate-arc-icons.cjs`, excluded from runtime bundle)
 - `vite` (MIT License)
 - `vitest` (MIT License)
 - `typescript` (Apache-2.0 License)

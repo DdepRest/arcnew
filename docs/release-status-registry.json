@@ -6,7 +6,7 @@
   "signingStatus": "UNSIGNED",
   "distributionPolicy": "non-commercial-open-source",
   "auditBaselineCommit": "98098327e9b8761ecf855d0566e2c1f6c9b265c4",
-  "updatedAt": "2026-11-21",
+  "updatedAt": "2026-12-08",
   "checkboxPolicy": "Keep [ ] unchecked until real Windows QA / GitHub Actions verification completes",
   "handoffRunbook": "docs/WINDOWS-QA-HANDOFF.md",
   "qaProtocol": "docs/WINDOWS-RELEASE-QA-PROTOCOL.md",
@@ -577,9 +577,9 @@
       "linuxVerified": true,
       "windowsQaStatus": "N/A",
       "testSuites": ["src/shared/config/sbom-provenance.test.ts"],
-      "evidence": ["scripts/generate-sbom.cjs", "THIRD_PARTY_NOTICES.md"],
-      "notes": "Deterministic CycloneDX 1.5 SBOM (455 components) and Silero CC BY-NC-SA 4.0 boundary verified.",
-      "updatedAt": "2026-11-21"
+      "evidence": ["scripts/generate-sbom.cjs", "THIRD_PARTY_NOTICES.md", "docs/security-audit-2026-12-08.json"],
+      "notes": "Fail-closed CycloneDX 1.5 SBOM (311 components: 288 npm including electron as shipped-runtime-engine, 11 Python, 6 ML models, 6 fonts/icons; build-time optionals and jimp excluded) and Silero CC BY-NC-SA 4.0 boundary verified.",
+      "updatedAt": "2026-12-08"
     },
     {
       "id": "S4-06",
@@ -598,12 +598,14 @@
         "docs/release-notes-v1.0.12-rc.md",
         "docs/WINDOWS-QA-HANDOFF.md",
         "scripts/verify-windows-qa-bundle.cjs",
+        "scripts/verify-windows-qa-helpers.cjs",
         "scripts/windows-qa-preflight.ps1",
         "CHANGELOG.md",
-        ".github/workflows/release.yml"
+        ".github/workflows/release.yml",
+        "docs/adr/ARC-082-electron-supported-major-migration.md"
       ],
-      "notes": "RC bundle, handoff runbook and fail-closed 7-gate QA evidence bundle validator ready; awaiting live Windows QA evidence, branch protection and owner sign-off.",
-      "updatedAt": "2026-11-21"
+      "notes": "RC bundle, handoff runbook, fail-closed 8-gate QA evidence bundle validator with live Electron EoS check and Two-Stage Draft->Publish release.yml workflow ready; awaiting live Windows 10/11 QA evidence and owner Stage 2 sign-off.",
+      "updatedAt": "2026-12-08"
     },
     {
       "id": "SEC-09",

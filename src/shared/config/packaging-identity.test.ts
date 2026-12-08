@@ -107,9 +107,13 @@ describe('S3-12 & ARC-069 Packaging Identity, Schema, Icons & Metadata', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
 
     expect(pkg.author).toBe('DdepRest');
-    expect(pkg.homepage).toBe('https://github.com/DdepRest/ARC');
-    expect(pkg.repository?.url).toBe('https://github.com/DdepRest/ARC.git');
-    expect(pkg.bugs?.url).toBe('https://github.com/DdepRest/ARC/issues');
+    expect(pkg.homepage).toBe('https://github.com/DdepRest/arcnew');
+    expect(pkg.repository?.url).toBe('https://github.com/DdepRest/arcnew.git');
+    expect(pkg.bugs?.url).toBe('https://github.com/DdepRest/arcnew/issues');
+    expect(pkg.dependencies).not.toHaveProperty('jimp');
+    expect(pkg.devDependencies?.jimp).toBe('^0.22.12');
+    expect(pkg.devDependencies?.['electron-builder']).toBe('26.15.3');
+    expect(Object.keys(pkg.dependencies || {}).length).toBe(19);
 
     expect(pkg.build.appId).toBe('com.arc.cognitive');
     expect(pkg.build.productName).toBe('A.R.C.');
@@ -300,9 +304,10 @@ describe('S3-12 & ARC-069 Packaging Identity, Schema, Icons & Metadata', () => {
     expect(notices).toContain('CC BY-NC-SA 4.0');
   });
 
-  it('includes honest Windows Authenticode & PE VersionInfo verification scripts', () => {
+  it('includes honest Windows Authenticode & PE VersionInfo verification scripts and two-stage release workflow', () => {
     const verifier = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'verify-win-artifacts.ps1'), 'utf8');
     const sigHelper = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'verify-win-signature.ps1'), 'utf8');
+    const releaseYml = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
 
     expect(verifier).toContain('verify-win-signature.ps1');
     expect(verifier).toContain('-RequireSigned');
@@ -311,5 +316,15 @@ describe('S3-12 & ARC-069 Packaging Identity, Schema, Icons & Metadata', () => {
     expect(sigHelper).toContain('TRUSTED_SIGNED');
     expect(sigHelper).toContain('UNSIGNED');
     expect(sigHelper).toContain('INVALID_OR_UNTRUSTED');
+
+    // Stage 1: prepare-draft-release creates/updates a Draft release only
+    expect(releaseYml).toContain('prepare-draft-release:');
+    expect(releaseYml).toContain('--draft');
+    // Stage 2: publish-release validates 8-gate QA bundle, deletes private QA zip, and flips draft=false
+    expect(releaseYml).toContain('publish-release:');
+    expect(releaseYml).toContain('--verify-release-gate');
+    expect(releaseYml).toContain('--authenticated-owner');
+    expect(releaseYml).toContain('gh release delete-asset');
+    expect(releaseYml).toContain('gh release edit "$TAG_NAME" --draft=false');
   });
 });

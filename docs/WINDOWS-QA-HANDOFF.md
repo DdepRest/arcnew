@@ -133,39 +133,40 @@ Set-Content -Path C:\ARC-QA\evidence\soak\run-<id>\scenario-marker.txt -Value "i
 
 ---
 
-## Шаг 6. Сбор доказательств и финальный Release Sign-Off (`S4-06`)
+## Шаг 6. Сбор доказательств, 8-Gate Валидация и Двухстадийный Release Sign-Off (`S4-06`, `ARC-078`)
 
-Соберите папку `C:\ARC-QA\evidence\` со следующим содержимым:
+Соберите плоскую/структурированную папку доказательств `C:\ARC-QA\evidence\` со следующими обязательными артефактами 8 гейтов (`scripts/verify-windows-qa-bundle.cjs`):
 
-| # | Артефакт доказательства | Закрываемые задачи |
+| Гейт (`result.gates`) | Обязательные файлы доказательств в `C:\ARC-QA\evidence\` | Требование валидатора |
 |---|---|---|
-| 1 | Ссылка на зелёный GitHub Actions `CI Gate` run + `SHA256SUMS.txt` + `ARTIFACT_VERIFICATION.json` | `S0-04`, `S3-10`, `S3-12` |
-| 2 | `preflight/qa-preflight-*.json` (Win10 и Win11) + `diagnostics/arc-diagnostics-*.json` | `S0-05`, `S4-03`, `S3-01`..`S3-09` |
-| 3 | `upgrade/qa-diff-upgrade-*.json` и `upgrade/qa-diff-uninstall-*.json` (`verdict: "PASS"`) | `S4-02`, `S1-01`, `S1-05` |
-| 4 | `soak/run-<id>/soak-analysis.json` (`verdict: "PASS"`, `orphanCount: 0`) | `S4-01`, `§11`, `§12.6` |
-| 5 | `screenshots/` для 4 разрешений + заполненная таблица в `docs/WINDOWS-RELEASE-QA-PROTOCOL.md` | `S4-04`, `§9` |
-| 6 | Подтверждение включения GitHub Branch Protection на `main` | `Audit §11` |
+| 1. `ciArtifacts` | `SHA256SUMS.txt`, `ARTIFACT_VERIFICATION.json`, `sbom-cyclonedx.json` (+ сверка реальных `.exe` и `.blockmap` через `--artifacts-dir`) | Совпадение версии `1.0.12`, полного 40-символьного `commit`, размеров `>= 50 MB` и SHA-256 бинарников |
+| 2. `cleanOsPreflight` | Ровно 4 отчёта `preflight-*.json` (`Win10+NSIS`, `Win10+Portable`, `Win11+NSIS`, `Win11+Portable`) | Сборки `19045` (Win10 22H2) и единая выбранная сборка Win11 (`22631` 23H2 или `26100` 24H2), `isAdministrator: false`, MOTW SmartScreen, `artifact.sha256` равен хэшу из `SHA256SUMS.txt` |
+| 3. `diagnosticsProvenance` | Ровно 2 отчёта `diagnostics-*.json` (1 с Windows 10 `10.0.19045` и 1 с Windows 11 `10.0.22631`/`26100`) | `app.version === "1.0.12"`, `app.commit` строго равен 40-символьному SHA коммита сборки, `database.integrityOk: true`, `runtime.reactor3dLive: true` |
+| 4. `upgradePreservation` | Ровно 1 отчёт `qa-diff-upgrade-*.json` | `mode: "upgrade"`, `verdict: "PASS"`, `criticalMismatches: []`, `preservedSecretVault: true` |
+| 5. `uninstallPreservation` | Ровно 1 отчёт `qa-diff-uninstall-*.json` | `mode: "uninstall"`, `verdict: "PASS"`, `criticalMismatches: []`, `preservedSecretVault: true` |
+| 6. `multiProcessSoak` | Ровно 2 отчёта `soak-analysis*.json`: первичный Win11 soak (`durationSec >= 7200`) и Win10 smoke (`durationSec >= 900`) | `verdict: "PASS"`, `orphanCount: 0`, `fatalErrors: 0`, `subsystems.completed` непустой, `subsystems.missing` пустой |
+| 7. `uxScreenshots` | Ровно 4 изображения в `screenshots/`: `1920x1080_100.*`, `1366x768_100.*`, `1366x768_125.*`, `1280x720_100.*` | Валидные бинарные заголовки PNG/JPEG/WebP, отсутствие лишних файлов |
+| 8. `manualQaSignoff` | `manual-qa-signoff.json` | `schemaVersion: 1`, `expectedVersion: "1.0.12"`, 40-символьный `expectedCommit`, `verdict: "APPROVED"`, полное совпадение карты `evidenceFiles` (`path` + `sha256`) с объединением `validatedFiles` гейтов 2–7 и валидный `electronEosRiskAcceptance` (при `electronSupportStatus === "END_OF_SUPPORT"`) |
 
-Перед передачей доказательств запустите автоматический fail-closed валидатор папки `C:\ARC-QA\evidence\`:
-
-```powershell
-# Через PowerShell-обёртку (проверяет все 7 ворот: CI/SHA-256, Clean OS Win10/11, диагностика, upgrade/uninstall diff, 2h soak, 4 скриншота)
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/windows-qa-preflight.ps1 `
-  -Mode verify-bundle `
-  -EvidenceDir C:\ARC-QA\evidence `
-  -ExpectedCommit <short-or-full-sha>
-```
-
-Либо напрямую через Node.js:
+### Локальная проверка перед загрузкой в Draft Release
 
 ```powershell
-npm run verify:qa-bundle -- --evidence-dir C:\ARC-QA\evidence --expected-commit <short-or-full-sha> --output C:\ARC-QA\evidence\qa-bundle-verdict.json
+node scripts/verify-windows-qa-bundle.cjs `
+  --verify-release-gate `
+  --dir C:\ARC-QA\evidence `
+  --artifacts-dir C:\ARC-QA\dist `
+  --expected-version 1.0.12 `
+  --expected-commit <40-char-commit-sha> `
+  --authenticated-owner DdepRest `
+  --out C:\ARC-QA\qa-release-gate-report.json
 ```
 
-*(Если получена подпись Authenticode, добавьте `-RequireSigned` / `--require-signed`.)*
+### Двухстадийная публикация через `.github/workflows/release.yml`
 
-**Критерий валидатора:** `verdict: "RELEASE_READY"` (exit code `0`) и все 7 проверок (`ciArtifacts`, `cleanOsPreflight`, `diagnosticsProvenance`, `upgradePreservation`, `uninstallPreservation`, `multiProcessSoak`, `uxScreenshots`) в статусе `PASS`. При `BLOCKED` (exit code `1`) валидатор перечислит недостающие артефакты или проваленные пороги.
-
-После получения `verdict: "RELEASE_READY"` и передачи `C:\ARC-QA\evidence\` (включая `qa-bundle-verdict.json`):
-1. В `docs/release-status-registry.json`, `ARC_RELEASE_HARDENING_TZ.md` и `ARC_RELEASE_READINESS_AUDIT.md` задачи переводятся в `VERIFIED`, а чекбоксы `[ ]` закрываются в `[x]` с точными ссылками и хэшами.
-2. Запускается публикация релиза **вручную** через GitHub Actions → **`Release Publish`** (`.github/workflows/release.yml`, `workflow_dispatch` с `draft: true` или пуш тега `v1.0.12`).
+1. **Stage 1 (`prepare-draft-release`):** при пуше тега `v1.0.12` (или `workflow_dispatch` с `action=prepare_draft`) GitHub Actions собирает Windows-инсталляторы и создаёт **только черновик релиза (`Draft Release`)** с 7 артефактами.
+2. **Загрузка QA-архива:** упакуйте содержимое `C:\ARC-QA\evidence\` в архив `ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip` и загрузите его в Draft Release `v1.0.12`:
+   ```powershell
+   Compress-Archive -Path C:\ARC-QA\evidence\* -DestinationPath C:\ARC-QA\ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip -Force
+   gh release upload v1.0.12 C:\ARC-QA\ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip --clobber
+   ```
+3. **Stage 2 (`publish-release`):** запустите workflow `Release Packaging` вручную (`workflow_dispatch`) с `action=publish` и `tag_name=v1.0.12` от имени владельца `DdepRest`. Джоба скачает существующие бинарники и QA-архив из Draft Release, выполнит 8-gate проверку `--verify-release-gate`, удалит приватный архив `ARC-Windows-QA-Bundle-<40-char-commit-sha>.zip` из релиза и снимет флаг Draft (`--draft=false`).

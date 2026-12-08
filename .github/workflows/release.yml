@@ -1,4 +1,4 @@
-name: Release Publish
+name: Release Packaging (Windows x64 — Two-Stage Draft & Validated Publish)
 
 on:
   push:
@@ -6,247 +6,421 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      action:
+        description: 'Release pipeline stage: prepare_draft (Stage 1) or publish (Stage 2)'
+        required: true
+        default: 'prepare_draft'
+        type: choice
+        options:
+          - prepare_draft
+          - publish
       tag_name:
-        description: 'Release tag (e.g. v1.0.12). Leave empty to derive v<package.json version>.'
+        description: 'Release tag (e.g. v1.0.12) — required for Stage 2 publish'
         required: false
+        default: 'v1.0.12'
         type: string
-      prerelease:
-        description: 'Mark GitHub Release as prerelease'
+      dry_run:
+        description: 'Build & verify artifacts without creating/updating GitHub Release'
         required: false
         default: false
         type: boolean
-      draft:
-        description: 'Create GitHub Release as draft (recommended for manual dispatch)'
-        required: false
-        default: true
-        type: boolean
 
 permissions:
-  contents: read
+  contents: write
+
+env:
+  NODE_VERSION: '22.14.0'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
+  # ============================================================================
+  # STAGE 1A: Linux Quality & Security Gate (Pre-Release Validation)
+  # ============================================================================
   validate:
-    name: Lint, Architecture, Test & Build Validation
+    name: Stage 1A — Linux Pre-Release Quality Gate
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'publish')
     runs-on: ubuntu-latest
-
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          node-version: 22
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '' && github.event.inputs.tag_name || github.ref }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies (deterministic lockfile)
+        run: npm ci --ignore-scripts
 
-      - name: Type Check (TypeScript)
-        run: npm run lint
+      - name: Run TypeScript & Strictness Gates
+        run: |
+          npm run lint
+          npm run lint:strict
 
-      - name: Strict Type Check (Shared Contracts & Hardened Modules)
-        run: npm run lint:strict
+      - name: Run Static Boundaries & Visual Constitution Gates
+        run: |
+          npm run check-boundaries
+          npm run check-visual-constitution
 
-      - name: Static Vue / TS / IPC Boundary Checks
-        run: npm run check-boundaries
+      - name: Run Dual-ABI Unit Test Suite
+        run: npm run test
 
-      - name: File Size Guard (AGENTS.md limits)
-        run: npm run check-sizes
-
-      - name: Visual Constitution Latch (A.R.C. design tokens)
-        run: npm run check-visual-constitution
-
-      - name: Run Vitest Unit Tests
-        run: npm test
-
-      - name: Build Electron & Renderer bundles
+      - name: Build Production Bundle & Verify File Sizes
         env:
           BUILD_COMMIT: ${{ github.sha }}
-          ARC_REQUIRE_BUILD_COMMIT: 'true'
-        run: npm run build
+        run: |
+          npm run build
+          npm run check-sizes
 
-      - name: Generate CycloneDX 1.5 SBOM
-        env:
-          BUILD_COMMIT: ${{ github.sha }}
-        run: npm run generate:sbom
-
-  release-win:
-    name: Package & Publish Windows x64 Release
+  # ============================================================================
+  # STAGE 1B: Windows x64 Packaging & Draft Release Creation (NEVER publishes)
+  # ============================================================================
+  prepare-draft-release:
+    name: Stage 1B — Build Windows x64 & Prepare Draft Release
     needs: validate
-    runs-on: windows-latest
-    permissions:
-      contents: write
-
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'publish')
+    runs-on: windows-2022
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          node-version: 22
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '' && github.event.inputs.tag_name || github.ref }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
 
-      - name: Resolve & Validate Release Tag
+      - name: Resolve Release Version & Tag Alignment
         id: meta
         shell: pwsh
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG_NAME: ${{ inputs.tag_name }}
-          INPUT_DRAFT: ${{ inputs.draft }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          $ErrorActionPreference = "Stop"
-          $pkg = Get-Content -Path "package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-          $pkgVersion = [string]$pkg.version
-          if ([string]::IsNullOrWhiteSpace($pkgVersion)) {
-            throw "Missing version in package.json"
-          }
-          $expectedTag = "v$pkgVersion"
+          $pkg = Get-Content -Raw -Path "package.json" | ConvertFrom-Json
+          $pkgVersion = $pkg.version
+          $fullSha = (git rev-parse HEAD).Trim()
 
-          if ($env:EVENT_NAME -eq "push") {
-            $tagName = $env:GITHUB_REF_NAME
-            if ($tagName -ne $expectedTag) {
-              throw "Release tag '$tagName' does not match package.json version '$expectedTag'."
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $tagName = "${{ github.ref_name }}"
+            $tagVersion = $tagName.Substring(1)
+            if ($tagVersion -ne $pkgVersion) {
+              Write-Error "Tag version ($tagVersion) does not match package.json version ($pkgVersion)!"
+              exit 1
             }
-            $isDraft = "false"
-            $isPrerelease = if ($tagName -match '-') { "true" } else { "false" }
+          } elseif ("${{ github.event.inputs.tag_name }}" -ne "") {
+            $tagName = "${{ github.event.inputs.tag_name }}"
+            $tagVersion = $tagName.TrimStart('v')
+            if ($tagVersion -ne $pkgVersion) {
+              Write-Error "Requested tag_name ($tagName) does not match package.json version ($pkgVersion)!"
+              exit 1
+            }
           } else {
-            $requestedTag = ([string]$env:INPUT_TAG_NAME).Trim()
-            $tagName = if ([string]::IsNullOrWhiteSpace($requestedTag)) { $expectedTag } else { $requestedTag }
-            if ($tagName -ne $expectedTag) {
-              throw "Requested tag '$tagName' does not match package.json version '$expectedTag'."
-            }
-            $isDraft = if ($env:INPUT_DRAFT -eq "true") { "true" } else { "false" }
-            $isPrerelease = if ($env:INPUT_PRERELEASE -eq "true") { "true" } else { "false" }
+            $tagName = "v$pkgVersion"
           }
 
-          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-          $payload = @(
-            "tag_name=$tagName",
-            "version=$pkgVersion",
-            "is_draft=$isDraft",
-            "is_prerelease=$isPrerelease"
-          ) -join "`n"
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $payload + "`n", $utf8NoBom)
-          Write-Host "Validated release target: tag=$tagName, version=$pkgVersion, draft=$isDraft, prerelease=$isPrerelease"
+          Write-Output "version=$pkgVersion" >> $env:GITHUB_OUTPUT
+          Write-Output "tag_name=$tagName" >> $env:GITHUB_OUTPUT
+          Write-Output "commit_sha=$fullSha" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved A.R.C. Draft Release version: $pkgVersion ($tagName @ $fullSha)"
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Print Toolchain Versions
-        shell: pwsh
-        run: |
-          Write-Host "Node: $(node -v)"
-          Write-Host "npm: $(npm -v)"
-          Write-Host "Electron: $(node -p "require('./node_modules/electron/package.json').version")"
-          Write-Host "electron-builder: $(npx --no-install electron-builder --version)"
+      - name: Rebuild native modules for Electron ABI (better-sqlite3)
+        run: npm run rebuild:electron
 
-      - name: Type Check (TypeScript)
-        run: npm run lint
-
-      - name: Strict Type Check (Shared Contracts & Hardened Modules)
-        run: npm run lint:strict
-
-      - name: Static Vue / TS / IPC Boundary Checks
-        run: npm run check-boundaries
-
-      - name: Run Vitest Unit Tests on Windows
-        run: npm test
-
-      - name: Run Windows Artifact Verifier Self-Tests
-        shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-win-artifacts.ps1 -SelfTest
-
-      - name: Clean Previous Dist Directory
-        shell: pwsh
-        run: |
-          if (Test-Path -Path "dist") {
-            Remove-Item -Path "dist" -Recurse -Force
-          }
-
-      - name: Build & Package Windows x64 Installer
+      - name: Build & Package Windows Installers (NSIS + Portable x64)
         env:
-          BUILD_COMMIT: ${{ github.sha }}
-          ARC_REQUIRE_BUILD_COMMIT: 'true'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          BUILD_COMMIT: ${{ steps.meta.outputs.commit_sha }}
         run: npm run pack:win
 
-      - name: Verify Artifacts & Generate SHA-256 Checksums
-        id: verify
-        shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-win-artifacts.ps1
-
-      - name: Generate CycloneDX 1.5 SBOM
+      - name: Generate CycloneDX 1.5 SBOM (dist/sbom-cyclonedx.json)
         env:
-          BUILD_COMMIT: ${{ github.sha }}
+          BUILD_COMMIT: ${{ steps.meta.outputs.commit_sha }}
         run: npm run generate:sbom
 
-      - name: Upload Verified Workflow Artifacts
-        uses: actions/upload-artifact@v4
+      - name: Verify Artifacts & Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          $distDir = Join-Path $PWD "dist"
+
+          $expectedFiles = @(
+            "ARC-Setup-$version-x64.exe",
+            "ARC-Portable-$version-x64.exe"
+          )
+
+          $checksumLines = @()
+          $verificationReport = @()
+
+          foreach ($fileName in $expectedFiles) {
+            $filePath = Join-Path $distDir $fileName
+            if (-not (Test-Path $filePath)) {
+              Write-Error "Missing expected release artifact: $filePath"
+              exit 1
+            }
+
+            $item = Get-Item $filePath
+            $sizeMB = [math]::Round($item.Length / 1MB, 2)
+            if ($item.Length -lt 50MB) {
+              Write-Error "Artifact $fileName is unexpectedly small ($sizeMB MB < 50 MB sanity floor)."
+              exit 1
+            }
+
+            $hashObj = Get-FileHash -Path $filePath -Algorithm SHA256
+            $hashLower = $hashObj.Hash.ToLowerInvariant()
+            $checksumLines += "$hashLower  $fileName"
+
+            $sig = Get-AuthenticodeSignature -FilePath $filePath
+            $verificationReport += [PSCustomObject]@{
+              file               = $fileName
+              sizeBytes          = $item.Length
+              sizeMB             = $sizeMB
+              sha256             = $hashLower
+              authenticodeStatus = [string]$sig.Status
+            }
+          }
+
+          $optionalBlockmap = "ARC-Setup-$version-x64.exe.blockmap"
+          $blockmapPath = Join-Path $distDir $optionalBlockmap
+          if (Test-Path $blockmapPath) {
+            $bmHash = (Get-FileHash -Path $blockmapPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $checksumLines += "$bmHash  $optionalBlockmap"
+          } else {
+            Write-Error "Missing required NSIS blockmap: $optionalBlockmap"
+            exit 1
+          }
+
+          $sbomPath = Join-Path $distDir "sbom-cyclonedx.json"
+          if (-not (Test-Path $sbomPath)) {
+            Write-Error "Missing expected CycloneDX SBOM artifact: $sbomPath"
+            exit 1
+          }
+          $sbomHash = (Get-FileHash -Path $sbomPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLines += "$sbomHash  sbom-cyclonedx.json"
+
+          $shaFile = Join-Path $distDir "SHA256SUMS.txt"
+          $checksumLines | Set-Content -Path $shaFile -Encoding UTF8
+
+          $reportPath = Join-Path $distDir "ARTIFACT_VERIFICATION.json"
+          [PSCustomObject]@{
+            version     = $version
+            commit      = "${{ steps.meta.outputs.commit_sha }}"
+            generatedAt = (Get-Date).ToUniversalTime().ToString("o")
+            artifacts   = $verificationReport
+          } | ConvertTo-Json -Depth 5 | Set-Content -Path $reportPath -Encoding UTF8
+
+      - name: Upload Build Artifacts to Actions Run
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: arc-release-windows-x64-${{ steps.meta.outputs.tag_name }}
+          name: arc-windows-x64-${{ steps.meta.outputs.version }}
+          if-no-files-found: error
+          retention-days: 30
           path: |
-            ${{ steps.verify.outputs.nsis_path }}
-            ${{ steps.verify.outputs.portable_path }}
-            ${{ steps.verify.outputs.nsis_blockmap_path }}
+            dist/ARC-Setup-${{ steps.meta.outputs.version }}-x64.exe
+            dist/ARC-Setup-${{ steps.meta.outputs.version }}-x64.exe.blockmap
+            dist/ARC-Portable-${{ steps.meta.outputs.version }}-x64.exe
             dist/SHA256SUMS.txt
             dist/ARTIFACT_VERIFICATION.json
             dist/sbom-cyclonedx.json
             THIRD_PARTY_NOTICES.md
-          if-no-files-found: error
-          retention-days: 30
 
-      - name: Publish GitHub Release
-        shell: pwsh
+      - name: Create or Update GitHub Draft Release (Stage 1 — Draft Only)
+        if: github.event.inputs.dry_run != 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $tag = "${{ steps.meta.outputs.tag_name }}"
-          $isDraft = "${{ steps.meta.outputs.is_draft }}"
-          $isPrerelease = "${{ steps.meta.outputs.is_prerelease }}"
-          $files = @(
-            "${{ steps.verify.outputs.nsis_path }}",
-            "${{ steps.verify.outputs.portable_path }}",
-            "${{ steps.verify.outputs.nsis_blockmap_path }}",
-            "dist/SHA256SUMS.txt",
-            "dist/ARTIFACT_VERIFICATION.json",
-            "dist/sbom-cyclonedx.json",
-            "THIRD_PARTY_NOTICES.md"
-          )
-
-          foreach ($f in $files) {
-            if (-not (Test-Path -Path $f -PathType Leaf)) {
-              throw "Release asset missing before upload: $f"
-            }
-          }
-
-          $releaseExists = $false
-          & gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            $releaseExists = $true
-          }
-
-          if ($releaseExists) {
-            Write-Host "Uploading verified release assets to existing release $tag..."
-            & gh release upload $tag @files --clobber
-            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+          $notesFile = "docs/release-notes-$env:TAG_NAME-rc.md"
+          $notesArgs = @()
+          if (Test-Path $notesFile) {
+            $notesArgs = @("--notes-file", $notesFile)
           } else {
-            $argsList = @(
-              "release", "create", $tag
-            ) + $files + @(
-              "--title", "A.R.C. $tag",
-              "--generate-notes",
-              "--target", "${{ github.sha }}"
-            )
-            if ($isDraft -eq "true") {
-              $argsList += "--draft"
-            }
-            if ($isPrerelease -eq "true") {
-              $argsList += "--prerelease"
-            }
-            Write-Host "Creating GitHub Release $tag (draft=$isDraft, prerelease=$isPrerelease)..."
-            & gh @argsList
-            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+            $notesArgs = @("--generate-notes")
           }
+
+          $exists = $true
+          try {
+            gh release view $env:TAG_NAME | Out-Null
+          } catch {
+            $exists = $false
+          }
+
+          if (-not $exists) {
+            gh release create $env:TAG_NAME `
+              --draft `
+              --title "A.R.C. $env:TAG_NAME (Autonomous Reactor Core — Draft Candidate)" `
+              @notesArgs
+          } else {
+            gh release edit $env:TAG_NAME --draft
+          }
+
+          gh release upload $env:TAG_NAME `
+            "dist/ARC-Setup-$env:VERSION-x64.exe" `
+            "dist/ARC-Setup-$env:VERSION-x64.exe.blockmap" `
+            "dist/ARC-Portable-$env:VERSION-x64.exe" `
+            "dist/SHA256SUMS.txt" `
+            "dist/ARTIFACT_VERIFICATION.json" `
+            "dist/sbom-cyclonedx.json" `
+            "THIRD_PARTY_NOTICES.md" `
+            --clobber
+
+  # ============================================================================
+  # STAGE 2: Owner-Authenticated 8-Gate QA Bundle Verification & Release Publish
+  # ============================================================================
+  publish-release:
+    name: Stage 2 — Validate 8-Gate Windows QA Bundle & Publish Draft Release
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Enforce Repository Owner Authorization
+        env:
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          TAG_INPUT: ${{ github.event.inputs.tag_name }}
+        run: |
+          if [ "$ACTOR" != "$OWNER" ]; then
+            echo "::error::Stage 2 release publication is restricted to repository owner ($OWNER). Current actor: $ACTOR"
+            exit 1
+          fi
+          if [ -z "$TAG_INPUT" ]; then
+            echo "::error::tag_name input (e.g. v1.0.12) is required when action=publish."
+            exit 1
+          fi
+
+      - name: Checkout Exact Release Tag Commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.inputs.tag_name }}
+          fetch-depth: 0
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Resolve Exact Tag Commit SHA & Version
+        id: tag_meta
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag_name }}
+        run: |
+          FULL_SHA="$(git rev-parse "${TAG_NAME}^{commit}")"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED_TAG="v${PKG_VERSION}"
+          if [ "$TAG_NAME" != "$EXPECTED_TAG" ]; then
+            echo "::error::Tag $TAG_NAME does not match tagged commit package.json version ($EXPECTED_TAG)."
+            exit 1
+          fi
+          echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "qa_bundle_name=ARC-Windows-QA-Bundle-${FULL_SHA}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Download Existing Draft Release Assets & Safely Extract QA Evidence Bundle
+        id: extract_qa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event.inputs.tag_name }}
+          QA_BUNDLE_NAME: ${{ steps.tag_meta.outputs.qa_bundle_name }}
+        run: |
+          DRAFT_DIR="$(mktemp -d "${RUNNER_TEMP}/arc-draft-assets-XXXXXX")"
+          QA_DIR="$(mktemp -d "${RUNNER_TEMP}/arc-qa-evidence-XXXXXX")"
+          chmod 700 "$DRAFT_DIR" "$QA_DIR"
+
+          IS_DRAFT="$(gh release view "$TAG_NAME" --json isDraft --jq '.isDraft')"
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "::error::Release $TAG_NAME is not in Draft state (isDraft=$IS_DRAFT)."
+            exit 1
+          fi
+
+          gh release download "$TAG_NAME" --dir "$DRAFT_DIR"
+
+          if [ ! -f "${DRAFT_DIR}/${QA_BUNDLE_NAME}" ]; then
+            echo "::error::Missing required QA evidence archive ${QA_BUNDLE_NAME} on Draft Release ${TAG_NAME}."
+            exit 1
+          fi
+
+          python3 - "${DRAFT_DIR}/${QA_BUNDLE_NAME}" "$QA_DIR" << 'PYEOF'
+          import os, sys, stat, zipfile
+
+          zip_path = sys.argv[1]
+          dest_root = os.path.realpath(sys.argv[2])
+
+          with zipfile.ZipFile(zip_path, 'r') as zf:
+              for info in zf.infolist():
+                  name = info.filename.replace('\\', '/')
+                  if not name or name.startswith('/') or ':' in name:
+                      raise SystemExit(f"Unsafe absolute or drive path in QA zip: {info.filename}")
+                  parts = [p for p in name.split('/') if p]
+                  if any(p in ('.', '..') for p in parts):
+                      raise SystemExit(f"Path traversal entry rejected in QA zip: {info.filename}")
+                  mode = info.external_attr >> 16
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit(f"Symbolic link entry rejected in QA zip: {info.filename}")
+                  target_path = os.path.realpath(os.path.join(dest_root, *parts))
+                  if not (target_path == dest_root or target_path.startswith(dest_root + os.sep)):
+                      raise SystemExit(f"Resolved extraction path escaped destination root: {info.filename}")
+                  if info.is_dir():
+                      os.makedirs(target_path, exist_ok=True)
+                  else:
+                      os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                      with zf.open(info, 'r') as src, open(target_path, 'wb') as dst:
+                          dst.write(src.read())
+          PYEOF
+
+          echo "draft_dir=${DRAFT_DIR}" >> "$GITHUB_OUTPUT"
+          echo "qa_dir=${QA_DIR}" >> "$GITHUB_OUTPUT"
+
+      - name: Run Fail-Closed 8-Gate Windows QA & Electron Support Release Gate
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag_name }}
+          VERSION: ${{ steps.tag_meta.outputs.version }}
+          FULL_SHA: ${{ steps.tag_meta.outputs.full_sha }}
+          DRAFT_DIR: ${{ steps.extract_qa.outputs.draft_dir }}
+          QA_DIR: ${{ steps.extract_qa.outputs.qa_dir }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          node scripts/verify-windows-qa-bundle.cjs \
+            --verify-release-gate \
+            --dir "$QA_DIR" \
+            --artifacts-dir "$DRAFT_DIR" \
+            --expected-version "$VERSION" \
+            --expected-commit "$FULL_SHA" \
+            --authenticated-owner "$ACTOR" \
+            --out "${RUNNER_TEMP}/qa-release-gate-report.json"
+
+      - name: Delete Private QA Evidence Archive from Draft Release & Publish Release
+        if: github.event.inputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event.inputs.tag_name }}
+          VERSION: ${{ steps.tag_meta.outputs.version }}
+          QA_BUNDLE_NAME: ${{ steps.tag_meta.outputs.qa_bundle_name }}
+        run: |
+          gh release delete-asset "$TAG_NAME" "$QA_BUNDLE_NAME" --yes
+
+          REMAINING_ASSETS="$(gh release view "$TAG_NAME" --json assets --jq '[.assets[].name] | sort | join(",")')"
+          EXPECTED_ASSETS="$(printf "%s\n" \
+            "ARC-Portable-${VERSION}-x64.exe" \
+            "ARC-Setup-${VERSION}-x64.exe" \
+            "ARC-Setup-${VERSION}-x64.exe.blockmap" \
+            "ARTIFACT_VERIFICATION.json" \
+            "SHA256SUMS.txt" \
+            "THIRD_PARTY_NOTICES.md" \
+            "sbom-cyclonedx.json" | sort | paste -sd, -)"
+
+          if [ "$REMAINING_ASSETS" != "$EXPECTED_ASSETS" ]; then
+            echo "::error::Release asset list after QA bundle deletion ($REMAINING_ASSETS) does not match expected public assets ($EXPECTED_ASSETS)."
+            exit 1
+          fi
+
+          gh release edit "$TAG_NAME" --draft=false

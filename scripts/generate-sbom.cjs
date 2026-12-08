@@ -54,11 +54,66 @@ function makeNpmPurl(name, version) {
   return `pkg:npm/${encoded}@${version}`;
 }
 
+const BUILD_TIME_OPTIONAL_PACKAGES = new Set([
+  '@esbuild/win32-x64',
+  '@rollup/rollup-win32-x64-msvc',
+  '@tailwindcss/oxide-win32-x64-msvc',
+  '@tailwindcss/oxide-linux-x64-gnu',
+  '@tailwindcss/oxide-linux-x64-musl',
+  'lightningcss-win32-x64-msvc',
+  'lightningcss-linux-x64-gnu',
+  'lightningcss-linux-x64-musl'
+]);
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function validateIconAssetBuffer(iconRel, buf) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) {
+    throw new Error(`Required packaging icon asset is empty (0 bytes): ${iconRel}`);
+  }
+  if (iconRel === 'build/icon.png') {
+    if (
+      buf.length < 24 ||
+      !buf.subarray(0, 8).equals(PNG_SIGNATURE) ||
+      buf.subarray(12, 16).toString('ascii') !== 'IHDR'
+    ) {
+      throw new Error(`Malformed PNG header in required packaging icon asset: ${iconRel}`);
+    }
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    if (width !== 512 || height !== 512) {
+      throw new Error(`Invalid dimensions for ${iconRel}: expected 512x512, got ${width}x${height}`);
+    }
+    return;
+  }
+  if (iconRel === 'build/icon.ico') {
+    if (buf.length < 22 || buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) {
+      throw new Error(`Malformed ICO header in required packaging icon asset: ${iconRel}`);
+    }
+    const frameCount = buf.readUInt16LE(4);
+    if (frameCount < 4 || buf.length < 6 + frameCount * 16) {
+      throw new Error(`Insufficient or truncated ICO frames in ${iconRel}: count=${frameCount}`);
+    }
+    for (let i = 0; i < frameCount; i++) {
+      const entryOffset = 6 + i * 16;
+      const bytesInRes = buf.readUInt32LE(entryOffset + 8);
+      const imageOffset = buf.readUInt32LE(entryOffset + 12);
+      if (bytesInRes === 0 || imageOffset + bytesInRes > buf.length) {
+        throw new Error(`Corrupted ICO frame #${i} in ${iconRel}`);
+      }
+    }
+  }
+}
+
 function collectNpmComponents(rootDir) {
   const pkgPath = path.join(rootDir, 'package.json');
   const lockPath = path.join(rootDir, 'package-lock.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   const directDeps = pkg.dependencies || {};
+  const rootOptionalDeps = new Set([
+    ...BUILD_TIME_OPTIONAL_PACKAGES,
+    ...Object.keys(pkg.optionalDependencies || {})
+  ]);
   const components = [];
   const seen = new Set();
 
@@ -66,9 +121,14 @@ function collectNpmComponents(rootDir) {
     const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
     const packages = lock.packages || {};
     for (const [pkgKey, meta] of Object.entries(packages)) {
-      if (!pkgKey.startsWith('node_modules/') || meta.dev === true) continue;
+      if (!pkgKey.startsWith('node_modules/')) continue;
       const lastNm = pkgKey.lastIndexOf('node_modules/');
       const name = pkgKey.slice(lastNm + 'node_modules/'.length);
+
+      const isShippedElectronEngine = pkgKey === 'node_modules/electron' && name === 'electron';
+      if (meta.dev === true && !isShippedElectronEngine) continue;
+      if (rootOptionalDeps.has(name)) continue;
+
       const version = meta.version || '0.0.0';
       const dedupKey = `${name}@${version}`;
       if (seen.has(dedupKey)) continue;
@@ -77,6 +137,11 @@ function collectNpmComponents(rootDir) {
       const licStr = typeof meta.license === 'string' ? meta.license.trim() : '';
       const licenses = licStr ? [{ expression: licStr }] : [];
       const hashes = integrityToCdxHashes(meta.integrity);
+      const dependencyCategory = isShippedElectronEngine
+        ? 'shipped-runtime-engine'
+        : meta.optional === true
+          ? 'runtime-optional'
+          : 'runtime-required';
 
       components.push({
         type: 'library',
@@ -84,12 +149,16 @@ function collectNpmComponents(rootDir) {
         name,
         version,
         purl: makeNpmPurl(name, version),
-        scope: meta.optional ? 'optional' : 'required',
+        scope: isShippedElectronEngine ? 'required' : meta.optional ? 'optional' : 'required',
         ...(licenses.length > 0 ? { licenses } : {}),
         ...(hashes.length > 0 ? { hashes } : {}),
         properties: [
           { name: 'arc:ecosystem', value: 'npm' },
-          { name: 'arc:directDependency', value: String(Object.prototype.hasOwnProperty.call(directDeps, name)) }
+          {
+            name: 'arc:directDependency',
+            value: String(Object.prototype.hasOwnProperty.call(directDeps, name))
+          },
+          { name: 'arc:dependencyCategory', value: dependencyCategory }
         ]
       });
     }
@@ -97,6 +166,7 @@ function collectNpmComponents(rootDir) {
 
   // Guarantee every direct runtime dependency in package.json is represented
   for (const [name, spec] of Object.entries(directDeps)) {
+    if (rootOptionalDeps.has(name)) continue;
     const alreadyPresent = components.some((c) => c.name === name);
     if (!alreadyPresent) {
       components.push({
@@ -108,10 +178,30 @@ function collectNpmComponents(rootDir) {
         scope: 'required',
         properties: [
           { name: 'arc:ecosystem', value: 'npm' },
-          { name: 'arc:directDependency', value: 'true' }
+          { name: 'arc:directDependency', value: 'true' },
+          { name: 'arc:dependencyCategory', value: 'runtime-required' }
         ]
       });
     }
+  }
+
+  // Guarantee shipped Electron runtime engine is represented even when lockfile is absent
+  const electronSpec = pkg.devDependencies?.electron || pkg.dependencies?.electron;
+  if (electronSpec && !components.some((c) => c.name === 'electron')) {
+    const cleanVer = String(electronSpec).replace(/^[\^~]/, '');
+    components.push({
+      type: 'library',
+      'bom-ref': `npm:electron@${cleanVer}`,
+      name: 'electron',
+      version: cleanVer,
+      purl: makeNpmPurl('electron', cleanVer),
+      scope: 'required',
+      properties: [
+        { name: 'arc:ecosystem', value: 'npm' },
+        { name: 'arc:directDependency', value: 'false' },
+        { name: 'arc:dependencyCategory', value: 'shipped-runtime-engine' }
+      ]
+    });
   }
 
   return components.sort((a, b) => a['bom-ref'].localeCompare(b['bom-ref']));
@@ -240,7 +330,7 @@ function collectMlModelComponents(rootDir) {
   return components;
 }
 
-function collectBundledAssetComponents(rootDir) {
+function collectBundledAssetComponents(rootDir, options = {}) {
   const components = [];
   const fontsDir = path.join(rootDir, 'src', 'renderer', 'assets', 'fonts');
   if (fs.existsSync(fontsDir)) {
@@ -269,10 +359,20 @@ function collectBundledAssetComponents(rootDir) {
     }
   }
 
+  const iconDir = options.iconDir || path.join(rootDir, 'build');
   for (const iconRel of ['build/icon.ico', 'build/icon.png']) {
-    const abs = path.join(rootDir, iconRel);
-    if (!fs.existsSync(abs)) continue;
-    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+    const abs = path.join(iconDir, path.basename(iconRel));
+    if (!fs.existsSync(abs)) {
+      throw new Error(`Required packaging icon asset is missing: ${iconRel} (expected at ${abs})`);
+    }
+    let buf;
+    try {
+      buf = fs.readFileSync(abs);
+    } catch (err) {
+      throw new Error(`Failed to read required packaging icon asset ${iconRel}: ${err.message}`);
+    }
+    validateIconAssetBuffer(iconRel, buf);
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
     components.push({
       type: 'file',
       'bom-ref': `asset:${iconRel}`,
@@ -295,7 +395,7 @@ function generateSbom(options = {}) {
   const npmComponents = collectNpmComponents(rootDir);
   const pythonComponents = collectPythonComponents(rootDir);
   const mlModelComponents = collectMlModelComponents(rootDir);
-  const assetComponents = collectBundledAssetComponents(rootDir);
+  const assetComponents = collectBundledAssetComponents(rootDir, { iconDir: options.iconDir });
 
   const bom = {
     bomFormat: 'CycloneDX',
@@ -322,8 +422,8 @@ function generateSbom(options = {}) {
         authors: [{ name: typeof pkg.author === 'string' ? pkg.author : pkg.author?.name || 'DdepRest' }],
         licenses: [{ license: { id: pkg.license || 'MIT' } }],
         externalReferences: [
-          { type: 'website', url: pkg.homepage || 'https://github.com/DdepRest/ARC' },
-          { type: 'vcs', url: pkg.repository?.url || 'https://github.com/DdepRest/ARC.git' }
+          { type: 'website', url: pkg.homepage || 'https://github.com/DdepRest/arcnew' },
+          { type: 'vcs', url: pkg.repository?.url || 'https://github.com/DdepRest/arcnew.git' }
         ],
         properties: [
           { name: 'arc:buildCommit', value: commitSha },
@@ -370,6 +470,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  BUILD_TIME_OPTIONAL_PACKAGES,
+  validateIconAssetBuffer,
   generateSbom,
   collectNpmComponents,
   collectPythonComponents,

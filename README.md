@@ -1,7 +1,7 @@
 # A.R.C. — Autonomous Reactor Core (Desktop AI Assistant)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![CI Gate](https://github.com/DdepRest/A.R.C/actions/workflows/ci.yml/badge.svg)](https://github.com/DdepRest/A.R.C/actions/workflows/ci.yml)
+[![CI Gate](https://github.com/DdepRest/arcnew/actions/workflows/ci.yml/badge.svg)](https://github.com/DdepRest/arcnew/actions/workflows/ci.yml)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Electron](https://img.shields.io/badge/Electron-34.3.0-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![Vue 3](https://img.shields.io/badge/Vue.js-3.5-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
@@ -73,13 +73,13 @@ npm run electron:dev
 ```bash
 npm run pack:win
 ```
-Собранный установщик (`ARC-Setup-1.0.12.exe`) и портативная версия сохраняются в папку `dist/`.
+Собранный установщик (`ARC-Setup-1.0.12-x64.exe`) и портативная версия (`ARC-Portable-1.0.12-x64.exe`) сохраняются в папку `dist/`.
 
 ---
 
 ## 🛡️ Безопасность
 
-Модель угроз, компенсирующие контроли для режима `sandbox: false` (`ShellApprovalService`, `SandboxedFS`, Dual-layer CSP, `SecretVaultService` на базе `safeStorage` DPAPI с fallback `session_memory_only`, `Log Sanitizer`) и регламент сообщений об уязвимостях подробно описаны в документе [SECURITY.md](SECURITY.md).
+Модель угроз, граница доверия Electron (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `webSecurity: true`), компенсирующие контроли (`ShellApprovalService`, `SandboxedFS`, Dual-layer CSP, `SecretVaultService` на базе `safeStorage` DPAPI с fallback `session_memory_only`, `Log Sanitizer`), статус поддержки движка (`ARC-082`) и регламент сообщений об уязвимостях подробно описаны в документах [SECURITY.md](SECURITY.md) и [docs/security.md](docs/security.md).
 
 ---
 
