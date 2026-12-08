@@ -7,7 +7,7 @@
  *   - scripts/windows-qa-preflight.ps1 (preflight & snapshot capture)
  *   - src/main/services/diagnostics.service.ts (DiagnosticsReport)
  *   - scripts/compare-qa-snapshots.cjs (upgrade & uninstall diff reports)
- *   - scripts/soak-report-analyzer.cjs (nested run-*/soak-analysis.json)
+ *   - scripts/soak-report-analyzer.cjs (nested run-<run-id>/soak-analysis.json)
  */
 const fs = require('fs');
 const path = require('path');
