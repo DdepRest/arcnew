@@ -190,4 +190,52 @@ describe('useTtsSection composable', () => {
       vi.useRealTimers();
     }
   });
+
+  it('computes ttsStatus from confirmed activeEngine rather than unconfirmed selected provider', async () => {
+    let engineChangedCb: ((state: { provider?: string; activeEngine?: string | null; lastErrorReason?: string | null }) => void) | null = null;
+
+    (globalThis as any).window = {
+      api: {
+        getTtsServerStatus: vi.fn().mockResolvedValue({ online: true, status: 'ready', modelInstalled: true }),
+        getTtsActiveEngine: vi.fn().mockResolvedValue({ provider: 'silero', activeEngine: null }),
+        onTtsEngineChanged: vi.fn((cb: any) => {
+          engineChangedCb = cb;
+          return () => {};
+        }),
+        setTtsProvider: vi.fn().mockResolvedValue({ provider: 'silero', activeEngine: null }),
+        getTtsPresets: vi.fn().mockResolvedValue([]),
+        getTtsTier: vi.fn().mockResolvedValue('heavy')
+      }
+    };
+
+    mockSettingsStore.ttsProvider = 'silero';
+    const section = useTtsSection();
+    await mountedCallbacks[0]();
+
+    // Provider is selected and Silero server is online, but activeEngine is not confirmed -> must NOT report active Silero
+    expect(section.confirmedActiveEngine.value).toBeNull();
+    expect(section.ttsStatus.value.headerLabel).toBe('СЕРВЕР ОНЛАЙН · ОЖИДАНИЕ');
+    expect(section.ttsStatus.value.activeEngineLabel).toBe('Ожидание синтеза');
+    expect(section.ttsStatus.value.readinessLayer).not.toBe('active');
+
+    // Explicit provider change returning unconfirmed activeEngine keeps status unconfirmed
+    await section.onProviderValueChange('silero');
+    expect(section.confirmedActiveEngine.value).toBeNull();
+    expect(section.ttsStatus.value.headerLabel).toBe('СЕРВЕР ОНЛАЙН · ОЖИДАНИЕ');
+    expect(section.ttsStatus.value.activeEngineLabel).toBe('Ожидание синтеза');
+
+    // Engine-changed IPC with provider only (activeEngine: null) still must NOT treat provider as activeEngine
+    engineChangedCb!({ provider: 'silero', activeEngine: null });
+    expect(section.confirmedActiveEngine.value).toBeNull();
+    expect(section.ttsStatus.value.headerLabel).toBe('СЕРВЕР ОНЛАЙН · ОЖИДАНИЕ');
+
+    // Once activeEngine is confirmed as 'silero', ttsStatus transitions to active Silero
+    engineChangedCb!({ provider: 'auto', activeEngine: 'silero' });
+    expect(section.confirmedActiveEngine.value).toBe('silero');
+    expect(section.ttsStatus.value.headerLabel).toBe('АКТИВЕН: SILERO');
+    expect(section.ttsStatus.value.activeEngineLabel).toBe('Silero');
+    expect(section.ttsStatus.value.readinessLayer).toBe('active');
+
+    unmountedCallbacks[0]();
+  });
 });

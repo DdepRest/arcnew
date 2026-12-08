@@ -238,15 +238,21 @@ export function useModelHubSession() {
       const targetId = normalizeValidSttQuantId(modelId);
       if (!targetId) return;
       const rawArg = modelId.trim(), capturedToken = sttOpTokenMap.value[targetId] ?? 0;
-      const isCurrentPiniaSttTarget =
+      const wasPiniaSttTarget =
         downloadStore.isDownloading && downloadStore.taskType === 'stt-download' && normalizeValidSttQuantId(downloadStore.currentFilename) === targetId;
 
       let confirmed = false;
       try {
-        if (isCurrentPiniaSttTarget) confirmed = await downloadStore.cancelDownload(rawArg);
-        else if (typeof api?.cancelSttDownload === 'function') confirmed = isIpcCancelConfirmed(await api.cancelSttDownload(rawArg));
+        if (typeof api?.cancelSttDownload === 'function') confirmed = isIpcCancelConfirmed(await api.cancelSttDownload(rawArg));
       } catch (e) { console.warn('Targeted STT cancellation failed:', e); }
-      if (confirmed) applyConfirmedSttCancelState(getSttLifecycleContext(), targetId, isCurrentPiniaSttTarget, capturedToken);
+      if (confirmed) {
+        const isCurrentPiniaSttOwner =
+          downloadStore.isDownloading && downloadStore.taskType === 'stt-download' && normalizeValidSttQuantId(downloadStore.currentFilename) === targetId;
+        if (isCurrentPiniaSttOwner && (sttOpTokenMap.value[targetId] ?? 0) === capturedToken) {
+          downloadStore.finishSttDownload(targetId, false);
+        }
+        applyConfirmedSttCancelState(getSttLifecycleContext(), targetId, wasPiniaSttTarget || isCurrentPiniaSttOwner, capturedToken);
+      }
       return;
     }
 
@@ -276,11 +282,12 @@ export function useModelHubSession() {
           tasks.push((async () => {
             try {
               if (!isIpcCancelConfirmed(await api.cancelSttDownload(id))) return;
-              if (id === capturedPiniaSttId && downloadStore.isDownloading && downloadStore.taskType === 'stt-download' &&
-                  normalizeValidSttQuantId(downloadStore.currentFilename) === id && (sttOpTokenMap.value[id] ?? 0) === capturedSttTokens[id]) {
+              const isCurrentPiniaSttOwner =
+                downloadStore.isDownloading && downloadStore.taskType === 'stt-download' && normalizeValidSttQuantId(downloadStore.currentFilename) === id;
+              if (isCurrentPiniaSttOwner && (sttOpTokenMap.value[id] ?? 0) === capturedSttTokens[id]) {
                 downloadStore.finishSttDownload(id, false);
               }
-              applyConfirmedSttCancelState(getSttLifecycleContext(), id, id === capturedPiniaSttId, capturedSttTokens[id]);
+              applyConfirmedSttCancelState(getSttLifecycleContext(), id, id === capturedPiniaSttId || isCurrentPiniaSttOwner, capturedSttTokens[id]);
             } catch (e) { console.warn('Targeted global STT cancellation failed:', e); }
           })());
         }

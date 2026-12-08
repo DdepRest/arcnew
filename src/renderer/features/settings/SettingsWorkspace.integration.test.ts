@@ -489,6 +489,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
             })
         ),
         cancelBuiltinModelDownload: vi.fn().mockResolvedValue({ success: true }),
+        cancelSttDownload: vi.fn().mockResolvedValue({ success: true, cancelled: true }),
         downloadSttModel: vi.fn().mockResolvedValue({ success: true })
       }
     });
@@ -536,6 +537,8 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
 
     // Cancel active download and verify cleanup
     await hub.cancelActiveDownload();
+    expect((window.api as any).cancelBuiltinModelDownload).toHaveBeenCalledTimes(1);
+    expect((window.api as any).cancelSttDownload).toHaveBeenCalledWith('zipformer-ru');
     expect(downloadStore.isDownloading).toBe(false);
     expect(hub.isQuantDownloading('zipformer-ru')).toBe(false);
 
@@ -781,8 +784,9 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       path.resolve(__dirname, './components/sections/TTSSection.vue'),
       'utf8'
     );
-    expect(ttsSrc).toContain('computeTtsSubsystemStatus');
-    expect(ttsSrc).toContain('confirmedActiveEngine');
+    expect(ttsSrc).toContain('useTtsSection');
+    expect(ttsSrc).toContain('ttsStatus.headerLabel');
+    expect(ttsSrc).toContain('ttsStatus.activeEngineLabel');
     expect(ttsSrc).not.toContain("activeTtsEngine.value = state.provider");
 
     const summarySrc = fs.readFileSync(

@@ -120,6 +120,7 @@ describe('ARC-074.14 single ownership of LLM download progress store updates', (
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const quantId = 'qwen1.5-0.5b-chat-q4_k_m.gguf';
     const downloadStore = useModelDownloadStore();
+    const startLlmSpy = vi.spyOn(downloadStore, 'startLlmDownload');
     const updateProgressSpy = vi.spyOn(downloadStore, 'updateProgress');
 
     const hub = useModelHubSession();
@@ -131,16 +132,27 @@ describe('ARC-074.14 single ownership of LLM download progress store updates', (
     });
     await hub.downloadQuant('llm-gguf', quantId);
 
-    expect(updateProgressSpy).toHaveBeenNthCalledWith(1, 0, expect.any(Number), quantId);
-    expect(updateProgressSpy).toHaveBeenNthCalledWith(2, 0, 0, quantId, 'Недостаточно места на диске');
+    expect(startLlmSpy).toHaveBeenCalledTimes(1);
+    expect(startLlmSpy).toHaveBeenCalledWith(quantId, expect.any(Number));
+    expect(updateProgressSpy).toHaveBeenCalledTimes(1);
+    expect(updateProgressSpy).toHaveBeenCalledWith(0, 0, quantId, 'Недостаточно места на диске', expect.any(Number));
+    expect(updateProgressSpy.mock.calls[0][4]).toBeGreaterThan(0);
+    expect(downloadStore.isDownloading).toBe(false);
+    expect(downloadStore.errorText).toBe('Недостаточно места на диске');
 
     // Start + thrown IPC error
+    startLlmSpy.mockClear();
     updateProgressSpy.mockClear();
     mockApi.downloadBuiltinModel.mockRejectedValueOnce(new Error('IPC failure'));
     await hub.downloadQuant('llm-gguf', quantId);
 
-    expect(updateProgressSpy).toHaveBeenNthCalledWith(1, 0, expect.any(Number), quantId);
-    expect(updateProgressSpy).toHaveBeenNthCalledWith(2, 0, 0, quantId, 'IPC failure');
+    expect(startLlmSpy).toHaveBeenCalledTimes(1);
+    expect(startLlmSpy).toHaveBeenCalledWith(quantId, expect.any(Number));
+    expect(updateProgressSpy).toHaveBeenCalledTimes(1);
+    expect(updateProgressSpy).toHaveBeenCalledWith(0, 0, quantId, 'IPC failure', expect.any(Number));
+    expect(updateProgressSpy.mock.calls[0][4]).toBeGreaterThan(0);
+    expect(downloadStore.isDownloading).toBe(false);
+    expect(downloadStore.errorText).toBe('IPC failure');
   });
 
   it('invokes downloadStore.updateProgress() exactly once per event when App.vue and useModelHubSession listeners coexist', () => {

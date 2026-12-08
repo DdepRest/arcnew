@@ -828,5 +828,134 @@ describe('useModelHubSession lifecycle and orchestration regression suite', () =
       await hub.downloadQuant('stt-file', 'Xenova/whisper-base');
       expect(mockApi.downloadSttModel).toHaveBeenCalledTimes(1);
     });
+
+    it('releases the shared Pinia slot during global cancelActiveDownload() if STT claims the slot after LLM frees it before STT cancel IPC resolves', async () => {
+      const llmId = 'qwen1.5-0.5b-chat-q4_k_m.gguf';
+      const hub = useModelHubSession();
+      hub.ensureGlobalListeners();
+
+      // LLM owns the shared Pinia slot; zipformer-ru is active in STT session state (capturedPiniaSttId === null)
+      hub.downloadStore.startLlmDownload(llmId, 1000);
+      sttProgressCb!({ modelId: 'zipformer-ru', status: 'downloading', percent: 40 });
+      expect(hub.downloadStore.taskType).toBe('download');
+      expect(hub.downloadStore.currentFilename).toBe(llmId);
+
+      let resolveLlmCancel!: (val: any) => void;
+      let resolveSttCancel!: (val: any) => void;
+      mockApi.cancelBuiltinModelDownload.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveLlmCancel = resolve; })
+      );
+      mockApi.cancelSttDownload.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveSttCancel = resolve; })
+      );
+
+      const cancelPromise = hub.cancelActiveDownload();
+      await flushPromises();
+
+      // LLM cancel resolves first and frees the shared Pinia slot
+      resolveLlmCancel({ success: true, cancelled: true });
+      await flushPromises();
+      expect(hub.downloadStore.isDownloading).toBe(false);
+
+      // In-flight STT progress event claims the newly freed shared Pinia slot before cancelSttDownload resolves
+      hub.downloadStore.updateSttProgress({
+        modelId: 'zipformer-ru',
+        status: 'downloading',
+        percent: 70
+      });
+      expect(hub.downloadStore.isDownloading).toBe(true);
+      expect(hub.downloadStore.taskType).toBe('stt-download');
+      expect(hub.downloadStore.currentFilename).toBe('zipformer-ru');
+
+      // Confirmed STT cancel resolves and must release the shared Pinia slot claimed mid-cancel
+      resolveSttCancel({ success: true, cancelled: true });
+      await cancelPromise;
+
+      expect(hub.downloadStore.isDownloading).toBe(false);
+      expect(hub.downloadStore.taskType).toBeNull();
+      expect(hub.isQuantDownloading('zipformer-ru')).toBe(false);
+      expect(hub.quantStateMap.value['zipformer-ru']?.setupState).toBe('cancelled');
+    });
+
+    it('prevents a stale targeted cancelActiveDownload(modelId) resolution from cancelling or releasing the Pinia slot of a newly started STT operation', async () => {
+      const hub = useModelHubSession();
+      hub.ensureGlobalListeners();
+
+      // Operation 1 starts and owns the shared Pinia slot
+      hub.downloadStore.updateSttProgress({
+        modelId: 'zipformer-ru',
+        status: 'downloading',
+        percent: 45
+      });
+      sttProgressCb!({ modelId: 'zipformer-ru', status: 'downloading', percent: 45 });
+
+      let resolveStaleCancel!: (val: any) => void;
+      mockApi.cancelSttDownload.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveStaleCancel = resolve; })
+      );
+
+      const staleCancelPromise = hub.cancelActiveDownload('zipformer-ru');
+      await flushPromises();
+
+      // While stale cancel IPC is pending, Operation 1 finishes and Operation 2 starts (new op token) and owns the Pinia slot
+      hub.downloadStore.updateSttProgress({ modelId: 'zipformer-ru', status: 'completed', percent: 100 });
+      sttProgressCb!({ modelId: 'zipformer-ru', status: 'completed', percent: 100 });
+      await flushPromises();
+
+      hub.downloadStore.updateSttProgress({ modelId: 'zipformer-ru', status: 'downloading', percent: 25 });
+      sttProgressCb!({ modelId: 'zipformer-ru', status: 'downloading', percent: 25 });
+
+      // Stale cancel finally resolves confirmed -> must NOT reset Operation 2 or release its shared Pinia slot
+      resolveStaleCancel({ success: true, cancelled: true });
+      await staleCancelPromise;
+
+      expect(hub.isQuantDownloading('zipformer-ru')).toBe(true);
+      expect(hub.getQuantProgress('zipformer-ru')).toBe(25);
+      expect(hub.downloadStore.isDownloading).toBe(true);
+      expect(hub.downloadStore.taskType).toBe('stt-download');
+      expect(hub.downloadStore.currentFilename).toBe('zipformer-ru');
+      expect(hub.quantStateMap.value['zipformer-ru']?.setupState).toBe('downloading');
+    });
+
+    it('preserves active STT download and shared Pinia slot when targeted or global cancelSttDownload is unconfirmed or rejects', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const hub = useModelHubSession();
+      hub.ensureGlobalListeners();
+
+      hub.downloadStore.updateSttProgress({
+        modelId: 'zipformer-ru',
+        status: 'downloading',
+        percent: 55
+      });
+      sttProgressCb!({ modelId: 'zipformer-ru', status: 'downloading', percent: 55 });
+
+      // 1. Targeted cancel returns unconfirmed ({ success: false, cancelled: false })
+      mockApi.cancelSttDownload.mockResolvedValueOnce({ success: false, cancelled: false });
+      await hub.cancelActiveDownload('zipformer-ru');
+
+      expect(hub.downloadStore.isDownloading).toBe(true);
+      expect(hub.downloadStore.taskType).toBe('stt-download');
+      expect(hub.downloadStore.currentFilename).toBe('zipformer-ru');
+      expect(hub.isQuantDownloading('zipformer-ru')).toBe(true);
+      expect(hub.quantStateMap.value['zipformer-ru']?.setupState).toBe('downloading');
+
+      // 2. Targeted cancel rejects with IPC error
+      mockApi.cancelSttDownload.mockRejectedValueOnce(new Error('IPC cancel error'));
+      await hub.cancelActiveDownload('zipformer-ru');
+
+      expect(hub.downloadStore.isDownloading).toBe(true);
+      expect(hub.downloadStore.currentFilename).toBe('zipformer-ru');
+      expect(hub.isQuantDownloading('zipformer-ru')).toBe(true);
+      expect(hub.quantStateMap.value['zipformer-ru']?.setupState).toBe('downloading');
+
+      // 3. Global cancel returns undefined (unconfirmed)
+      mockApi.cancelSttDownload.mockResolvedValueOnce(undefined);
+      await hub.cancelActiveDownload();
+
+      expect(hub.downloadStore.isDownloading).toBe(true);
+      expect(hub.downloadStore.currentFilename).toBe('zipformer-ru');
+      expect(hub.isQuantDownloading('zipformer-ru')).toBe(true);
+      expect(hub.quantStateMap.value['zipformer-ru']?.setupState).toBe('downloading');
+    });
   });
 });
