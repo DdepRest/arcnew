@@ -285,7 +285,7 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     }
 
     const expectedFallbacks = [
-      { name: 'anodizedBlack', mat: pathA.anodizedBlack, hex: 0x37383a, rough: 0.450, roughTex: bundleB.anodized.roughness, albedoTex: bundleB.anodized.albedo },
+      { name: 'anodizedBlack', mat: pathA.anodizedBlack, hex: 0x3f4042, rough: 0.450, roughTex: bundleB.anodized.roughness, albedoTex: bundleB.anodized.albedo },
       { name: 'ringFrameMat', mat: pathA.ringFrameMat, hex: 0x566275, rough: 0.360, roughTex: bundleB.gunmetalRoughness, albedoTex: null },
       { name: 'heatTintedMetal', mat: pathA.heatTintedMetal, hex: 0x434d60, rough: 0.410, roughTex: bundleB.heatTintedRoughness, albedoTex: null },
       { name: 'brushedTitanium', mat: pathA.brushedTitanium, hex: 0x6a6b6c, rough: 0.310, roughTex: bundleB.brushedTitanium.roughness, albedoTex: bundleB.brushedTitanium.albedo },

@@ -93,7 +93,7 @@ export function createReactorMaterials(
 
   // 1. OBSIDIAN TITANIUM — Controlled dark anodized satin primary chassis (dominant surface area).
   const anodizedBlack = new THREE.MeshStandardMaterial({
-    color: 0x37383a, metalness: 0.88, roughness: 0.450,
+    color: 0x3f4042, metalness: 0.88, roughness: 0.450,
     normalScale: new THREE.Vector2(0.32, 0.32), aoMapIntensity: 0.88,
     envMapIntensity: BASE_ENV_MAP_INTENSITY.anodizedBlack,
   });
