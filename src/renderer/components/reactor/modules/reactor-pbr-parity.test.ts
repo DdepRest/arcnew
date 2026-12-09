@@ -218,13 +218,13 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     expect(mats.ringFrameMat.normalMap).toBe(bundle.anodized.normal);
     expect(mats.ringFrameMat.roughnessMap).toBe(bundle.gunmetalRoughness);
     expect(mats.ringFrameMat.aoMap).toBeNull();
-    expect(mats.ringFrameMat.color.getHex()).toBe(0x4c5666);
+    expect(mats.ringFrameMat.color.getHex()).toBe(0x566275);
 
     expect(mats.heatTintedMetal.map).toBeNull();
     expect(mats.heatTintedMetal.normalMap).toBe(bundle.anodized.normal);
     expect(mats.heatTintedMetal.roughnessMap).toBe(bundle.heatTintedRoughness);
     expect(mats.heatTintedMetal.aoMap).toBeNull();
-    expect(mats.heatTintedMetal.color.getHex()).toBe(0x3a4252);
+    expect(mats.heatTintedMetal.color.getHex()).toBe(0x434d60);
 
     expect(registry.isOwnedTexture(bundle.gunmetalRoughness)).toBe(true);
     expect(registry.isOwnedTexture(bundle.heatTintedRoughness)).toBe(true);
@@ -286,8 +286,8 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
 
     const expectedFallbacks = [
       { name: 'anodizedBlack', mat: pathA.anodizedBlack, hex: 0x37383a, rough: 0.450, roughTex: bundleB.anodized.roughness, albedoTex: bundleB.anodized.albedo },
-      { name: 'ringFrameMat', mat: pathA.ringFrameMat, hex: 0x4c5666, rough: 0.360, roughTex: bundleB.gunmetalRoughness, albedoTex: null },
-      { name: 'heatTintedMetal', mat: pathA.heatTintedMetal, hex: 0x3a4252, rough: 0.410, roughTex: bundleB.heatTintedRoughness, albedoTex: null },
+      { name: 'ringFrameMat', mat: pathA.ringFrameMat, hex: 0x566275, rough: 0.360, roughTex: bundleB.gunmetalRoughness, albedoTex: null },
+      { name: 'heatTintedMetal', mat: pathA.heatTintedMetal, hex: 0x434d60, rough: 0.410, roughTex: bundleB.heatTintedRoughness, albedoTex: null },
       { name: 'brushedTitanium', mat: pathA.brushedTitanium, hex: 0x6a6b6c, rough: 0.310, roughTex: bundleB.brushedTitanium.roughness, albedoTex: bundleB.brushedTitanium.albedo },
       { name: 'darkCarbon', mat: pathA.darkCarbon, hex: 0x212122, rough: 0.580, roughTex: bundleB.carbon.roughness, albedoTex: bundleB.carbon.albedo },
       { name: 'darkCeramic', mat: pathA.darkCeramic, hex: 0x2c2c2c, rough: 0.880, roughTex: bundleB.ceramic.roughness, albedoTex: bundleB.ceramic.albedo },

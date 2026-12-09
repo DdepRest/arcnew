@@ -393,7 +393,7 @@ describe('ARC-056 — Central Plasma Core: Thermal Hierarchy, Containment & Ligh
     expect(outerEnv.visible).toBe(true);
     expect(spillLight.visible).toBe(true);
     expect(spillLight.intensity).toBeGreaterThan(0.2);
-    expect(postfx.bloomPass.threshold).toBeGreaterThanOrEqual(0.58);
+    expect(postfx.bloomPass.threshold).toBeCloseTo(0.56, 4);
     const balancedIntensity = spillLight.intensity;
 
     // Cinematic boosts spill light moderately above Balanced
@@ -450,7 +450,7 @@ describe('ARC-056 — Central Plasma Core: Thermal Hierarchy, Containment & Ligh
     expect(spillLight.intensity).toBe(0);
     expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBe(0);
 
-    // Effective Bloom calibration check: recalibrated A.R.C. top glyph stop (#a4aab4 * 0xe2e7f0) stays < 0.58 threshold
+    // Effective Bloom calibration check: recalibrated A.R.C. top glyph stop (#a4aab4 * 0xe2e7f0) stays < 0.56 Balanced threshold
     const glyphLinear =
       0.2126 * srgbToLinear(164 / 255) * srgbToLinear(0xe2 / 255) +
       0.7152 * srgbToLinear(170 / 255) * srgbToLinear(0xe7 / 255) +

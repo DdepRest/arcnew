@@ -589,8 +589,8 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     });
     expect(balancedGtao.blendIntensity).toBeLessThan(cinematicGtao.blendIntensity);
 
-    // Suppress redundant FXAA at MSAA 4x, preserve at MSAA 0/2
-    expect(resolveEffectiveFxaa(true, 4)).toBe(false);
+    // Honor explicit fxaaEnabled overrides across MSAA tiers (factory MSAA >= 2x presets default fxaaEnabled to false)
+    expect(resolveEffectiveFxaa(true, 4)).toBe(true);
     expect(resolveEffectiveFxaa(true, 2)).toBe(true);
     expect(resolveEffectiveFxaa(true, 0)).toBe(true);
     expect(resolveEffectiveFxaa(false, 0)).toBe(false);
