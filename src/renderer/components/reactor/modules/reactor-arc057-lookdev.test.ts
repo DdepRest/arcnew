@@ -630,8 +630,8 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     expect(STATE_SIGNATURES.listening.apertureOpen).toBe(0.85);
     expect(STATE_SIGNATURES.processing.apertureOpen).toBe(1.0);
     expect(STATE_SIGNATURES.speaking.apertureOpen).toBe(1.3);
-    expect(STATE_SIGNATURES.alert.apertureOpen).toBe(0.2);
-    expect(STATE_SIGNATURES.error.apertureOpen).toBe(0.2);
+    expect(STATE_SIGNATURES.alert.apertureOpen).toBe(0.55);
+    expect(STATE_SIGNATURES.error.apertureOpen).toBe(0.18);
 
     const idleScale = mapApertureToMechanicalScale(STATE_SIGNATURES.idle.apertureOpen);
     const listeningScale = mapApertureToMechanicalScale(STATE_SIGNATURES.listening.apertureOpen);
