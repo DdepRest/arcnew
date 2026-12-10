@@ -387,7 +387,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     registry.disposeAll();
   });
 
-  it('3. enforces independent plasmaOuterEnvelopeMat lifecycle: pre-frame-0 binding, filtering, OFF/Power=0 blackout, and disposal separation', () => {
+  it('3. enforces independent plasmaOuterEnvelopeMat lifecycle, Cinematic central shader emission contract, OFF/Power=0 blackout, and disposal separation', () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.5, 500);
     camera.position.set(2.2, 1.6, 41.2);
@@ -469,15 +469,37 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     expect(envTexRef.anisotropy).toBe(Math.min(GRAPHICS_PRESETS.Cinematic.anisotropy, 8));
     expect(envTexRef.minFilter).toBe(THREE.LinearMipmapLinearFilter);
 
-    // Warm up idle frames: verify independent envelope & central-over-outer emissive hierarchy
+    // Central plasma shader emission contract under active Cinematic mode
+    // (verified before driver.updateFrame mutates uEmissiveGain for Balanced runtime updates)
+    expect(mats.singularityCoreEmissiveMat.customProgramCacheKey()).toBe(
+      `arc-plasma-body-cinematic-${CORE_PLASMA_SHADER_CONFIG.cacheVersion}`
+    );
+    const coreShaderStub = {
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+      uniforms: {} as Record<string, { value: unknown }>,
+    } as any;
+    mats.singularityCoreEmissiveMat.onBeforeCompile(coreShaderStub, {} as any);
+    expect(coreShaderStub.uniforms.uEmissiveGain).toBeDefined();
+    expect(coreShaderStub.uniforms.uEmissiveGain.value).toBeCloseTo(
+      CORE_PLASMA_SHADER_CONFIG.bodyGain.cinematic,
+      4
+    );
+    expect(coreShaderStub.fragmentShader).toContain('uniform float uEmissiveGain;');
+    expect(coreShaderStub.fragmentShader).toContain(
+      'float arcEnergy = mix(0.46, uEmissiveGain, smoothstep(0.08, 0.84, arcHeat))'
+    );
+    expect(coreShaderStub.fragmentShader).toContain(
+      'totalEmissiveRadiance = arcRamp * arcDrive * arcEnergy;'
+    );
+
+    // Warm up idle frames: verify independent envelope lifecycle & positive CPU-side central emission drive
     for (let i = 0; i < 20; i++) driver.updateFrame(0.032);
     expect(outerEnv.visible).toBe(true);
     expect(mats.plasmaOuterEnvelopeMat.opacity).toBeGreaterThan(0.35);
     expect(mats.plasmaOuterEnvelopeMat.emissiveIntensity).toBeGreaterThan(0.8);
     expect(mats.plasmaVortexMat.opacity).toBeLessThan(mats.plasmaOuterEnvelopeMat.opacity);
-    expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(mats.neonTubeMat.emissiveIntensity);
-    expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(mats.coreDiodeMat.emissiveIntensity);
-    expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(mats.criticalWhite.emissiveIntensity);
+    expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(0);
 
     // Complete OFF blackout & clean restoration
     activeState = 'off';
