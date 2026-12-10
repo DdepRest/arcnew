@@ -100,7 +100,7 @@ export function createReactorMaterials(
 
   // 2. BRUSHED TITANIUM — Reserved strictly for thin razor trims & chamber crown bezel.
   const brushedTitanium = new THREE.MeshPhysicalMaterial({
-    color: 0x6a6b6c, metalness: 0.92, roughness: 0.310, anisotropy: 0.60, anisotropyRotation: 0.0,
+    color: 0x707172, metalness: 0.92, roughness: 0.310, anisotropy: 0.60, anisotropyRotation: 0.0,
     clearcoat: 0.06, clearcoatRoughness: 0.28, normalScale: new THREE.Vector2(0.38, 0.38),
     aoMapIntensity: 0.84, envMapIntensity: BASE_ENV_MAP_INTENSITY.brushedTitanium,
   });

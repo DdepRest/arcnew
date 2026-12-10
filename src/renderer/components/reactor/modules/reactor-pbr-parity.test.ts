@@ -288,7 +288,7 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
       { name: 'anodizedBlack', mat: pathA.anodizedBlack, hex: 0x3f4042, rough: 0.450, roughTex: bundleB.anodized.roughness, albedoTex: bundleB.anodized.albedo },
       { name: 'ringFrameMat', mat: pathA.ringFrameMat, hex: 0x566275, rough: 0.360, roughTex: bundleB.gunmetalRoughness, albedoTex: null },
       { name: 'heatTintedMetal', mat: pathA.heatTintedMetal, hex: 0x434d60, rough: 0.410, roughTex: bundleB.heatTintedRoughness, albedoTex: null },
-      { name: 'brushedTitanium', mat: pathA.brushedTitanium, hex: 0x6a6b6c, rough: 0.310, roughTex: bundleB.brushedTitanium.roughness, albedoTex: bundleB.brushedTitanium.albedo },
+      { name: 'brushedTitanium', mat: pathA.brushedTitanium, hex: 0x707172, rough: 0.310, roughTex: bundleB.brushedTitanium.roughness, albedoTex: bundleB.brushedTitanium.albedo },
       { name: 'darkCarbon', mat: pathA.darkCarbon, hex: 0x212122, rough: 0.580, roughTex: bundleB.carbon.roughness, albedoTex: bundleB.carbon.albedo },
       { name: 'darkCeramic', mat: pathA.darkCeramic, hex: 0x2c2c2c, rough: 0.880, roughTex: bundleB.ceramic.roughness, albedoTex: bundleB.ceramic.albedo },
       { name: 'copperWinding', mat: pathA.copperWinding, hex: 0x785f4e, rough: 0.370, roughTex: bundleB.copper.roughness, albedoTex: bundleB.copper.albedo },
