@@ -341,12 +341,12 @@ function buildAnodizedSet(
       height[idx] = Math.max(0, Math.min(1, h));
       // Aerospace Obsidian Titanium: linear 0.044..0.062 (center 0.052 — deep black with readable satin sheen)
       albedo[idx] = Math.max(0.044, Math.min(0.062, 0.052 + (h - 0.5) * 0.022));
-      // Controlled satin anodized roughness clamp 0.42..0.48 (avg ~0.450)
-      rough[idx] = Math.max(0.42, Math.min(0.48, 0.450 + (rMod - 0.5) * 0.06));
-      // Dedicated Dark Gunmetal satin roughness clamp 0.32..0.40 (avg ~0.360) from same rMod coordinates
-      gunmetalRough[idx] = Math.max(0.32, Math.min(0.40, 0.360 + (rMod - 0.5) * 0.08));
-      // Dedicated Heat-Tinted Alloy satin roughness clamp 0.38..0.44 (avg ~0.410) from same rMod coordinates
-      heatTintedRough[idx] = Math.max(0.38, Math.min(0.44, 0.410 + (rMod - 0.5) * 0.06));
+      // Controlled satin anodized roughness clamp 0.46..0.52 (avg ~0.490)
+      rough[idx] = Math.max(0.46, Math.min(0.52, 0.490 + (rMod - 0.5) * 0.06));
+      // Dedicated Dark Gunmetal satin roughness clamp 0.38..0.44 (avg ~0.410) from same rMod coordinates
+      gunmetalRough[idx] = Math.max(0.38, Math.min(0.44, 0.410 + (rMod - 0.5) * 0.06));
+      // Dedicated Heat-Tinted Alloy satin roughness clamp 0.42..0.48 (avg ~0.450) from same rMod coordinates
+      heatTintedRough[idx] = Math.max(0.42, Math.min(0.48, 0.450 + (rMod - 0.5) * 0.06));
       ao[idx] = Math.max(0.82, Math.min(1.0, 0.90 + (cavityAo - 0.5) * 0.14));
     }
   }
@@ -392,10 +392,10 @@ function buildBrushedTitaniumSet(size: number, aniso: number, trilinear: boolean
 
       const h = 0.5 + smoothStreak * 0.42 + longBrush * 0.16 + fineBrush * 0.07;
       height[idx] = Math.max(0, Math.min(1, h));
-      // Selective machined titanium: linear 0.145..0.198 (center 0.168)
-      albedo[idx] = Math.max(0.145, Math.min(0.198, 0.168 + smoothStreak * 0.038 + longBrush * 0.020 + fineBrush * 0.009));
-      // Controlled machined titanium linear roughness clamp 0.27..0.35 (post-clamp quantized mean ~0.310)
-      rough[idx] = Math.max(0.27, Math.min(0.35, 0.296 - smoothStreak * 0.09 + Math.abs(longBrush) * 0.08));
+      // Selective machined titanium: linear 0.095..0.132 (center 0.112)
+      albedo[idx] = Math.max(0.095, Math.min(0.132, 0.112 + smoothStreak * 0.025 + longBrush * 0.013 + fineBrush * 0.006));
+      // Controlled machined titanium linear roughness clamp 0.33..0.39 (post-clamp quantized mean ~0.360)
+      rough[idx] = Math.max(0.33, Math.min(0.39, 0.346 - smoothStreak * 0.09 + Math.abs(longBrush) * 0.08));
       ao[idx] = Math.max(0.88, Math.min(1.0, 0.94 + smoothStreak * 0.08));
     }
   }
@@ -526,8 +526,8 @@ function buildCopperAlloySet(size: number, aniso: number, trilinear: boolean): P
       height[idx] = Math.max(0, Math.min(1, 0.5 + streak + micro));
       // Smoked dark bronze-copper: scalar 0.20..0.28 * tint (0.78, 0.48, 0.32), luma ~0.128
       albedo[idx] = Math.max(0.20, Math.min(0.28, 0.24 + streak * 0.07 + micro * 0.045));
-      // Controlled satin copper contact roughness clamp 0.33..0.41 (post-clamp quantized mean ~0.370)
-      rough[idx] = Math.max(0.33, Math.min(0.41, 0.369 - streak * 0.09 + Math.abs(micro) * 0.14));
+      // Controlled satin copper contact roughness clamp 0.39..0.45 (post-clamp quantized mean ~0.420)
+      rough[idx] = Math.max(0.39, Math.min(0.45, 0.419 - streak * 0.09 + Math.abs(micro) * 0.14));
     }
   }
 

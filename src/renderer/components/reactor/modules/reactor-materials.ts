@@ -47,7 +47,7 @@ export interface ReactorMaterials {
 
   neonTubeMat: THREE.MeshStandardMaterial;
   coreDiodeMat: THREE.MeshStandardMaterial;
-  arcCenterLogoMat: THREE.MeshBasicMaterial;
+  arcCenterLogoMat: THREE.MeshStandardMaterial;
 
   currentColor: THREE.Color;
   targetColor: THREE.Color;
@@ -64,14 +64,14 @@ export interface ReactorMaterials {
  * bootstrap reflectance and runtime preset scaling never diverge.
  */
 export const BASE_ENV_MAP_INTENSITY = {
-  anodizedBlack: 0.74,
-  brushedTitanium: 1.02,
-  ringFrameMat: 0.86,
-  darkCarbon: 0.48,
+  anodizedBlack: 0.54,
+  brushedTitanium: 0.70,
+  ringFrameMat: 0.62,
+  darkCarbon: 0.38,
   darkCeramic: 0.16,
-  copperWinding: 0.96,
-  heatTintedMetal: 0.80,
-  singularityFacetedMat: 0.88,
+  copperWinding: 0.66,
+  heatTintedMetal: 0.58,
+  singularityFacetedMat: 0.54,
   opticGlass: 0.82,
   outerGlassRingMat: 0.62,
   neonTubeMat: 0.72,
@@ -88,32 +88,32 @@ export function createReactorMaterials(
 
   const holoReticleMap = createHolographicReticleTexture(512);
   const triangularReticleMap = createTriangularReticleTexture(512);
-  const arcCenterLogoMap = createArcCenterLogoTexture(2048);
+  const arcCenterLogoMap = createArcCenterLogoTexture(1024);
   const { plasmaMap: plasmaEnergyMap, glowMap: glowParticleMap } = getThemeTextures(initialTheme);
 
   // 1. OBSIDIAN TITANIUM — Controlled dark anodized satin primary chassis (dominant surface area).
   const anodizedBlack = new THREE.MeshStandardMaterial({
-    color: 0x3f4042, metalness: 0.88, roughness: 0.450,
+    color: 0x3f4042, metalness: 0.88, roughness: 0.490,
     normalScale: new THREE.Vector2(0.32, 0.32), aoMapIntensity: 0.88,
     envMapIntensity: BASE_ENV_MAP_INTENSITY.anodizedBlack,
   });
 
   // 2. BRUSHED TITANIUM — Reserved strictly for thin razor trims & chamber crown bezel.
   const brushedTitanium = new THREE.MeshPhysicalMaterial({
-    color: 0x707172, metalness: 0.92, roughness: 0.310, anisotropy: 0.60, anisotropyRotation: 0.0,
-    clearcoat: 0.06, clearcoatRoughness: 0.28, normalScale: new THREE.Vector2(0.38, 0.38),
+    color: 0x5d5e60, metalness: 0.92, roughness: 0.360, anisotropy: 0.52, anisotropyRotation: 0.0,
+    clearcoat: 0.0, clearcoatRoughness: 0.28, normalScale: new THREE.Vector2(0.38, 0.38),
     aoMapIntensity: 0.84, envMapIntensity: BASE_ENV_MAP_INTENSITY.brushedTitanium,
   });
 
   // 3. DARK GUNMETAL — Controlled dark-steel satin framing, arches, diagonal rails & structural brackets.
   const ringFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x566275, metalness: 0.91, roughness: 0.360, emissive: 0x000000, emissiveIntensity: 0.0,
+    color: 0x444c59, metalness: 0.91, roughness: 0.410, emissive: 0x000000, emissiveIntensity: 0.0,
     normalScale: new THREE.Vector2(0.34, 0.34), envMapIntensity: BASE_ENV_MAP_INTENSITY.ringFrameMat,
   });
 
   // 4. CARBON COMPOSITE — Deepest recessed 3K 2x2 diagonal twill weave trays & service decks.
   const darkCarbon = new THREE.MeshPhysicalMaterial({
-    color: 0x212122, metalness: 0.08, roughness: 0.580, clearcoat: 0.22, clearcoatRoughness: 0.28,
+    color: 0x212122, metalness: 0.08, roughness: 0.580, clearcoat: 0.22, clearcoatRoughness: 0.42,
     normalScale: new THREE.Vector2(0.62, 0.62), aoMapIntensity: 0.90,
     envMapIntensity: BASE_ENV_MAP_INTENSITY.darkCarbon,
   });
@@ -126,7 +126,7 @@ export function createReactorMaterials(
 
   // 6. SMOKED COPPER — Rare functional electrical contacts, coils & grounding studs.
   const copperWinding = new THREE.MeshStandardMaterial({
-    color: 0x785f4e, metalness: 0.91, roughness: 0.370,
+    color: 0x785f4e, metalness: 0.91, roughness: 0.420,
     normalScale: new THREE.Vector2(0.36, 0.36), envMapIntensity: BASE_ENV_MAP_INTENSITY.copperWinding,
   });
 
@@ -136,7 +136,7 @@ export function createReactorMaterials(
 
   // Tempered dark shroud for outer substation housings (distinct step between obsidian cradle & gunmetal saddle).
   const heatTintedMetal = new THREE.MeshStandardMaterial({
-    color: 0x434d60, metalness: 0.89, roughness: 0.410, emissive: 0x000000,
+    color: 0x3f4654, metalness: 0.89, roughness: 0.450, emissive: 0x000000,
     normalScale: new THREE.Vector2(0.32, 0.32), envMapIntensity: BASE_ENV_MAP_INTENSITY.heatTintedMetal,
   });
 
@@ -196,7 +196,7 @@ export function createReactorMaterials(
 
   // Core Cavity, White-Hot Plasma Source & Independent Plasma Layer Materials (ARC-056/057)
   const singularityFacetedMat = new THREE.MeshStandardMaterial({
-    color: 0x1e222a, metalness: 0.94, roughness: 0.30, emissive: 0x000000, emissiveIntensity: 0.0,
+    color: 0x1e222a, metalness: 0.94, roughness: 0.42, emissive: 0x000000, emissiveIntensity: 0.0,
     flatShading: true, transparent: false,
     envMapIntensity: BASE_ENV_MAP_INTENSITY.singularityFacetedMat,
   });
@@ -256,14 +256,12 @@ export function createReactorMaterials(
     envMapIntensity: BASE_ENV_MAP_INTENSITY.coreDiodeMat,
   });
 
-  const arcCenterLogoMat = new THREE.MeshBasicMaterial({
-    map: arcCenterLogoMap,
-    color: 0xb8c0cc,
-    transparent: true,
-    opacity: 0.84,
-    blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+  const arcCenterLogoMat = new THREE.MeshStandardMaterial({
+    map: arcCenterLogoMap, color: 0xffffff, transparent: true, opacity: 0.82,
+    blending: THREE.NormalBlending, side: THREE.DoubleSide, depthWrite: false,
+    roughness: 0.70, metalness: 0.35, envMapIntensity: 0.35,
+    emissive: 0x000000, emissiveIntensity: 0.0,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
 
   /**
@@ -366,7 +364,7 @@ export function createReactorMaterials(
     }
     opticGlass.opacity = 0.14;
 
-    brushedTitanium.anisotropy = config.pmremQuality === 'eco' ? 0.0 : 0.60;
+    brushedTitanium.anisotropy = config.pmremQuality === 'eco' ? 0.0 : 0.52;
     plasmaOuterEnvelopeMat.roughness = config.glslPlasmaShader ? 0.10 : 0.16;
     plasmaVortexMat.roughness = config.glslPlasmaShader ? 0.06 : 0.14;
     plasmaVortexMat.metalness = config.glslPlasmaShader ? 0.88 : 0.75;

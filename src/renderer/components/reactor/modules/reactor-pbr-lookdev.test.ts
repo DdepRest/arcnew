@@ -164,39 +164,39 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(mats.darkCeramic.metalness).toBeCloseTo(0.03, 4);
     expect(mats.copperWinding.metalness).toBeCloseTo(0.91, 4);
     expect(mats.singularityFacetedMat.metalness).toBeCloseTo(0.94, 4);
-    expect(mats.singularityFacetedMat.roughness).toBeCloseTo(0.30, 4);
+    expect(mats.singularityFacetedMat.roughness).toBeCloseTo(0.42, 4);
     expect(mats.neonTubeMat.metalness).toBeCloseTo(0.26, 4);
     expect(mats.neonTubeMat.roughness).toBeCloseTo(0.13, 4);
     expect(mats.coreDiodeMat.metalness).toBeCloseTo(0.28, 4);
     expect(mats.coreDiodeMat.roughness).toBeCloseTo(0.11, 4);
-    expect(mats.arcCenterLogoMat.color.getHex()).toBe(0xb8c0cc);
+    expect(mats.arcCenterLogoMat.color.getHex()).toBe(0xffffff);
     expect(mats.arcCenterLogoMat.opacity).toBeLessThanOrEqual(0.86);
 
     const anodizedF0 = 0.04 * (1 - mats.anodizedBlack.metalness) + anodizedAlbedo.mean * mats.anodizedBlack.metalness;
     expect(anodizedF0).toBeGreaterThanOrEqual(0.038);
 
-    // Tempered shroud (heatTintedMetal, 0x434d60) linear luma ~0.074
+    // Tempered shroud (heatTintedMetal, 0x3f4654) linear luma ~0.0608
     const shroudLinearLuma =
       0.2126 * mats.heatTintedMetal.color.r +
       0.7152 * mats.heatTintedMetal.color.g +
       0.0722 * mats.heatTintedMetal.color.b;
-    expect(shroudLinearLuma).toBeGreaterThanOrEqual(0.068);
-    expect(shroudLinearLuma).toBeLessThanOrEqual(0.082);
+    expect(shroudLinearLuma).toBeGreaterThanOrEqual(0.057);
+    expect(shroudLinearLuma).toBeLessThanOrEqual(0.065);
 
-    // Dark Gunmetal (ringFrameMat, 0x566275) linear luma ~0.119 (>2.0x over Obsidian Titanium)
+    // Dark Gunmetal (ringFrameMat, 0x444c59) linear luma ~0.0712 (>1.30x over Obsidian Titanium)
     const gunmetalLinearLuma =
       0.2126 * mats.ringFrameMat.color.r +
       0.7152 * mats.ringFrameMat.color.g +
       0.0722 * mats.ringFrameMat.color.b;
-    expect(gunmetalLinearLuma).toBeGreaterThanOrEqual(0.110);
-    expect(gunmetalLinearLuma).toBeLessThanOrEqual(0.130);
-    expect(gunmetalLinearLuma / anodizedAlbedo.mean).toBeGreaterThanOrEqual(2.0);
+    expect(gunmetalLinearLuma).toBeGreaterThanOrEqual(0.067);
+    expect(gunmetalLinearLuma).toBeLessThanOrEqual(0.076);
+    expect(gunmetalLinearLuma / anodizedAlbedo.mean).toBeGreaterThanOrEqual(1.30);
 
-    // Selective Brushed Titanium linear 0.145..0.198 (center ~0.171)
-    expect(titaniumAlbedo.min).toBeGreaterThanOrEqual(0.140);
-    expect(titaniumAlbedo.max).toBeLessThanOrEqual(0.203);
-    expect(titaniumAlbedo.mean).toBeGreaterThanOrEqual(0.162);
-    expect(titaniumAlbedo.mean).toBeLessThanOrEqual(0.180);
+    // Selective Brushed Titanium linear 0.095..0.132 (center ~0.112)
+    expect(titaniumAlbedo.min).toBeGreaterThanOrEqual(0.091);
+    expect(titaniumAlbedo.max).toBeLessThanOrEqual(0.137);
+    expect(titaniumAlbedo.mean).toBeGreaterThanOrEqual(0.106);
+    expect(titaniumAlbedo.mean).toBeLessThanOrEqual(0.118);
 
     // Smoked Copper luma ~0.128 (rare functional bronze-copper)
     expect(copperAlbedo.mean).toBeGreaterThanOrEqual(0.115);
@@ -274,7 +274,7 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(mats.ringFrameMat.roughnessMap).toBe(bundle.gunmetalRoughness);
     expect(mats.ringFrameMat.roughnessMap).not.toBe(bundle.anodized.roughness);
     expect(mats.ringFrameMat.map).toBeNull();
-    expect(mats.ringFrameMat.color.getHex()).toBe(0x566275);
+    expect(mats.ringFrameMat.color.getHex()).toBe(0x444c59);
 
     expect(mats.heatTintedMetal.normalMap).toBe(bundle.anodized.normal);
     expect(mats.heatTintedMetal.roughnessMap).toBe(bundle.heatTintedRoughness);
@@ -290,16 +290,16 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     const carbonRough = measureLinearScalarMapStats(bundle.carbon.roughness);
     const ceramicRough = measureLinearScalarMapStats(bundle.ceramic.roughness);
 
-    expect(titaniumRough.min).toBeGreaterThanOrEqual(0.26);
-    expect(titaniumRough.max).toBeLessThanOrEqual(0.36);
-    expect(gunmetalRough.min).toBeGreaterThanOrEqual(0.31);
-    expect(gunmetalRough.max).toBeLessThanOrEqual(0.41);
-    expect(copperRough.min).toBeGreaterThanOrEqual(0.32);
-    expect(copperRough.max).toBeLessThanOrEqual(0.42);
-    expect(heatTintedRough.min).toBeGreaterThanOrEqual(0.37);
-    expect(heatTintedRough.max).toBeLessThanOrEqual(0.45);
-    expect(anodizedRough.min).toBeGreaterThanOrEqual(0.41);
-    expect(anodizedRough.max).toBeLessThanOrEqual(0.49);
+    expect(titaniumRough.min).toBeGreaterThanOrEqual(0.32);
+    expect(titaniumRough.max).toBeLessThanOrEqual(0.40);
+    expect(gunmetalRough.min).toBeGreaterThanOrEqual(0.37);
+    expect(gunmetalRough.max).toBeLessThanOrEqual(0.45);
+    expect(copperRough.min).toBeGreaterThanOrEqual(0.38);
+    expect(copperRough.max).toBeLessThanOrEqual(0.46);
+    expect(heatTintedRough.min).toBeGreaterThanOrEqual(0.41);
+    expect(heatTintedRough.max).toBeLessThanOrEqual(0.49);
+    expect(anodizedRough.min).toBeGreaterThanOrEqual(0.45);
+    expect(anodizedRough.max).toBeLessThanOrEqual(0.53);
     expect(carbonRough.min).toBeGreaterThanOrEqual(0.51);
     expect(carbonRough.max).toBeLessThanOrEqual(0.65);
     expect(ceramicRough.min).toBeGreaterThanOrEqual(0.82);
@@ -366,13 +366,13 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
       expect(mats.opticGlass.opacity).toBeCloseTo(0.14, 4);
     }
 
-    // Verify STUDIO_LIGHT_PRESETS ARC-067 values and createReactorLighting() parity
-    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 1.86, standard: 2.10, shadowed: 2.24 });
-    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.56, standard: 0.72, shadowed: 0.82 });
-    expect(STUDIO_LIGHT_PRESETS.neutralRim.intensity).toEqual({ eco: 0.60, standard: 0.82, shadowed: 0.94 });
+    // Verify STUDIO_LIGHT_PRESETS ARC-089 values and createReactorLighting() parity
+    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 1.38, standard: 1.56, shadowed: 1.68 });
+    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.38, standard: 0.48, shadowed: 0.56 });
+    expect(STUDIO_LIGHT_PRESETS.neutralRim.intensity).toEqual({ eco: 0.62, standard: 0.80, shadowed: 0.90 });
     const scene = new THREE.Scene();
     const lighting = createReactorLighting(scene, 0xff2222);
-    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x161a24);
+    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x0e1118);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
     expect(lighting.neutralRimLight.intensity).toBe(STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard);

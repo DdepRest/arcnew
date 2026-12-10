@@ -312,12 +312,13 @@ export function buildCentralChamber(
     addStatic(clamps, clipGeo, materials.ringFrameMat, chamberRingFrame, Math.cos(a) * 1.54, Math.sin(a) * 1.54, 0.38, a + Math.PI / 2);
   }
 
-  // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly
+  // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly (compact horizontal engraving on crownBezelMesh top bar)
   const lettersGroup = new THREE.Group();
   lettersGroup.name = "arc-central-letters-logo";
   lettersGroup.position.set(0, 0.0, 0.38);
-  const hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.14, 2.14), materials.arcCenterLogoMat);
+  const hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.18), materials.arcCenterLogoMat);
   hudMesh.name = "arc-central-hud-mesh";
+  hudMesh.position.set(0, 1.065, 0.008);
   hudMesh.renderOrder = 7;
   lettersGroup.add(hudMesh);
   group.add(lettersGroup);

@@ -918,12 +918,9 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       materials.criticalWhite.emissiveIntensity = 0.38 * stageOuter * currentSignature.glowIntensity * ringsFocus * bloomOffEmissiveBoost;
     }
 
-    // Synchronize central triangular A.R.C. emblem (crisp satin titanium-silver contrast without glowing glare)
+    // Synchronize engraved horizontal A.R.C. wordmark (non-emissive physical standard material, active opacity 0.82, off/power=0 fade to 0)
     if (materials.arcCenterLogoMat) {
-      materials.arcCenterLogoMat.color.setHex(0xb8c0cc);
-      materials.arcCenterLogoMat.opacity = isGlowActive
-        ? Math.min(0.86, (0.76 + stageCenter * 0.09 + smoothBass * 0.01) * stageCenter)
-        : 0.0;
+      materials.arcCenterLogoMat.opacity = isGlowActive ? 0.82 * stageCenter : 0.0;
     }
 
     if (triangularCoreBasic && triangularCoreBasic.material instanceof THREE.MeshBasicMaterial) {
@@ -986,31 +983,17 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
           materials.singularityCoreEmissiveMat.emissiveIntensity = 0.0;
         }
         if (plasmaWhiteCoreMesh) {
-          const whiteScale = prefersReducedMotion
-            ? 1.0
-            : 1.0 + Math.sin(elapsedTime * 6.4) * 0.04 + smoothBass * 0.08 + manualPulseValue * 0.06;
-          plasmaWhiteCoreMesh.scale.setScalar(whiteScale);
+          plasmaWhiteCoreMesh.scale.setScalar(1.0);
         }
         if (plasmaOuterEnvelopeMesh) {
           plasmaOuterEnvelopeMesh.visible = isGlowActive;
-          const envelopeScale = prefersReducedMotion
-            ? 1.0
-            : 1.0 + Math.sin(elapsedTime * 2.6) * 0.02 + smoothTotal * 0.035;
-          plasmaOuterEnvelopeMesh.scale.setScalar(envelopeScale);
+          plasmaOuterEnvelopeMesh.scale.setScalar(1.0);
         }
         if (plasmaContainmentFieldMesh) {
-          const fieldScale = prefersReducedMotion
-            ? 1.0
-            : 1.0 + Math.cos(elapsedTime * 4.2) * 0.03 + smoothTotal * 0.05;
-          plasmaContainmentFieldMesh.scale.setScalar(fieldScale);
+          plasmaContainmentFieldMesh.scale.setScalar(1.0);
         }
         if (innerTriWireMesh) {
-          if (gfx?.sphericalHarmonics) {
-            const harmScale = 1.0 + Math.sin(elapsedTime * 5.2) * (0.02 + smoothBass * 0.06);
-            innerTriWireMesh.scale.setScalar(harmScale);
-          } else {
-            innerTriWireMesh.scale.setScalar(1.0);
-          }
+          innerTriWireMesh.scale.setScalar(1.0);
         }
       }
 

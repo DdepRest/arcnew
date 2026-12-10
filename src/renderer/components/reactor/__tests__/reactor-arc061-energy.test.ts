@@ -167,6 +167,50 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     expect(drListening).toBeLessThan(-0.02);
     expect(Math.abs(drIdle)).toBeLessThan(Math.abs(drListening));
     expect(drSpeaking).toBeGreaterThan(0.01);
+
+    // ARC-089: Verify 0.90 listening size multiplier on dust, bokeh, and stream (core sparks unchanged)
+    for (const audioLvl of [0.0, 0.5]) {
+      const measureLayerSizes = (state: string, voiceState: string) => {
+        const scene = new THREE.Scene();
+        const reactorGroup = new THREE.Group();
+        const particles = createReactorParticles(scene, 0xff1e2e, reactorGroup);
+        const flow = createReactorParticleFlowController({ particles, coreMotesObj: null });
+        flow.updateFrame(0.016, {
+          elapsedTime: 1.0,
+          state,
+          voiceState,
+          envelope: { smoothBass: audioLvl, smoothMid: audioLvl, smoothTreble: audioLvl, smoothTotal: audioLvl },
+          particleDensity: 100,
+          coreCenterWorld: { x: 0, y: 0 },
+          reducedMotion: false,
+          accentColor: new THREE.Color(0xff1e2e),
+          particleIntensity: 0.8,
+          signatureEmission: 0.88,
+          signatureParticleFocus: 0.9,
+          stageRings: 1.0,
+        });
+        const sizes = {
+          dust: (particles.dustParticles.material as THREE.PointsMaterial).size,
+          bokeh: (particles.bokehSystem.material as THREE.PointsMaterial).size,
+          stream: (particles.sparksSystem.material as THREE.PointsMaterial).size,
+          sparks: (particles.energySparksSystem.material as THREE.PointsMaterial).size,
+        };
+        particles.dispose();
+        return sizes;
+      };
+
+      const nonListening = measureLayerSizes("idle", "IDLE");
+      const listening = measureLayerSizes("listening", "LISTENING");
+
+      expect(nonListening.dust).toBeCloseTo(0.26 + audioLvl * 0.05, 5);
+      expect(listening.dust).toBeCloseTo((0.26 + audioLvl * 0.05) * 0.90, 5);
+      expect(nonListening.bokeh).toBeCloseTo(0.76 + audioLvl * 0.14, 5);
+      expect(listening.bokeh).toBeCloseTo((0.76 + audioLvl * 0.14) * 0.90, 5);
+      expect(nonListening.stream).toBeCloseTo(0.38 + audioLvl * 0.12, 5);
+      expect(listening.stream).toBeCloseTo((0.38 + audioLvl * 0.12) * 0.90, 5);
+      expect(listening.sparks).toBeCloseTo(0.24 + audioLvl * 0.11, 5);
+      expect(listening.sparks).toBeCloseTo(nonListening.sparks, 5);
+    }
   });
 
   it("5 & 6. evaluates exact captureFade smoothstep(1.42, 1.68), 450 particleDensity scaling with stable object identity, and local parenting", () => {

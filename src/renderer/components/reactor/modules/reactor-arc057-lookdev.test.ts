@@ -1091,10 +1091,12 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // 3. 4-Layer Machined A / R / C Emblem Architecture, Counter Openness, Analytical NormalBlending Brightness & Cache/Opacity Lifecycle
+    // 3. ARC-089 Rev 6: Engraved Horizontal A.R.C. Wordmark on Upper Crown Bezel (1024x192 / 0.96x0.18, 16:3 aspect ratio)
     clearStaticTextureCache();
-    const logoTex1024 = createArcCenterLogoTexture(1024);
+    const logoTex1024 = createArcCenterLogoTexture();
     expect((logoTex1024.image as any).width).toBe(1024);
+    expect((logoTex1024.image as any).height).toBe(192);
+    expect((logoTex1024.image as any).width / (logoTex1024.image as any).height).toBeCloseTo(16 / 3, 5);
     // Same size returns cached instance
     expect(createArcCenterLogoTexture(1024)).toBe(logoTex1024);
     let disposed1024 = 0;
@@ -1103,165 +1105,69 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       disposed1024++;
       origDispose1024();
     };
-    // Requesting a different size disposes previous cached texture and creates a new 2048x2048 texture
+    // Requesting a different size disposes previous cached texture and creates a new 2048x384 texture
     const logoTex = createArcCenterLogoTexture(2048);
     expect(disposed1024).toBe(1);
     expect(logoTex).not.toBe(logoTex1024);
     const logoCanvas = logoTex.image as any;
     expect(logoCanvas.width).toBe(2048);
+    expect(logoCanvas.height).toBe(384);
     const scale = 2048 / 1024;
 
-    // Verify 3 restrained local radial shadow cushions at exact A (-215, -124), R (+215, -124), C (0, +248) positions
-    expect(logoCanvas.__radialGradients.length).toBe(3);
-    expect(logoCanvas.__radialGradients[0].cx).toBeCloseTo(1024 - 215 * scale, 2);
-    expect(logoCanvas.__radialGradients[0].cy).toBeCloseTo(1024 - 124 * scale, 2);
-    expect(logoCanvas.__radialGradients[1].cx).toBeCloseTo(1024 + 215 * scale, 2);
-    expect(logoCanvas.__radialGradients[1].cy).toBeCloseTo(1024 - 124 * scale, 2);
-    expect(logoCanvas.__radialGradients[2].cx).toBeCloseTo(1024, 2);
-    expect(logoCanvas.__radialGradients[2].cy).toBeCloseTo(1024 + 248 * scale, 2);
-    for (const rg of logoCanvas.__radialGradients) {
-      expect(rg.r1).toBeCloseTo(66 * scale, 2);
-      expect(rg.stops[0].color).toBe('rgba(5, 7, 10, 0.62)');
-    }
+    // 100% transparent background: no radial shadow cushions, no linear gradients, and no opaque background fills
+    expect(logoCanvas.__radialGradients.length).toBe(0);
+    expect(logoCanvas.__linearGradients.length).toBe(0);
+    expect(logoCanvas.__fills.length).toBe(0);
 
-    // Verify 6 linear gradients: 3 Layer-2 gunmetal side-wall gradients (2 stops) + 3 Layer-3 titanium face gradients (3 stops)
-    expect(logoCanvas.__linearGradients.length).toBe(6);
-    const sideGradients = logoCanvas.__linearGradients.filter((lg: any) => lg.stops.length === 2);
-    const faceGradients = logoCanvas.__linearGradients.filter((lg: any) => lg.stops.length === 3);
-    expect(sideGradients.length).toBe(3);
-    expect(faceGradients.length).toBe(3);
+    // Verify all 3 engraved stroke layers exist in recorded strokes (recessed groove, top bevel catchlight, machined face)
+    const layer1Strokes = logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(8, 10, 14, 0.88)');
+    const layer2Strokes = logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(168, 176, 188, 0.45)');
+    const layer3Strokes = logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(116, 124, 136, 0.76)');
+    expect(layer1Strokes.length).toBeGreaterThanOrEqual(8);
+    expect(layer2Strokes.length).toBeGreaterThanOrEqual(8);
+    expect(layer3Strokes.length).toBeGreaterThanOrEqual(8);
+    expect(logoCanvas.__strokes.filter((s: any) => s.lineWidth === 18 * scale).length).toBe(4);
+    expect(logoCanvas.__strokes.filter((s: any) => s.lineWidth === 12 * scale).length).toBe(4);
+    expect(logoCanvas.__strokes.filter((s: any) => s.lineWidth === 14 * scale).length).toBe(4);
 
-    const srgbToLinear = (c255: number): number => {
-      const c = c255 / 255;
-      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-    };
-    const tintLinR = srgbToLinear(0xe2);
-    const tintLinG = srgbToLinear(0xe7);
-    const tintLinB = srgbToLinear(0xf0);
-    const L_bg = 0.60;
-
-    // Analytical Canvas sRGB -> linear -> material tint -> texture alpha -> material opacity -> NormalBlending over L_bg = 0.60
-    for (const lg of faceGradients) {
-      for (const st of lg.stops) {
-        const m = st.color.match(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/);
-        expect(m).toBeTruthy();
-        const r = Number(m![1]);
-        const g = Number(m![2]);
-        const b = Number(m![3]);
-        const aTex = Number(m![4]);
-        expect(aTex).toBeGreaterThanOrEqual(0.96);
-        expect(b).toBeGreaterThanOrEqual(r);
-
-        const lSrc =
-          0.2126 * srgbToLinear(r) * tintLinR +
-          0.7152 * srgbToLinear(g) * tintLinG +
-          0.0722 * srgbToLinear(b) * tintLinB;
-        expect(lSrc).toBeLessThan(0.58);
-        expect(lSrc).toBeGreaterThan(0.28);
-
-        for (const matOpacity of [0.95, 0.96]) {
-          const alphaEff = aTex * matOpacity;
-          const lFinal = lSrc * alphaEff + L_bg * (1.0 - alphaEff);
-          expect(lFinal).toBeLessThan(0.58);
-          expect(lFinal).toBeGreaterThan(0.28);
-        }
-      }
-    }
-
-    // Verify all 4 layers exist in recorded strokes
-    expect(logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(4, 6, 10, 0.96)').length).toBeGreaterThanOrEqual(5);
-    expect(logoCanvas.__strokes.filter((s: any) => s.lineWidth === 23.0 * scale).length).toBeGreaterThanOrEqual(3);
-    expect(logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(46, 52, 64, 0.34)').length).toBeGreaterThanOrEqual(5);
-    expect(logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(214, 222, 232, 0.28)').length).toBeGreaterThanOrEqual(5);
-
-    // Path-command geometry verification: internal counters of A, R (true inner D-bowl center), C, and center (cx, cy) remain open
-    const cx = 1024;
-    const cy = 1024;
-    const h = 68 * scale;
-    const w = 53 * scale;
-    const distToSegment = (px: number, py: number, x1: number, y1: number, x2: number, y2: number): number => {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const l2 = dx * dx + dy * dy;
-      if (l2 <= 1e-8) return Math.hypot(px - x1, py - y1);
-      const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
-      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-    };
-    const minDistToStrokeCommands = (px: number, py: number, cmds: RecordedPathCmd[]): number => {
-      let curX = 0;
-      let curY = 0;
-      let minDist = Infinity;
-      for (const cmd of cmds) {
-        if (cmd.type === 'moveTo') {
-          curX = cmd.x;
-          curY = cmd.y;
-        } else if (cmd.type === 'lineTo') {
-          minDist = Math.min(minDist, distToSegment(px, py, curX, curY, cmd.x, cmd.y));
-          curX = cmd.x;
-          curY = cmd.y;
-        } else if (cmd.type === 'arc') {
-          // Sample dense points along arc and track endpoint
-          const steps = 48;
-          for (let i = 0; i <= steps; i++) {
-            const ang = cmd.startAngle + ((cmd.endAngle - cmd.startAngle) * i) / steps;
-            const ax = cmd.x + Math.cos(ang) * cmd.r;
-            const ay = cmd.y + Math.sin(ang) * cmd.r;
-            minDist = Math.min(minDist, Math.hypot(px - ax, py - ay));
-          }
-          curX = cmd.x + Math.cos(cmd.endAngle) * cmd.r;
-          curY = cmd.y + Math.sin(cmd.endAngle) * cmd.r;
-        }
-      }
-      return minDist;
-    };
-
-    const aGx = cx - 215 * scale;
-    const aGy = cy - 124 * scale;
-    // Center of A's upper triangular counter window above crossbar (gy + h*0.28) and below apex (gy - h)
-    const aCounterPt = { x: aGx, y: aGy - h * 0.10 };
-
-    const rGx = cx + 215 * scale;
-    const rGy = cy - 124 * scale;
-    const rLeftX = rGx - w * 0.88;
-    const rBowlApexX = rGx + w * 0.26;
-    const rBowlRadius = (h + 2 * scale) * 0.5;
-    const rBowlCenterY = rGy - h + rBowlRadius;
-    // Exact center of R's inner D-bowl counter between vertical stem (rLeftX) and outer arc apex (rBowlApexX + rBowlRadius)
-    const rCounterPt = { x: (rLeftX + rBowlApexX + rBowlRadius) * 0.5, y: rBowlCenterY };
-
-    const cGx = cx;
-    const cGy = cy + 248 * scale;
-    const cCounterPt = { x: cGx + 5 * scale, y: cGy };
-    const cOpeningPt = { x: cGx + 5 * scale + h * 0.94, y: cGy };
-    const coreCenterPt = { x: cx, y: cy };
-
-    const safetyMargin = 1.5 * scale;
-    for (const pt of [aCounterPt, rCounterPt, cCounterPt, cOpeningPt, coreCenterPt]) {
-      for (const strokeSnap of logoCanvas.__strokes) {
-        const d = minDistToStrokeCommands(pt.x, pt.y, strokeSnap.commands);
-        expect(d).toBeGreaterThan(strokeSnap.lineWidth * 0.5 + safetyMargin);
-      }
-    }
-
-    // Only the 3 local radial shadow cushions are filled, and center (cx, cy) lies strictly outside every fill() snapshot
-    expect(logoCanvas.__fills.length).toBe(3);
-    for (const fillSnap of logoCanvas.__fills) {
-      const arcCmd = fillSnap.commands.find((c: RecordedPathCmd) => c.type === 'arc') as Extract<RecordedPathCmd, { type: 'arc' }>;
-      expect(arcCmd).toBeTruthy();
-      expect(Math.hypot(cx - arcCmd.x, cy - arcCmd.y)).toBeGreaterThan(arcCmd.r + 120 * scale);
-    }
-
-    // Verify arcCenterLogoMat remains strictly non-emissive MeshBasicMaterial with NormalBlending
-    expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshBasicMaterial);
+    // Verify arcCenterLogoMat is non-emissive MeshStandardMaterial with DoubleSide, NormalBlending, and dark-gunmetal response
+    expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(mats.arcCenterLogoMat.side).toBe(THREE.DoubleSide);
     expect(mats.arcCenterLogoMat.blending).toBe(THREE.NormalBlending);
-    expect((mats.arcCenterLogoMat as any).emissive).toBeUndefined();
+    expect(mats.arcCenterLogoMat.color.getHex()).toBe(0xffffff);
+    expect(mats.arcCenterLogoMat.opacity).toBeCloseTo(0.82, 4);
+    expect(mats.arcCenterLogoMat.roughness).toBeCloseTo(0.70, 4);
+    expect(mats.arcCenterLogoMat.metalness).toBeCloseTo(0.35, 4);
+    expect(mats.arcCenterLogoMat.envMapIntensity).toBeCloseTo(0.35, 4);
+    expect(mats.arcCenterLogoMat.emissive.getHex()).toBe(0x000000);
+    expect(mats.arcCenterLogoMat.emissiveIntensity).toBe(0);
 
-    // Verify runtime arcCenterLogoMat.opacity lifecycle via createReactorStateDriver
+    // Verify runtime arcCenterLogoMat.opacity lifecycle and upper crown bezel placement via createReactorStateDriver
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.5, 500);
     camera.position.set(2.2, 1.6, 41.2);
     const lighting = createReactorLighting(scene, 0xff1e2e);
     const geometry = buildReactorGeometry(scene, mats, lighting, 'high');
+    scene.updateMatrixWorld(true);
+
+    const hudMesh = scene.getObjectByName('arc-central-hud-mesh') as THREE.Mesh;
+    const hudGroup = scene.getObjectByName('arc-central-letters-logo') as THREE.Group;
+    expect(hudMesh).toBeTruthy();
+    expect(hudGroup).toBeTruthy();
+    const hudGeoParams = (hudMesh.geometry as THREE.PlaneGeometry).parameters;
+    expect(hudGeoParams.width).toBeCloseTo(0.96, 4);
+    expect(hudGeoParams.height).toBeCloseTo(0.18, 4);
+    expect(hudGeoParams.width / hudGeoParams.height).toBeCloseTo(16 / 3, 5);
+    expect(hudMesh.position.x).toBeCloseTo(0, 4);
+    expect(hudMesh.position.y).toBeCloseTo(1.065, 4);
+    expect(hudMesh.position.z).toBeCloseTo(0.008, 4);
+    expect(hudGroup.position.z).toBeCloseTo(0.38, 4);
+    // Wordmark fits strictly inside the flat upper bar of crownBezelMesh (x in [-0.74, 0.74], y in [0.964, 1.166]) and outside r=0.78 aperture
+    expect(hudMesh.position.y - hudGeoParams.height / 2).toBeGreaterThanOrEqual(0.964);
+    expect(hudMesh.position.y + hudGeoParams.height / 2).toBeLessThanOrEqual(1.166);
+    expect(hudGeoParams.width / 2).toBeLessThanOrEqual(0.74);
+    expect(hudMesh.position.y - hudGeoParams.height / 2).toBeGreaterThan(0.78);
+
     let activeState = 'idle';
     let activePower = 1.0;
     const activeConfig: GraphicsConfig = { ...GRAPHICS_PRESETS.Balanced };

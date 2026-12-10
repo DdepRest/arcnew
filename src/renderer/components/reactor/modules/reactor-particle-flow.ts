@@ -203,6 +203,7 @@ export function createReactorParticleFlowController(
 
     const { smoothTotal, smoothBass, smoothMid, smoothTreble } = envelope;
     const isListening = state === 'listening' || voiceState === 'LISTENING' || voiceState === 'TRIGGERED';
+    const listeningSizeMult = isListening ? 0.90 : 1.0;
     const isProcessing = state === 'processing';
     const isSpeaking = state === 'speaking';
     const isAlert = state === 'alert' || state === 'error';
@@ -303,7 +304,7 @@ export function createReactorParticleFlowController(
       posAttr.needsUpdate = true;
       if (colAttr) colAttr.needsUpdate = true;
       if (streamSys.material instanceof THREE.PointsMaterial) {
-        streamSys.material.size = 0.38 + smoothBass * 0.12 + (isListening ? 0.04 : 0.0);
+        streamSys.material.size = (0.38 + smoothBass * 0.12) * listeningSizeMult;
         streamSys.material.opacity = Math.min(0.96, (0.82 + smoothTotal * 0.14) * stageRings);
       }
     }
@@ -361,11 +362,11 @@ export function createReactorParticleFlowController(
     // LAYER 1: AMBIENT SPATIAL DUST (116 dust + 24 bokeh = 140 in scene space)
     const cx = coreCenterWorld.x, cy = coreCenterWorld.y;
     updateAmbientPool(
-      particles.dustParticles, ac.dust, 0.26, smoothTreble * 0.05, 0.72 + smoothTotal * 0.12,
+      particles.dustParticles, ac.dust, 0.26 * listeningSizeMult, (smoothTreble * 0.05) * listeningSizeMult, 0.72 + smoothTotal * 0.12,
       dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng
     );
     updateAmbientPool(
-      particles.bokehSystem, ac.bokeh, 0.76, smoothBass * 0.14, 0.42 + smoothBass * 0.10,
+      particles.bokehSystem, ac.bokeh, 0.76 * listeningSizeMult, (smoothBass * 0.14) * listeningSizeMult, 0.42 + smoothBass * 0.10,
       dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng
     );
 

@@ -610,14 +610,14 @@ export function createTriangularReticleTexture(size = 512): THREE.CanvasTexture 
 }
 
 /**
- * Creates an ultra-sharp, high-tech holographic texture with A, R, C arranged in a balanced white triangle
- *   A     R
- *      C
+ * Creates a compact horizontal 16:3 laser-engraved A.R.C. technical wordmark texture
+ * for the flat upper titanium bar of crownBezelMesh (1024x192 by default, 100% transparent backdrop).
  */
-export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
+export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
+  const height = Math.round((size * 3) / 16);
   if (cachedArcLogo) {
     const cachedImg = cachedArcLogo.image as { width?: number; height?: number } | undefined;
-    if (cachedImg?.width === size && cachedImg?.height === size) {
+    if (cachedImg?.width === size && cachedImg?.height === height) {
       cachedArcLogo.needsUpdate = true;
       return cachedArcLogo;
     }
@@ -626,206 +626,110 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
   }
   const canvas = document.createElement('canvas');
   canvas.width = size;
-  canvas.height = size;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
     const cx = size / 2;
-    const cy = size / 2;
+    const cy = height / 2;
     const scale = size / 1024;
 
-    ctx.clearRect(0, 0, size, size);
+    ctx.clearRect(0, 0, size, height);
 
-    // Strict equilateral triangular triad centered around the localized core (unified emblem geometry)
-    const letters = [
-      { char: 'A', x: cx - 215 * scale, y: cy - 124 * scale },
-      { char: 'R', x: cx + 215 * scale, y: cy - 124 * scale },
-      { char: 'C', x: cx,               y: cy + 248 * scale },
+    const h = 44 * scale;
+    const w = 36 * scale;
+
+    // Horizontal centered positions for A . R . C . on 1024x192 canvas
+    const glyphs = [
+      { char: 'A', x: cx - 220 * scale, y: cy },
+      { char: 'R', x: cx - 20 * scale, y: cy },
+      { char: 'C', x: cx + 180 * scale, y: cy },
+    ];
+    const dots = [
+      { x: cx - 120 * scale, y: cy + h - 4 * scale },
+      { x: cx + 80 * scale, y: cy + h - 4 * scale },
+      { x: cx + 272 * scale, y: cy + h - 4 * scale },
     ];
 
-    // 1. Unified Integrated Triangular Emblem Frame (open center so the emissive core remains visible)
-    //    4-layer machined bridge locking A - R - C into one cohesive mechanical emblem without opaque backing plates
-    const drawSegmentWithGap = (x1: number, y1: number, x2: number, y2: number, gapRadius: number) => {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len;
-      const uy = dy / len;
-      const startX = x1 + ux * gapRadius;
-      const startY = y1 + uy * gapRadius;
-      const endX = x2 - ux * gapRadius;
-      const endY = y2 - uy * gapRadius;
+    const strokeWordmarkLayer = (yOffset: number, strokeWidth: number, dotRadius: number) => {
+      for (const g of glyphs) {
+        const gx = g.x;
+        const gy = g.y + yOffset;
+        ctx.lineWidth = strokeWidth;
+        if (g.char === 'A') {
+          ctx.beginPath();
+          ctx.moveTo(gx - w, gy + h);
+          ctx.lineTo(gx, gy - h);
+          ctx.lineTo(gx + w, gy + h);
+          ctx.stroke();
 
-      // Layer 1: Dark recessed channel bed under connecting bar
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(6, 8, 12, 0.78)';
-      ctx.lineWidth = 8.5 * scale;
-      ctx.moveTo(startX, startY);
-      ctx.lineTo(endX, endY);
-      ctx.stroke();
+          ctx.beginPath();
+          ctx.lineWidth = strokeWidth * 0.82;
+          ctx.moveTo(gx - w * 0.56, gy + h * 0.26);
+          ctx.lineTo(gx + w * 0.56, gy + h * 0.26);
+          ctx.stroke();
+        } else if (g.char === 'R') {
+          const leftX = gx - w * 0.85;
+          const bowlApexX = gx + w * 0.22;
+          const midY = gy + 2 * scale;
+          const bowlRadius = (h + 2 * scale) * 0.5;
+          const bowlCenterY = gy - h + bowlRadius;
 
-      // Layer 2: Machined gunmetal side wall
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(72, 78, 88, 0.56)';
-      ctx.lineWidth = 4.8 * scale;
-      ctx.moveTo(startX, startY);
-      ctx.lineTo(endX, endY);
-      ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(leftX, gy + h);
+          ctx.lineTo(leftX, gy - h);
+          ctx.lineTo(bowlApexX, gy - h);
+          ctx.arc(bowlApexX, bowlCenterY, bowlRadius, -Math.PI / 2, Math.PI / 2, false);
+          ctx.lineTo(leftX, midY);
+          ctx.stroke();
 
-      // Layer 3: Machined dark-titanium connecting bridge face visually uniting A - R - C without glare
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(148, 154, 164, 0.40)';
-      ctx.lineWidth = 2.6 * scale;
-      ctx.moveTo(startX, startY);
-      ctx.lineTo(endX, endY);
-      ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(gx + w * 0.16, midY + 2 * scale);
+          ctx.lineTo(gx + w * 0.92, gy + h);
+          ctx.stroke();
+        } else if (g.char === 'C') {
+          ctx.beginPath();
+          ctx.arc(gx + 4 * scale, gy, h * 0.94, 0.26 * Math.PI, 1.74 * Math.PI, false);
+          ctx.stroke();
+        }
+      }
 
-      // Layer 4: Precision recessed end-notches anchoring each connecting bridge toward its glyph
-      const nx = -uy;
-      const ny = ux;
-      const tick = 5.5 * scale;
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(142, 148, 158, 0.36)';
-      ctx.lineWidth = 2.1 * scale;
-      ctx.moveTo(startX - nx * tick, startY - ny * tick);
-      ctx.lineTo(startX + nx * tick, startY + ny * tick);
-      ctx.moveTo(endX - nx * tick, endY - ny * tick);
-      ctx.lineTo(endX + nx * tick, endY + ny * tick);
-      ctx.stroke();
-    };
-
-    const gapR = 88 * scale;
-    drawSegmentWithGap(letters[0].x, letters[0].y, letters[1].x, letters[1].y, gapR);
-    drawSegmentWithGap(letters[1].x, letters[1].y, letters[2].x, letters[2].y, gapR);
-    drawSegmentWithGap(letters[2].x, letters[2].y, letters[0].x, letters[0].y, gapR);
-
-    // 2. Custom Geometric A, R, C Vector Glyphs — 4-layer machined metal architecture:
-    //    Layer 1: Dark recessed seat | Layer 2: Gunmetal side wall | Layer 3: Directional titanium face | Layer 4: Chamfer & tool-path groove
-    const strokeGlyphPath = (
-      char: string,
-      gx: number,
-      gy: number,
-      h: number,
-      w: number,
-      baseSw: number,
-      legAdd: number,
-      crossAdd: number,
-      stemAdd: number,
-      termPad: number,
-      arcPad: number
-    ) => {
-      if (char === 'A') {
-        const legLen = Math.hypot(w, 2 * h) || 1;
-        const padX = (w / legLen) * termPad;
-        const padY = ((2 * h) / legLen) * termPad;
-        ctx.lineWidth = baseSw + legAdd;
+      for (const d of dots) {
         ctx.beginPath();
-        ctx.moveTo(gx - w - padX, gy + h + padY);
-        ctx.lineTo(gx, gy - h);
-        ctx.lineTo(gx + w + padX, gy + h + padY);
-        ctx.stroke();
-
-        // Lowered crossbar with leaner contour offset preserves the open triangular counter window of A
-        ctx.beginPath();
-        ctx.lineWidth = (baseSw + crossAdd) * 0.78;
-        ctx.moveTo(gx - w * 0.58, gy + h * 0.28);
-        ctx.lineTo(gx + w * 0.58, gy + h * 0.28);
-        ctx.stroke();
-      } else if (char === 'R') {
-        // Distinct geometric 'R': crisp vertical stem, open upper D-bowl counter, and well-separated diagonal leg
-        const leftX = gx - w * 0.88;
-        const bowlApexX = gx + w * 0.26;
-        const midY = gy + 2 * scale;
-        const bowlRadius = (h + 2 * scale) * 0.5;
-        const bowlCenterY = gy - h + bowlRadius;
-
-        ctx.lineWidth = baseSw + stemAdd;
-        ctx.beginPath();
-        ctx.moveTo(leftX, gy + h + termPad);
-        ctx.lineTo(leftX, gy - h);
-        ctx.lineTo(bowlApexX, gy - h);
-        ctx.arc(bowlApexX, bowlCenterY, bowlRadius, -Math.PI / 2, Math.PI / 2, false);
-        ctx.lineTo(leftX, midY);
-        ctx.stroke();
-
-        const legDx = w * 0.76;
-        const legDy = h - (2 * scale + 3 * scale);
-        const legLen = Math.hypot(legDx, legDy) || 1;
-        ctx.lineWidth = baseSw + legAdd;
-        ctx.beginPath();
-        ctx.moveTo(gx + w * 0.20, midY + 3 * scale);
-        ctx.lineTo(gx + w * 0.96 + (legDx / legLen) * termPad, gy + h + (legDy / legLen) * termPad);
-        ctx.stroke();
-      } else if (char === 'C') {
-        ctx.lineWidth = baseSw + legAdd;
-        ctx.beginPath();
-        ctx.arc(gx + 5 * scale, gy, h * 0.94, (0.26 - arcPad) * Math.PI, (1.74 + arcPad) * Math.PI, false);
+        ctx.lineWidth = dotRadius * 2;
+        ctx.moveTo(d.x - dotRadius * 0.5, d.y + yOffset);
+        ctx.lineTo(d.x + dotRadius * 0.5, d.y + yOffset);
         ctx.stroke();
       }
     };
 
-    const drawPrecisionGlyph = (char: string, gx: number, gy: number) => {
-      // Restrained local radial shadow cushion covering glyph tips without forming a heavy blotch
-      const haloGrad = ctx.createRadialGradient(gx, gy, 12 * scale, gx, gy, 66 * scale);
-      haloGrad.addColorStop(0, 'rgba(5, 7, 10, 0.62)');
-      haloGrad.addColorStop(0.58, 'rgba(5, 7, 10, 0.30)');
-      haloGrad.addColorStop(1.0, 'rgba(5, 7, 10, 0.0)');
-      ctx.fillStyle = haloGrad;
-      ctx.beginPath();
-      ctx.arc(gx, gy, 66 * scale, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.save();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'miter';
+    ctx.miterLimit = 6;
 
-      ctx.save();
-      ctx.lineCap = 'butt';
-      ctx.lineJoin = 'miter';
-      ctx.miterLimit = 6;
-      const sw = 23.0 * scale;
-      const h = 68 * scale;
-      const w = 53 * scale;
+    // Layer 1: Dark recessed engraved groove (-1.2px vertical offset)
+    ctx.strokeStyle = 'rgba(8, 10, 14, 0.88)';
+    strokeWordmarkLayer(-1.2 * scale, 18 * scale, 6.2 * scale);
 
-      // Layer 1: Dark recessed seat around all glyph strokes and open terminals
-      ctx.strokeStyle = 'rgba(4, 6, 10, 0.96)';
-      strokeGlyphPath(char, gx, gy, h, w, sw, 14 * scale, 8 * scale, 10 * scale, 4.5 * scale, 0.024);
+    // Layer 2: Restrained top bevel catchlight (+1.0px vertical offset)
+    ctx.strokeStyle = 'rgba(168, 176, 188, 0.45)';
+    strokeWordmarkLayer(1.0 * scale, 12 * scale, 4.6 * scale);
 
-      // Layer 2: Machined gunmetal side wall (top-left to bottom-right depth transition)
-      const sideGrad = ctx.createLinearGradient(gx - w, gy - h, gx + w, gy + h);
-      sideGrad.addColorStop(0, 'rgba(74, 82, 94, 0.98)');
-      sideGrad.addColorStop(1, 'rgba(28, 32, 40, 0.98)');
-      ctx.strokeStyle = sideGrad;
-      strokeGlyphPath(char, gx, gy, h, w, sw, 4.5 * scale, 2.6 * scale, 3.2 * scale, 1.5 * scale, 0.008);
+    // Layer 3: Machined matte steel face (centered)
+    ctx.strokeStyle = 'rgba(116, 124, 136, 0.76)';
+    strokeWordmarkLayer(0, 14 * scale, 5.2 * scale);
 
-      // Layer 3: Directionally illuminated titanium face (post-tint NormalBlending L_final <= 0.56 < 0.58 Bloom threshold)
-      const metalGrad = ctx.createLinearGradient(gx - w, gy - h, gx + w, gy + h);
-      metalGrad.addColorStop(0, 'rgba(206, 214, 224, 0.98)');
-      metalGrad.addColorStop(0.52, 'rgba(182, 190, 202, 0.97)');
-      metalGrad.addColorStop(1, 'rgba(160, 168, 180, 0.97)');
-      ctx.strokeStyle = metalGrad;
-      strokeGlyphPath(char, gx, gy, h, w, sw, 0, 0, 0, 0, 0);
-
-      // Layer 4a: Restrained tool-path groove along stroke centerline
-      ctx.strokeStyle = 'rgba(46, 52, 64, 0.34)';
-      strokeGlyphPath(char, gx, gy, h, w, 4.2 * scale, 0, 0, 0, 0, 0);
-
-      // Layer 4b: Thin chamfer micro-ridge highlight
-      ctx.strokeStyle = 'rgba(214, 222, 232, 0.28)';
-      strokeGlyphPath(char, gx, gy, h, w, 2.0 * scale, 0, 0, 0, 0, 0);
-      ctx.restore();
-    };
-
-    letters.forEach((item) => {
-      drawPrecisionGlyph(item.char, item.x, item.y);
-    });
+    ctx.restore();
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.generateMipmaps = true;
-  texture.anisotropy = 16; // Maximum anisotropy for razor-sharp rendering
+  texture.anisotropy = 16;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   cachedArcLogo = texture;
   return texture;
 }
-
-

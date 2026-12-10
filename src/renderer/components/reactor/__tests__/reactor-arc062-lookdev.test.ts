@@ -190,14 +190,14 @@ describe("ARC-062 — Reactor Lighting & Optical Clarity Recalibration", () => {
     const carbMean = measureMeanLinearScalar(bundle.carbon.roughness);
     const cerMean = measureMeanLinearScalar(bundle.ceramic.roughness);
 
-    expect(anoMean).toBeGreaterThanOrEqual(0.42);
-    expect(anoMean).toBeLessThanOrEqual(0.48);
-    expect(gunMean).toBeGreaterThanOrEqual(0.32);
-    expect(gunMean).toBeLessThanOrEqual(0.40);
-    expect(tiMean).toBeGreaterThanOrEqual(0.27);
-    expect(tiMean).toBeLessThanOrEqual(0.35);
-    expect(cuMean).toBeGreaterThanOrEqual(0.33);
-    expect(cuMean).toBeLessThanOrEqual(0.41);
+    expect(anoMean).toBeGreaterThanOrEqual(0.46);
+    expect(anoMean).toBeLessThanOrEqual(0.52);
+    expect(gunMean).toBeGreaterThanOrEqual(0.38);
+    expect(gunMean).toBeLessThanOrEqual(0.44);
+    expect(tiMean).toBeGreaterThanOrEqual(0.33);
+    expect(tiMean).toBeLessThanOrEqual(0.39);
+    expect(cuMean).toBeGreaterThanOrEqual(0.39);
+    expect(cuMean).toBeLessThanOrEqual(0.45);
 
     // Strict 7-class monotonic roughness hierarchy
     expect(tiMean).toBeLessThan(gunMean);

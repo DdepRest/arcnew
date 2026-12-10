@@ -402,16 +402,27 @@ describe('ARC-056 — Central Plasma Core: Thermal Hierarchy, Containment & Ligh
     expect(spillLight.visible).toBe(true);
     expect(spillLight.intensity).toBeGreaterThan(balancedIntensity);
 
-    // Speaking and processing states drive active energy modulation
-    activeState = 'speaking';
-    audioLevel = 0.75;
-    for (let i = 0; i < 12; i++) driver.updateFrame(0.032);
-    expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(0.9);
+    // Speaking, listening, processing, alert, error, and idle states drive active energy modulation while all 4 central plasma meshes remain strictly rigid at scale 1.0
+    const mainBody = scene.getObjectByName('arc-triangular-core-mesh') as THREE.Mesh;
+    const hotCore = scene.getObjectByName('arc-plasma-white-core') as THREE.Mesh;
+    const contField = scene.getObjectByName('arc-plasma-containment-field') as THREE.Mesh;
+    const innerWire = scene.getObjectByName('arc-inner-wire-triangle') as THREE.Mesh;
+    const apertureRim = scene.getObjectByName('arc-aperture-inner-rim') as THREE.Mesh;
 
-    activeState = 'processing';
-    for (let i = 0; i < 12; i++) driver.updateFrame(0.032);
-    expect(outerEnv.visible).toBe(true);
-    expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(0.5);
+    const idleApertureScale = apertureRim.scale.x;
+    for (const testState of ['idle', 'listening', 'processing', 'speaking', 'alert', 'error']) {
+      activeState = testState;
+      audioLevel = 0.75;
+      for (let i = 0; i < 12; i++) driver.updateFrame(0.032);
+      for (const rigidMesh of [mainBody, hotCore, outerEnv, contField, innerWire]) {
+        expect(rigidMesh.scale.x, `${rigidMesh.name} scale.x in ${testState}`).toBeCloseTo(1.0, 6);
+        expect(rigidMesh.scale.y, `${rigidMesh.name} scale.y in ${testState}`).toBeCloseTo(1.0, 6);
+        expect(rigidMesh.scale.z, `${rigidMesh.name} scale.z in ${testState}`).toBeCloseTo(1.0, 6);
+      }
+      expect(outerEnv.visible).toBe(true);
+      expect(mats.singularityCoreEmissiveMat.emissiveIntensity).toBeGreaterThan(0.5);
+    }
+    expect(apertureRim.scale.x).not.toBeCloseTo(idleApertureScale, 3);
 
     // Eco strictly disables dynamic core spill light
     activeConfig = { ...GRAPHICS_PRESETS.Eco };
