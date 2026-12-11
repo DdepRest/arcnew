@@ -192,12 +192,12 @@ describe("ARC-062 — Reactor Lighting & Optical Clarity Recalibration", () => {
 
     expect(anoMean).toBeGreaterThanOrEqual(0.46);
     expect(anoMean).toBeLessThanOrEqual(0.52);
-    expect(gunMean).toBeGreaterThanOrEqual(0.38);
-    expect(gunMean).toBeLessThanOrEqual(0.44);
-    expect(tiMean).toBeGreaterThanOrEqual(0.33);
-    expect(tiMean).toBeLessThanOrEqual(0.39);
-    expect(cuMean).toBeGreaterThanOrEqual(0.39);
-    expect(cuMean).toBeLessThanOrEqual(0.45);
+    expect(gunMean).toBeGreaterThanOrEqual(0.35);
+    expect(gunMean).toBeLessThanOrEqual(0.41);
+    expect(tiMean).toBeGreaterThanOrEqual(0.31);
+    expect(tiMean).toBeLessThanOrEqual(0.37);
+    expect(cuMean).toBeGreaterThanOrEqual(0.37);
+    expect(cuMean).toBeLessThanOrEqual(0.43);
 
     // Strict 7-class monotonic roughness hierarchy
     expect(tiMean).toBeLessThan(gunMean);

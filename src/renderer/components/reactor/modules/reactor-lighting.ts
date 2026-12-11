@@ -38,23 +38,23 @@ export const STUDIO_LIGHT_PRESETS = {
   key: {
     color: 0xf2f0ed,
     position: [-11.5, 13.5, 16.5] as const,
-    intensity: { eco: 1.38, standard: 1.56, shadowed: 1.68 },
+    intensity: { eco: 1.54, standard: 1.74, shadowed: 1.88 },
   },
   fill: {
     color: 0xd2d8e2,
     position: [13.0, -10.5, 14.5] as const,
-    intensity: { eco: 0.42, standard: 0.48, contact: 0.46, shadowed: 0.52 },
+    intensity: { eco: 0.46, standard: 0.54, contact: 0.52, shadowed: 0.58 },
   },
   topSpot: {
     color: 0xe8edf5,
     position: [1.4, 16.5, 10.8] as const,
-    intensity: { eco: 0.38, standard: 0.48, shadowed: 0.56 },
+    intensity: { eco: 0.46, standard: 0.58, shadowed: 0.66 },
   },
   neutralRim: {
     color: 0xdbe3f0,
     position: [11.0, 9.5, -13.5] as const,
     target: [0, 0, 0] as const,
-    intensity: { eco: 0.62, standard: 0.80, shadowed: 0.90 },
+    intensity: { eco: 0.66, standard: 0.84, shadowed: 0.94 },
   },
 } as const;
 

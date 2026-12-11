@@ -17,7 +17,7 @@ export function buildStudioSoftboxScene(quality: GraphicsPmremQuality): THREE.Sc
 
   const isHigh = quality === 'high';
   const isEco = quality === 'eco';
-  const masterGain = isHigh ? 0.70 : isEco ? 0.52 : 0.62;
+  const masterGain = isHigh ? 0.75 : isEco ? 0.56 : 0.67;
 
   const addPanel = (
     w: number,
@@ -37,29 +37,29 @@ export function buildStudioSoftboxScene(quality: GraphicsPmremQuality): THREE.Sc
   };
 
   // 1. Overhead grazing architectural strip (sculpts upper bridge & bevels without washing flat +Z faces)
-  addPanel(13, 4.6, 0xdce0e8, 0.84, [-2.8, 11.8, 6.4]);
+  addPanel(13, 4.6, 0xdce0e8, 0.94, [-2.8, 11.8, 6.4]);
 
   // 2. Left grazing studio strip (reveals 210° diagonal armor planes & chamfers)
-  addPanel(4.4, 12.5, 0xcfd5e0, 0.70, [-12.8, -2.8, 7.0]);
+  addPanel(4.4, 12.5, 0xcfd5e0, 0.78, [-12.8, -2.8, 7.0]);
 
   // 3. Right grazing studio strip (reveals 330° diagonal armor planes & dark copper contacts)
-  addPanel(4.2, 11.5, 0xd6cfc8, 0.56, [12.8, -2.8, 6.6]);
+  addPanel(4.2, 11.5, 0xd6cfc8, 0.63, [12.8, -2.8, 6.6]);
 
   // 4. Restrained obsidian-crimson ventral bounce panel (prevents underside crush with dark red environmental accent)
   addPanel(13, 4.5, 0x5c1a22, 0.58, [0, -12.0, 5.5]);
 
   // 5a. Asymmetric upper-left frontal softbox (creates satin gradient across +Z obsidian armor)
-  addPanel(7.6, 3.8, 0xcbd2dc, 0.36, [-5.2, 4.4, 17.2]);
+  addPanel(7.6, 3.8, 0xcbd2dc, 0.40, [-5.2, 4.4, 17.2]);
 
   // 5b. Restrained lower-right frontal fill counter-ribbon (preserves deep asymmetric falloff)
   addPanel(5.4, 2.0, 0xc6c0ba, 0.10, [7.2, -6.2, 15.8]);
 
   if (!isEco) {
     // 6. Upper-right neutral rim bar for smoked glass Fresnel & dark bevel edge separation
-    addPanel(11, 2.0, 0xd8dde6, isHigh ? 0.86 : 0.72, [6.5, 7.5, -9.5]);
+    addPanel(11, 2.0, 0xd8dde6, isHigh ? 0.96 : 0.80, [6.5, 7.5, -9.5]);
 
     // 7. Back-left rim bar separating obsidian outer silhouette from deep black space
-    addPanel(2.3, 11, 0xcbd2dc, isHigh ? 0.78 : 0.64, [-10.5, -2.5, -9.0]);
+    addPanel(2.3, 11, 0xcbd2dc, isHigh ? 0.86 : 0.72, [-10.5, -2.5, -9.0]);
 
     // 8. Restrained dark-crimson crown accent (replaces white razor glare strip in Balanced & Cinematic)
     addPanel(11.0, 2.2, 0x6e121c, isHigh ? 0.78 : 0.62, [0, 13.2, 2.2]);
@@ -96,9 +96,9 @@ export function createReactorStudioEnvironment(
   let disposed = false;
 
   const sigmaByQuality: Record<GraphicsPmremQuality, number> = {
-    eco: 0.088,
-    standard: 0.068,
-    high: 0.052,
+    eco: 0.078,
+    standard: 0.058,
+    high: 0.044,
   };
 
   const applyQuality = (quality: GraphicsPmremQuality): THREE.Texture => {
