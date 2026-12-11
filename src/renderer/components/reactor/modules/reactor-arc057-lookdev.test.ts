@@ -15,9 +15,11 @@ import { buildReactorGeometry } from './reactor-geometry';
 import {
   APERTURE_MECHANICAL_BOUNDS,
   computeAlertApertureTarget,
+  computeReactorViewportTransform,
   createReactorStateDriver,
   mapApertureToMechanicalScale,
 } from './reactor-state-driver';
+import { DEFAULT_REACTOR_CAMERA } from './reactor-stage1-diagnostics';
 import { STATE_SIGNATURES } from './reactor-signatures';
 import {
   applyThemeToMaterials,
@@ -1094,15 +1096,15 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // 3. ARC-091: Engraved Horizontal A.R.C. Wordmark on Upper Crown Bezel (1024x192 / 0.96x0.18, 16:3 aspect ratio)
-    // Note: This analytical test validates the Canvas path geometry and PBR material model only;
-    // it does not validate real GPU Bloom thresholds or post-tonemap ACES/sRGB framebuffer pixel values.
+    // 3. ARC-092: Engraved Horizontal A.R.C. Wordmark on Integrated Crown Nameplate (1024x320 / 1.28x0.40, 16:5 aspect ratio)
+    // Note: This analytical test validates the Canvas path geometry, 3D mounting/clearances, camera visibility,
+    // and PBR material model; live GPU Bloom thresholds and ACES/sRGB framebuffer pixels require Windows GPU review.
     clearStaticTextureCache();
     const logoTex1024 = createArcCenterLogoTexture();
     const logoCanvas1024 = logoTex1024.image as any;
     expect(logoCanvas1024.width).toBe(1024);
-    expect(logoCanvas1024.height).toBe(192);
-    expect(logoCanvas1024.width / logoCanvas1024.height).toBeCloseTo(16 / 3, 5);
+    expect(logoCanvas1024.height).toBe(320);
+    expect(logoCanvas1024.width / logoCanvas1024.height).toBeCloseTo(16 / 5, 5);
     // Same size returns cached instance
     expect(createArcCenterLogoTexture(1024)).toBe(logoTex1024);
     let disposed1024 = 0;
@@ -1111,14 +1113,14 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       disposed1024++;
       origDispose1024();
     };
-    // Requesting a different size disposes previous cached texture and creates a new 2048x384 texture
+    // Requesting a different size disposes previous cached texture and creates a new 2048x640 texture
     const logoTex2048 = createArcCenterLogoTexture(2048);
     expect(disposed1024).toBe(1);
     expect(logoTex2048).not.toBe(logoTex1024);
     const logoCanvas2048 = logoTex2048.image as any;
     expect(logoCanvas2048.width).toBe(2048);
-    expect(logoCanvas2048.height).toBe(384);
-    expect(logoCanvas2048.width / logoCanvas2048.height).toBeCloseTo(16 / 3, 5);
+    expect(logoCanvas2048.height).toBe(640);
+    expect(logoCanvas2048.width / logoCanvas2048.height).toBeCloseTo(16 / 5, 5);
 
     type StrokeBBox = { minX: number; maxX: number; minY: number; maxY: number };
     const mergeBBox = (a: StrokeBBox, b: StrokeBBox): StrokeBBox => ({
@@ -1260,7 +1262,6 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       return { minX, maxX, minY, maxY };
     };
 
-    const strokeScale = 1.10;
     const verifyWordmarkCanvas = (logoCanvas: any, expectedWidth: number, expectedHeight: number) => {
       const scale = expectedWidth / 1024;
       expect(logoCanvas.width).toBe(expectedWidth);
@@ -1272,9 +1273,9 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       expect(logoCanvas.__fills.length).toBe(0);
 
       const expectedLayers = [
-        { name: 'groove', style: 'rgba(4, 6, 9, 0.96)', strokeWidth: 24 * strokeScale * scale, dotRadius: 8.2 * strokeScale * scale },
-        { name: 'catchlight', style: 'rgba(226, 232, 242, 0.72)', strokeWidth: 15 * strokeScale * scale, dotRadius: 6.0 * strokeScale * scale },
-        { name: 'face', style: 'rgba(206, 214, 226, 0.96)', strokeWidth: 17 * strokeScale * scale, dotRadius: 6.6 * strokeScale * scale },
+        { name: 'groove', style: 'rgba(4, 6, 9, 0.96)', strokeWidth: 36.0 * scale, dotRadius: 12.3 * scale },
+        { name: 'catchlight', style: 'rgba(226, 232, 242, 0.72)', strokeWidth: 22.5 * scale, dotRadius: 9.0 * scale },
+        { name: 'face', style: 'rgba(206, 214, 226, 0.96)', strokeWidth: 25.5 * scale, dotRadius: 9.9 * scale },
       ] as const;
 
       expect(logoCanvas.__strokes.length).toBe(24);
@@ -1415,7 +1416,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
         }
       });
 
-      // ARC-091 overall engraving footprint: 80-84% canvas width and 78-82% canvas height
+      // ARC-092 overall engraving footprint: 80-84% canvas width and 78-82% canvas height
       const occupiedWidthRatio = (overallBox.maxX - overallBox.minX) / logoCanvas.width;
       const occupiedHeightRatio = (overallBox.maxY - overallBox.minY) / logoCanvas.height;
       expect(occupiedWidthRatio, `${expectedWidth}x${expectedHeight} width footprint ratio`).toBeGreaterThanOrEqual(0.80);
@@ -1426,10 +1427,10 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       return { overallBox, occupiedWidthRatio, occupiedHeightRatio };
     };
 
-    const metrics1024 = verifyWordmarkCanvas(logoCanvas1024, 1024, 192);
-    const metrics2048 = verifyWordmarkCanvas(logoCanvas2048, 2048, 384);
+    const metrics1024 = verifyWordmarkCanvas(logoCanvas1024, 1024, 320);
+    const metrics2048 = verifyWordmarkCanvas(logoCanvas2048, 2048, 640);
 
-    // Proportional consistency between 1024x192 and 2048x384 instances
+    // Proportional consistency between 1024x320 and 2048x640 instances
     expect(metrics2048.occupiedWidthRatio).toBeCloseTo(metrics1024.occupiedWidthRatio, 5);
     expect(metrics2048.occupiedHeightRatio).toBeCloseTo(metrics1024.occupiedHeightRatio, 5);
     expect(metrics2048.overallBox.minX).toBeCloseTo(metrics1024.overallBox.minX * 2, 4);
@@ -1453,31 +1454,362 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     expect(mats.arcCenterLogoMat.polygonOffsetFactor).toBe(-2);
     expect(mats.arcCenterLogoMat.polygonOffsetUnits).toBe(-2);
 
-    // Verify runtime arcCenterLogoMat.opacity lifecycle and upper crown bezel placement via createReactorStateDriver
+    // Verify assembled ARC-092 crown nameplate, logo plane, mounting support, clearances, camera visibility & real screen-space size
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.5, 500);
-    camera.position.set(2.2, 1.6, 41.2);
+    const camera = new THREE.PerspectiveCamera(DEFAULT_REACTOR_CAMERA.fov, 16 / 9, 0.5, 500);
+    camera.position.set(...DEFAULT_REACTOR_CAMERA.position);
+    camera.lookAt(...DEFAULT_REACTOR_CAMERA.target);
     const lighting = createReactorLighting(scene, 0xff1e2e);
     const geometry = buildReactorGeometry(scene, mats, lighting, 'high');
     scene.updateMatrixWorld(true);
 
+    const chamberRoot = scene.getObjectByName('arc-central-chamber-root') as THREE.Group;
     const hudMesh = scene.getObjectByName('arc-central-hud-mesh') as THREE.Mesh;
     const hudGroup = scene.getObjectByName('arc-central-letters-logo') as THREE.Group;
+    const mergedRingMesh = scene.getObjectByName('arc-merged-chamber-ringFrameMat') as THREE.Mesh;
+    const mergedTitaniumMesh = scene.getObjectByName('arc-merged-chamber-brushedTitanium') as THREE.Mesh;
+    const mergedAnodizedMesh = scene.getObjectByName('arc-merged-chamber-anodizedBlack') as THREE.Mesh;
+    const mergedCopperMesh = scene.getObjectByName('arc-merged-chamber-copperWinding') as THREE.Mesh;
+    const glassMesh = scene.getObjectByName('arc-chamber-optic-glass') as THREE.Mesh;
+    const edge0TubeMesh = scene.getObjectByName('arc-inner-plasma-tube-0') as THREE.Mesh;
+
+    expect(chamberRoot).toBeTruthy();
     expect(hudMesh).toBeTruthy();
     expect(hudGroup).toBeTruthy();
+    expect(mergedRingMesh).toBeTruthy();
+    expect(mergedTitaniumMesh).toBeTruthy();
+    expect(mergedAnodizedMesh).toBeTruthy();
+    expect(mergedCopperMesh).toBeTruthy();
+    expect(glassMesh).toBeTruthy();
+    expect(edge0TubeMesh).toBeTruthy();
+
+    // 3A. Logo plane dimensions, aspect ratio, local & chamber-root placement
     const hudGeoParams = (hudMesh.geometry as THREE.PlaneGeometry).parameters;
-    expect(hudGeoParams.width).toBeCloseTo(0.96, 4);
-    expect(hudGeoParams.height).toBeCloseTo(0.18, 4);
-    expect(hudGeoParams.width / hudGeoParams.height).toBeCloseTo(16 / 3, 5);
+    expect(hudGeoParams.width).toBeCloseTo(1.28, 4);
+    expect(hudGeoParams.height).toBeCloseTo(0.40, 4);
+    expect(hudGeoParams.width / hudGeoParams.height).toBeCloseTo(16 / 5, 5);
     expect(hudMesh.position.x).toBeCloseTo(0, 4);
-    expect(hudMesh.position.y).toBeCloseTo(1.065, 4);
-    expect(hudMesh.position.z).toBeCloseTo(0.008, 4);
+    expect(hudMesh.position.y).toBeCloseTo(1.100, 4);
+    expect(hudMesh.position.z).toBeCloseTo(0.0465, 4);
     expect(hudGroup.position.z).toBeCloseTo(0.38, 4);
-    // Wordmark fits strictly inside the flat upper bar of crownBezelMesh (x in [-0.74, 0.74], y in [0.964, 1.166]) and outside r=0.78 aperture
-    expect(hudMesh.position.y - hudGeoParams.height / 2).toBeGreaterThanOrEqual(0.964);
-    expect(hudMesh.position.y + hudGeoParams.height / 2).toBeLessThanOrEqual(1.166);
-    expect(hudGeoParams.width / 2).toBeLessThanOrEqual(0.74);
-    expect(hudMesh.position.y - hudGeoParams.height / 2).toBeGreaterThan(0.78);
+    expect(hudMesh.renderOrder).toBe(7);
+
+    const invChamber = chamberRoot.matrixWorld.clone().invert();
+    const hudWorldPos = new THREE.Vector3();
+    hudMesh.getWorldPosition(hudWorldPos);
+    const hudChamberPos = hudWorldPos.clone().applyMatrix4(invChamber);
+    expect(hudChamberPos.x).toBeCloseTo(0, 4);
+    expect(hudChamberPos.y).toBeCloseTo(1.100, 4);
+    expect(hudChamberPos.z).toBeCloseTo(0.4265, 4);
+
+    // Helper to extract transformed triangles of a mesh in chamberRoot space
+    type ChamberTri = {
+      a: THREE.Vector3;
+      b: THREE.Vector3;
+      c: THREE.Vector3;
+      normal: THREE.Vector3;
+      center: THREE.Vector3;
+    };
+    const extractChamberTriangles = (mesh: THREE.Mesh): ChamberTri[] => {
+      const matToChamber = invChamber.clone().multiply(mesh.matrixWorld);
+      const pos = mesh.geometry.getAttribute('position');
+      const idx = mesh.geometry.getIndex();
+      const triCount = idx ? idx.count / 3 : pos.count / 3;
+      const tris: ChamberTri[] = [];
+      const ab = new THREE.Vector3();
+      const ac = new THREE.Vector3();
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        const a = new THREE.Vector3().fromBufferAttribute(pos, i0).applyMatrix4(matToChamber);
+        const b = new THREE.Vector3().fromBufferAttribute(pos, i1).applyMatrix4(matToChamber);
+        const c = new THREE.Vector3().fromBufferAttribute(pos, i2).applyMatrix4(matToChamber);
+        ab.subVectors(b, a);
+        ac.subVectors(c, a);
+        const normal = new THREE.Vector3().crossVectors(ab, ac);
+        if (normal.lengthSq() <= 1e-12) continue;
+        normal.normalize();
+        const center = new THREE.Vector3().addVectors(a, b).add(c).multiplyScalar(1 / 3);
+        tris.push({ a, b, c, normal, center });
+      }
+      return tris;
+    };
+    const computeBoxFromTris = (tris: ChamberTri[]): THREE.Box3 => {
+      const box = new THREE.Box3();
+      for (const tri of tris) {
+        box.expandByPoint(tri.a);
+        box.expandByPoint(tri.b);
+        box.expandByPoint(tri.c);
+      }
+      return box;
+    };
+
+    // 3B. Verify integrated crown nameplate inside arc-merged-chamber-ringFrameMat
+    const ringTris = extractChamberTriangles(mergedRingMesh);
+    const nameplateTris = ringTris.filter(
+      (tri) =>
+        Math.abs(tri.center.x) < 0.735 &&
+        tri.center.y > 0.84 &&
+        tri.center.y < 1.36 &&
+        tri.center.z > 0.25
+    );
+    expect(nameplateTris.length).toBeGreaterThan(20);
+    const plateBox = computeBoxFromTris(nameplateTris);
+    expect(plateBox.min.x).toBeCloseTo(-0.7286, 2);
+    expect(plateBox.max.x).toBeCloseTo(0.7286, 2);
+    expect(plateBox.min.y).toBeCloseTo(0.8620, 2);
+    expect(plateBox.max.y).toBeCloseTo(1.3374, 2);
+    expect(plateBox.min.z).toBeCloseTo(0.3015, 3);
+    expect(plateBox.max.z).toBeCloseTo(0.4225, 3);
+
+    const plateFlatFrontTris = nameplateTris.filter(
+      (tri) => tri.normal.z > 0.999 && Math.abs(tri.center.z - 0.4225) < 0.002
+    );
+    expect(plateFlatFrontTris.length).toBeGreaterThan(0);
+    const plateFlatBox = computeBoxFromTris(plateFlatFrontTris);
+    expect(plateFlatBox.min.y).toBeCloseTo(0.8800, 3);
+    expect(plateFlatBox.max.y).toBeCloseTo(1.3200, 3);
+    expect(plateFlatBox.max.x).toBeCloseTo(0.7100, 3);
+
+    // Verify structural seating: nameplate back (z=0.3015) is embedded inside mainBarrelMesh (arc-merged-chamber-anodizedBlack, front z=0.3040)
+    const raycaster = new THREE.Raycaster();
+    const negZDir = new THREE.Vector3(0, 0, -1).transformDirection(chamberRoot.matrixWorld).normalize();
+    let barrelSeatedCount = 0;
+    const seatCols = 17;
+    const seatRows = 9;
+    for (let r = 0; r < seatRows; r++) {
+      const y = 0.88 + (r / (seatRows - 1)) * (1.30 - 0.88);
+      for (let c = 0; c < seatCols; c++) {
+        const x = -0.64 + (c / (seatCols - 1)) * 1.28;
+        const originWorld = new THREE.Vector3(x, y, 0.45).applyMatrix4(chamberRoot.matrixWorld);
+        raycaster.set(originWorld, negZDir);
+        const hits = raycaster.intersectObject(mergedAnodizedMesh, false);
+        expect(hits.length, `mainBarrel support at (${x.toFixed(2)}, ${y.toFixed(2)})`).toBeGreaterThan(0);
+        const hitChamber = hits[0].point.clone().applyMatrix4(invChamber);
+        // mainBarrelMesh front face (z=0.3040) meets/overlaps nameplate back face (z=0.3015) -> zero air gap
+        expect(hitChamber.z).toBeGreaterThanOrEqual(plateBox.min.z + 0.001);
+        barrelSeatedCount++;
+      }
+    }
+    expect(barrelSeatedCount).toBe(seatCols * seatRows);
+
+    // Also verify crownBezelMesh (arc-merged-chamber-brushedTitanium, z=0.3840) sits structurally behind the center band
+    const crownProbeOrigin = new THREE.Vector3(0, 1.065, 0.45).applyMatrix4(chamberRoot.matrixWorld);
+    raycaster.set(crownProbeOrigin, negZDir);
+    const crownHits = raycaster.intersectObject(mergedTitaniumMesh, false);
+    expect(crownHits.length).toBeGreaterThan(0);
+    expect(crownHits[0].point.clone().applyMatrix4(invChamber).z).toBeCloseTo(0.3840, 3);
+
+    // 3C. Deterministic 33x17 (561-point) logo plane support raycast against nameplate flat face
+    const supportCols = 33;
+    const supportRows = 17;
+    let supportedPoints = 0;
+    let unsupportedPoints = 0;
+    const planeSampleWorldPoints: THREE.Vector3[] = [];
+    const worldToChamberNormal = new THREE.Matrix3().getNormalMatrix(invChamber);
+    for (let r = 0; r < supportRows; r++) {
+      const v = r / (supportRows - 1);
+      const localY = (v - 0.5) * hudGeoParams.height;
+      for (let c = 0; c < supportCols; c++) {
+        const u = c / (supportCols - 1);
+        const localX = (u - 0.5) * hudGeoParams.width;
+        const ptWorld = new THREE.Vector3(localX, localY, 0).applyMatrix4(hudMesh.matrixWorld);
+        planeSampleWorldPoints.push(ptWorld);
+        raycaster.set(ptWorld, negZDir);
+        const hits = raycaster.intersectObject(mergedRingMesh, false);
+        if (hits.length === 0 || !hits[0].face) {
+          unsupportedPoints++;
+          continue;
+        }
+        const hitChamber = hits[0].point.clone().applyMatrix4(invChamber);
+        const hitNormalWorld = hits[0].face.normal.clone().transformDirection(mergedRingMesh.matrixWorld);
+        const hitNormalChamber = hitNormalWorld.applyMatrix3(worldToChamberNormal).normalize();
+        const isFlatNameplate =
+          Math.abs(hitChamber.z - 0.4225) < 0.001 &&
+          hitNormalChamber.z > 0.999 &&
+          Math.abs(hits[0].distance - 0.0040) < 0.001;
+        if (isFlatNameplate) supportedPoints++;
+        else unsupportedPoints++;
+      }
+    }
+    expect(planeSampleWorldPoints.length).toBe(561);
+    expect(supportedPoints).toBe(561);
+    expect(unsupportedPoints).toBe(0);
+
+    // 3D. Neighbor clearance checks on actual transformed scene geometry
+    const yokeLTris = ringTris.filter(
+      (tri) => tri.center.x < -0.735 && tri.center.x > -1.08 && tri.center.y > 0.78 && tri.center.y < 1.47 && tri.center.z > 0.20
+    );
+    const yokeRTris = ringTris.filter(
+      (tri) => tri.center.x > 0.735 && tri.center.x < 1.08 && tri.center.y > 0.78 && tri.center.y < 1.47 && tri.center.z > 0.20
+    );
+    const clip12Tris = ringTris.filter(
+      (tri) => Math.abs(tri.center.x) > 1.12 && Math.abs(tri.center.x) < 1.60 && tri.center.y > 0.55 && tri.center.y < 1.00 && tri.center.z > 0.30
+    );
+    const copperTris = extractChamberTriangles(mergedCopperMesh);
+    const edge0StrapTris = copperTris.filter(
+      (tri) => Math.abs(tri.center.x) > 0.80 && Math.abs(tri.center.x) < 1.00 && tri.center.y > 0.85 && tri.center.y < 1.40 && tri.center.z > 0.40
+    );
+    expect(yokeLTris.length).toBeGreaterThan(20);
+    expect(yokeRTris.length).toBeGreaterThan(20);
+    expect(clip12Tris.length).toBeGreaterThan(20);
+    expect(edge0StrapTris.length).toBeGreaterThan(10);
+
+    const yokeLBox = computeBoxFromTris(yokeLTris);
+    const yokeRBox = computeBoxFromTris(yokeRTris);
+    const strapRBox = computeBoxFromTris(edge0StrapTris.filter((t) => t.center.x > 0));
+    const clipRBox = computeBoxFromTris(clip12Tris.filter((t) => t.center.x > 0));
+    const glassBox = computeBoxFromTris(extractChamberTriangles(glassMesh));
+    const edge0TubeBox = computeBoxFromTris(extractChamberTriangles(edge0TubeMesh));
+
+    // AABB X clearances to flanking yokes >= 0.015 (and recessed behind yoke fronts)
+    expect(plateBox.min.x - yokeLBox.max.x).toBeGreaterThanOrEqual(0.015);
+    expect(yokeRBox.min.x - plateBox.max.x).toBeGreaterThanOrEqual(0.015);
+    expect(plateBox.max.z).toBeLessThan(yokeRBox.max.z - 0.05);
+
+    // Per-Y slice local side clearance between nameplate right edge and edge0-yoke-R inner edge >= 0.04
+    const maxAbsXAtY = (tris: ChamberTri[], yCenter: number, halfBand: number, pickMin: boolean): number => {
+      let best = pickMin ? Infinity : -Infinity;
+      for (const tri of tris) {
+        for (const p of [tri.a, tri.b, tri.c]) {
+          if (Math.abs(p.y - yCenter) <= halfBand) {
+            best = pickMin ? Math.min(best, p.x) : Math.max(best, p.x);
+          }
+        }
+      }
+      return best;
+    };
+    let minYokeSliceClearance = Infinity;
+    for (let s = 0; s <= 12; s++) {
+      const ySlice = 0.88 + (s / 12) * (1.32 - 0.88);
+      const plateMaxX = maxAbsXAtY(nameplateTris, ySlice, 0.025, false);
+      const yokeMinX = maxAbsXAtY(yokeRTris, ySlice, 0.025, true);
+      if (Number.isFinite(plateMaxX) && Number.isFinite(yokeMinX)) {
+        minYokeSliceClearance = Math.min(minYokeSliceClearance, yokeMinX - plateMaxX);
+      }
+    }
+    expect(minYokeSliceClearance).toBeGreaterThanOrEqual(0.04);
+
+    // Clearances to copper straps, glassWindow, clip-1/2, edge0-tube, and upper arc-trench-0 bridge
+    expect(strapRBox.min.x - plateBox.max.x).toBeGreaterThan(0.10);
+    expect(plateBox.min.y - glassBox.max.y).toBeGreaterThanOrEqual(0.015);
+    expect(clipRBox.min.x - plateBox.max.x).toBeGreaterThan(0.35);
+    expect(plateBox.min.z - edge0TubeBox.max.z).toBeGreaterThan(0.001);
+
+    let upperTrenchMinY = Infinity;
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.name.startsWith('arc-merged-trenches-')) return;
+      const tris = extractChamberTriangles(obj);
+      for (const tri of tris) {
+        for (const p of [tri.a, tri.b, tri.c]) {
+          if (p.y > 1.35 && Math.abs(p.x) < 1.5) {
+            upperTrenchMinY = Math.min(upperTrenchMinY, p.y);
+          }
+        }
+      }
+    });
+    expect(upperTrenchMinY - plateBox.max.y).toBeGreaterThan(0.50);
+
+    // 3E. Camera occlusion check from DEFAULT_REACTOR_CAMERA across all 561 plane samples & visible glyph corners
+    const opaqueOccluders: THREE.Mesh[] = [];
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || obj === hudMesh || !obj.visible) return;
+      const matsArr = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const hasOpaque = matsArr.some((m) => m && !m.transparent);
+      if (hasOpaque) opaqueOccluders.push(obj);
+    });
+    const camOrigin = new THREE.Vector3(...DEFAULT_REACTOR_CAMERA.position);
+    const glyphLocalLeft = (metrics1024.overallBox.minX / 1024 - 0.5) * hudGeoParams.width;
+    const glyphLocalRight = (metrics1024.overallBox.maxX / 1024 - 0.5) * hudGeoParams.width;
+    const glyphLocalTop = (0.5 - metrics1024.overallBox.minY / 320) * hudGeoParams.height;
+    const glyphLocalBottom = (0.5 - metrics1024.overallBox.maxY / 320) * hudGeoParams.height;
+    const visibleGlyphLocalCorners = [
+      new THREE.Vector3(glyphLocalLeft, glyphLocalBottom, 0),
+      new THREE.Vector3(glyphLocalRight, glyphLocalBottom, 0),
+      new THREE.Vector3(glyphLocalLeft, glyphLocalTop, 0),
+      new THREE.Vector3(glyphLocalRight, glyphLocalTop, 0),
+    ];
+    const visibilityTestTargets = [
+      ...planeSampleWorldPoints,
+      ...visibleGlyphLocalCorners.map((pt) => pt.clone().applyMatrix4(hudMesh.matrixWorld)),
+    ];
+    let occludedCount = 0;
+    const rayDir = new THREE.Vector3();
+    for (const targetPt of visibilityTestTargets) {
+      rayDir.subVectors(targetPt, camOrigin);
+      const targetDist = rayDir.length();
+      rayDir.divideScalar(targetDist);
+      raycaster.set(camOrigin, rayDir);
+      raycaster.far = targetDist - 1e-4;
+      const hits = raycaster.intersectObjects(opaqueOccluders, false);
+      if (hits.length > 0) occludedCount++;
+    }
+    raycaster.far = Infinity;
+    expect(occludedCount).toBe(0);
+
+    // 3F. Physical glyph scale vs ARC-091 (0.7927 x 0.1440) and real screen-space projection via computeReactorViewportTransform()
+    const visiblePhysicalWidth = glyphLocalRight - glyphLocalLeft;
+    const visiblePhysicalHeight = glyphLocalTop - glyphLocalBottom;
+    const arc091PhysicalWidth = 0.7927;
+    const arc091PhysicalHeight = 0.1440;
+    expect(visiblePhysicalWidth / arc091PhysicalWidth).toBeGreaterThanOrEqual(1.30);
+    expect(visiblePhysicalHeight / arc091PhysicalHeight).toBeGreaterThanOrEqual(2.0);
+
+    const projectVisibleGlyphPixels = (winW: number, winH: number) => {
+      const projCam = new THREE.PerspectiveCamera(DEFAULT_REACTOR_CAMERA.fov, winW / winH, 0.5, 500);
+      projCam.position.set(...DEFAULT_REACTOR_CAMERA.position);
+      projCam.lookAt(...DEFAULT_REACTOR_CAMERA.target);
+      projCam.updateMatrixWorld(true);
+      projCam.updateProjectionMatrix();
+
+      const tf = computeReactorViewportTransform({
+        winW,
+        winH,
+        camZ: DEFAULT_REACTOR_CAMERA.position[2],
+        fov: DEFAULT_REACTOR_CAMERA.fov,
+        aspect: winW / winH,
+        centerProp: { x: winW / 2, y: winH * 0.47 },
+        scaleProp: 1.0,
+      });
+      const prevPos = geometry.reactorGroup.position.clone();
+      const prevScale = geometry.reactorGroup.scale.clone();
+      geometry.reactorGroup.position.set(tf.x, tf.y, 0);
+      geometry.reactorGroup.scale.setScalar(tf.scale);
+      scene.updateMatrixWorld(true);
+
+      let minPxX = Infinity;
+      let maxPxX = -Infinity;
+      let minPxY = Infinity;
+      let maxPxY = -Infinity;
+      for (const corner of visibleGlyphLocalCorners) {
+        const ndc = corner.clone().applyMatrix4(hudMesh.matrixWorld).project(projCam);
+        const pxX = (ndc.x + 1) * 0.5 * winW;
+        const pxY = (1 - ndc.y) * 0.5 * winH;
+        minPxX = Math.min(minPxX, pxX);
+        maxPxX = Math.max(maxPxX, pxX);
+        minPxY = Math.min(minPxY, pxY);
+        maxPxY = Math.max(maxPxY, pxY);
+      }
+
+      geometry.reactorGroup.position.copy(prevPos);
+      geometry.reactorGroup.scale.copy(prevScale);
+      scene.updateMatrixWorld(true);
+      return { scale: tf.scale, widthPx: maxPxX - minPxX, heightPx: maxPxY - minPxY };
+    };
+
+    const proj720 = projectVisibleGlyphPixels(1280, 720);
+    expect(proj720.scale).toBeCloseTo(1.10, 2);
+    expect(proj720.heightPx).toBeGreaterThanOrEqual(12.0);
+    expect(proj720.heightPx).toBeGreaterThan(14.0);
+    expect(proj720.heightPx).toBeLessThan(15.5);
+    expect(proj720.widthPx).toBeGreaterThan(46.0);
+
+    const proj1080 = projectVisibleGlyphPixels(1920, 1080);
+    expect(proj1080.scale).toBeCloseTo(1.10, 2);
+    expect(proj1080.heightPx).toBeGreaterThan(21.0);
+    expect(proj1080.heightPx).toBeLessThan(23.0);
+    expect(proj1080.widthPx).toBeGreaterThan(70.0);
 
     let activeState = 'idle';
     let activePower = 1.0;

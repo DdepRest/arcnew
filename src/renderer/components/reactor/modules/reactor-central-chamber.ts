@@ -59,23 +59,24 @@ export function buildCentralChamber(
   const chamberCopper: THREE.Mesh[] = [];
   const chamberNeon: THREE.Mesh[] = [];
 
-  // LAYER 1: One Dominant Outer Triangular Titanium Armor Frame + Precision Gunmetal Crown Bezel
+  // LAYER 1: Outer Triangular Armor Frame, Crown Bezel & Integrated Gunmetal Crown Nameplate
   const innerChassisGroup = new THREE.Group();
   innerChassisGroup.name = "arc-inner-triangle-chassis";
-
   const mainBarrelMesh = new THREE.Mesh(createBeveledTriangleFrame(2.62, 1.66, 0.96, 0.064, 0.064), materials.anodizedBlack);
   mainBarrelMesh.position.z = -0.24;
   innerChassisGroup.add(mainBarrelMesh);
   chamberAnodized.push(mainBarrelMesh);
-
   const crownBezelMesh = new THREE.Mesh(createBeveledTriangleFrame(2.38, 1.88, 0.10, 0.024, 0.024), materials.brushedTitanium);
   crownBezelMesh.position.z = 0.31;
   innerChassisGroup.add(crownBezelMesh);
   chamberTitanium.push(crownBezelMesh);
+  // ARC-092: Integrated machined gunmetal crown nameplate seated into mainBarrel/crown (front flat face Z = 0.4225)
+  const crownNameplateMesh = new THREE.Mesh(createBeveledTrapezoid(1.36, 1.42, 0.44, 0.085, 0.018, 0.018), materials.ringFrameMat);
+  crownNameplateMesh.position.set(0, 1.100, 0.362);
+  innerChassisGroup.add(crownNameplateMesh);
+  chamberRingFrame.push(crownNameplateMesh);
 
-  // =========================================================================
   // LAYER 2: 3 Edge Waveguide Channels, Riser Stanchions & Clamping Yokes
-  // =========================================================================
   const trenchL = SIDE_LEN - 0.56;
   const floorGeo = createBeveledTrapezoid(trenchL, trenchL - 0.14, 0.42, 0.14, 0.018, 0.018);
   const yokeGeo = createBeveledTrapezoid(0.26, 0.19, 0.60, 0.22, 0.026, 0.026);
@@ -312,13 +313,13 @@ export function buildCentralChamber(
     addStatic(clamps, clipGeo, materials.ringFrameMat, chamberRingFrame, Math.cos(a) * 1.54, Math.sin(a) * 1.54, 0.38, a + Math.PI / 2);
   }
 
-  // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly (compact horizontal engraving on crownBezelMesh top bar)
+  // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly (16:5 horizontal engraving on integrated crown nameplate)
   const lettersGroup = new THREE.Group();
   lettersGroup.name = "arc-central-letters-logo";
   lettersGroup.position.set(0, 0.0, 0.38);
-  const hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.18), materials.arcCenterLogoMat);
+  const hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.40), materials.arcCenterLogoMat);
   hudMesh.name = "arc-central-hud-mesh";
-  hudMesh.position.set(0, 1.065, 0.008);
+  hudMesh.position.set(0, 1.100, 0.0465);
   hudMesh.renderOrder = 7;
   lettersGroup.add(hudMesh);
   group.add(lettersGroup);

@@ -191,18 +191,18 @@ describe('ARC-055 — Offline 512x512 Software Z-Buffer & Structural Visibility 
     expect(pixelSum).toBe(audit.totalCoveredPixels);
     expect(audit.totalCoveredPixels).toBeGreaterThan(70000);
 
-    // Verify ARC-055 structural material assignments + ARC-056 central emitter cradle widening (innerR 0.42->0.62) & jaw clearance delta
+    // Verify ARC-055 structural material assignments + ARC-056 emitter cradle + ARC-092 integrated gunmetal crown nameplate (+1.76 area)
     expect(byName.anodizedBlack.area).toBeCloseTo(466.68, 1);
-    expect(byName.ringFrameMat.area).toBeGreaterThan(187.5);
-    expect(byName.ringFrameMat.area).toBeLessThan(188.5);
+    expect(byName.ringFrameMat.area).toBeGreaterThan(189.2);
+    expect(byName.ringFrameMat.area).toBeLessThan(190.3);
     expect(byName.anodizedBlack.px).toBeGreaterThan(38000);
     expect(byName.ringFrameMat.px).toBeGreaterThan(20444);
 
     // Verify Brushed Titanium did NOT expand beyond approved baseline assignments
     expect(byName.brushedTitanium.area).toBeCloseTo(17.34, 1);
     expect(byName.brushedTitanium.px).toBeLessThanOrEqual(4149);
-    expect(audit.totalSurfaceArea).toBeGreaterThan(840.0);
-    expect(audit.totalSurfaceArea).toBeLessThan(842.0);
+    expect(audit.totalSurfaceArea).toBeGreaterThan(841.8);
+    expect(audit.totalSurfaceArea).toBeLessThan(843.0);
 
     mats.dispose();
   });
