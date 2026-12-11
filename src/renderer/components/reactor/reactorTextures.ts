@@ -610,8 +610,9 @@ export function createTriangularReticleTexture(size = 512): THREE.CanvasTexture 
 }
 
 /**
- * Creates a horizontal 16:5 laser-engraved A.R.C. technical wordmark texture seated directly
- * in the recessed anodized upper crown channel (1024x320 by default, 2048x640 at 2x, 100% transparent backdrop).
+ * Creates a horizontal 16:5 custom industrial laser-engraved A.R.C. vector wordmark texture
+ * seated directly in the recessed anodized upper crown channel (1024x320 default, 2048x640 at 2x,
+ * 100% transparent backdrop, ARC-094 closed filled silhouettes).
  */
 export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
   const height = Math.round((size * 5) / 16);
@@ -631,94 +632,145 @@ export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
 
   if (ctx) {
     const scale = size / 1024;
-    const cx = size / 2;
-    const cy = 170 * scale;
-
     ctx.clearRect(0, 0, size, height);
 
-    const h = 100 * scale;
-    const w = 84 * scale;
+    type Pt2 = readonly [number, number];
+    type VectorGlyphElement = {
+      readonly id: 'A' | 'dot1' | 'R' | 'dot2' | 'C' | 'dot3';
+      readonly contours: readonly (readonly Pt2[])[];
+    };
 
-    // Horizontal centered positions for A . R . C . on 1024x320 (16:5) canvas (ARC-093 recessed crown engraving)
-    const glyphs = [
-      { char: 'A', x: cx - 324 * scale, y: cy },
-      { char: 'R', x: cx - 22 * scale, y: cy },
-      { char: 'C', x: cx + 276 * scale, y: cy },
+    const makeOctagonalDot = (x: number): readonly Pt2[] => [
+      [x + 8, 248],
+      [x + 26, 248],
+      [x + 34, 256],
+      [x + 34, 274],
+      [x + 26, 282],
+      [x + 8, 282],
+      [x, 274],
+      [x, 256],
     ];
-    const dots = [
-      { x: cx - 170 * scale, y: cy + h - 8 * scale },
-      { x: cx + 122 * scale, y: cy + h - 8 * scale },
-      { x: cx + 414 * scale, y: cy + h - 8 * scale },
+
+    // Authoritative ARC-094 industrial geometric contours on 1024x320 (16:5) base grid (centered at X=512, Y=42..282)
+    const elements: readonly VectorGlyphElement[] = [
+      {
+        id: 'A',
+        contours: [
+          [
+            [169, 42],
+            [231, 42],
+            [302, 282],
+            [267, 282],
+            [247.77, 217],
+            [152.23, 217],
+            [133, 282],
+            [98, 282],
+          ],
+          [
+            [194.83, 73],
+            [205.17, 73],
+            [238.60, 186],
+            [161.40, 186],
+          ],
+        ],
+      },
+      { id: 'dot1', contours: [makeOctagonalDot(328)] },
+      {
+        id: 'R',
+        contours: [
+          [
+            [398, 42],
+            [542, 42],
+            [576, 76],
+            [576, 140],
+            [542, 174],
+            [584, 282],
+            [548, 282],
+            [506, 174],
+            [432, 174],
+            [432, 282],
+            [398, 282],
+          ],
+          [
+            [432, 73],
+            [526, 73],
+            [542, 89],
+            [542, 127],
+            [526, 143],
+            [432, 143],
+          ],
+        ],
+      },
+      { id: 'dot2', contours: [makeOctagonalDot(610)] },
+      {
+        id: 'C',
+        contours: [
+          [
+            [716, 42],
+            [834, 42],
+            [866, 74],
+            [866, 106],
+            [832, 106],
+            [832, 87],
+            [818, 73],
+            [732, 73],
+            [714, 91],
+            [714, 233],
+            [732, 251],
+            [818, 251],
+            [832, 237],
+            [832, 218],
+            [866, 218],
+            [866, 250],
+            [834, 282],
+            [716, 282],
+            [680, 246],
+            [680, 78],
+          ],
+        ],
+      },
+      { id: 'dot3', contours: [makeOctagonalDot(892)] },
     ];
 
-    const strokeWordmarkLayer = (yOffset: number, strokeWidth: number, dotRadius: number) => {
-      for (const g of glyphs) {
-        const gx = g.x;
-        const gy = g.y + yOffset;
-        ctx.lineWidth = strokeWidth;
-        if (g.char === 'A') {
-          ctx.beginPath();
-          ctx.moveTo(gx - w, gy + h);
-          ctx.lineTo(gx, gy - h);
-          ctx.lineTo(gx + w, gy + h);
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.lineWidth = strokeWidth * 0.80;
-          ctx.moveTo(gx - w * 0.56, gy + h * 0.30);
-          ctx.lineTo(gx + w * 0.56, gy + h * 0.30);
-          ctx.stroke();
-        } else if (g.char === 'R') {
-          const leftX = gx - w * 0.85;
-          const bowlApexX = gx + w * 0.22;
-          const midY = gy + 3 * scale;
-          const bowlRadius = (h + 3 * scale) * 0.5;
-          const bowlCenterY = gy - h + bowlRadius;
-
-          ctx.beginPath();
-          ctx.moveTo(leftX, gy + h);
-          ctx.lineTo(leftX, gy - h);
-          ctx.lineTo(bowlApexX, gy - h);
-          ctx.arc(bowlApexX, bowlCenterY, bowlRadius, -Math.PI / 2, Math.PI / 2, false);
-          ctx.lineTo(leftX, midY);
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.moveTo(gx + w * 0.16, midY + 2 * scale);
-          ctx.lineTo(gx + w * 0.92, gy + h);
-          ctx.stroke();
-        } else if (g.char === 'C') {
-          ctx.beginPath();
-          ctx.arc(gx + 6 * scale, gy, h * 0.94, 0.26 * Math.PI, 1.74 * Math.PI, false);
-          ctx.stroke();
+    const traceCompoundContours = (contours: readonly (readonly Pt2[])[], yOffset: number) => {
+      ctx.beginPath();
+      for (const contour of contours) {
+        ctx.moveTo(contour[0][0] * scale, contour[0][1] * scale + yOffset);
+        for (let i = 1; i < contour.length; i++) {
+          ctx.lineTo(contour[i][0] * scale, contour[i][1] * scale + yOffset);
         }
-      }
-
-      for (const d of dots) {
-        ctx.beginPath();
-        ctx.lineWidth = dotRadius * 2;
-        ctx.moveTo(d.x - dotRadius * 0.5, d.y + yOffset);
-        ctx.lineTo(d.x + dotRadius * 0.5, d.y + yOffset);
-        ctx.stroke();
+        ctx.closePath();
       }
     };
 
     ctx.save();
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'miter';
-    ctx.miterLimit = 6;
+    ctx.miterLimit = 4;
 
-    // Layer 1: Dark recessed engraved groove (-2.8px vertical offset)
+    // Layer 1: Dark recessed engraved groove (-3.5px vertical offset + 7px miter surround)
+    ctx.fillStyle = 'rgba(4, 6, 9, 0.94)';
     ctx.strokeStyle = 'rgba(4, 6, 9, 0.94)';
-    strokeWordmarkLayer(-2.8 * scale, 32.0 * scale, 11.2 * scale);
+    ctx.lineWidth = 7.0 * scale;
+    for (const el of elements) {
+      traceCompoundContours(el.contours, -3.5 * scale);
+      ctx.fill('evenodd');
+      ctx.stroke();
+    }
 
-    // Layer 2: Restrained lower-edge catchlight (+2.4px vertical offset)
-    ctx.strokeStyle = 'rgba(196, 204, 216, 0.52)';
-    strokeWordmarkLayer(2.4 * scale, 20.0 * scale, 8.2 * scale);
+    // Layer 2: Restrained lower-edge catchlight (+3.0px vertical offset)
+    ctx.fillStyle = 'rgba(196, 204, 216, 0.52)';
+    for (const el of elements) {
+      traceCompoundContours(el.contours, 3.0 * scale);
+      ctx.fill('evenodd');
+    }
 
     // Layer 3: Etched steel face (centered)
-    ctx.strokeStyle = 'rgba(168, 178, 192, 0.88)';
-    strokeWordmarkLayer(0, 23.0 * scale, 9.0 * scale);
+    ctx.fillStyle = 'rgba(168, 178, 192, 0.88)';
+    for (const el of elements) {
+      traceCompoundContours(el.contours, 0);
+      ctx.fill('evenodd');
+    }
 
     ctx.restore();
   }

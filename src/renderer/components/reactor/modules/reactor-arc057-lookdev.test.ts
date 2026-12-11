@@ -48,6 +48,7 @@ import { GRAPHICS_PRESETS, type GraphicsConfig } from '../../../features/setting
 type RecordedPathCmd =
   | { type: 'moveTo'; x: number; y: number }
   | { type: 'lineTo'; x: number; y: number }
+  | { type: 'closePath' }
   | { type: 'arc'; x: number; y: number; r: number; startAngle: number; endAngle: number; counterclockwise?: boolean };
 
 function ensureCanvas2dMock() {
@@ -59,7 +60,9 @@ function ensureCanvas2dMock() {
     __radialGradients?: Array<{ cx: number; cy: number; r0: number; r1: number; stops: Array<{ offset: number; color: string }> }>;
     __linearGradients?: Array<{ x0: number; y0: number; x1: number; y1: number; stops: Array<{ offset: number; color: string }> }>;
     __strokes?: Array<{ lineWidth: number; lineCap: string; lineJoin: string; miterLimit: number; strokeStyle: any; commands: RecordedPathCmd[] }>;
-    __fills?: Array<{ fillStyle: any; commands: RecordedPathCmd[] }>;
+    __fills?: Array<{ fillStyle: any; fillRule: string; commands: RecordedPathCmd[] }>;
+    __fillRects?: Array<{ x: number; y: number; w: number; h: number; fillStyle: any }>;
+    __fontCalls?: Array<{ method: 'fillText' | 'strokeText'; text: string }>;
     __arcs?: Array<{ x: number; y: number; r: number; startAngle: number; endAngle: number }>;
   }) => {
     let activeFillStyle: any = null;
@@ -73,6 +76,8 @@ function ensureCanvas2dMock() {
     canvasObj.__linearGradients = [];
     canvasObj.__strokes = [];
     canvasObj.__fills = [];
+    canvasObj.__fillRects = [];
+    canvasObj.__fontCalls = [];
     canvasObj.__arcs = [];
     const parseCssRgba = (color: string): [number, number, number, number] => {
       const m = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
@@ -116,7 +121,8 @@ function ensureCanvas2dMock() {
         canvasObj.__radialGradients!.push({ cx: x1, cy: y1, r0, r1, stops });
         return g;
       },
-      fillRect: (_x: number, _y: number, w: number, h: number) => {
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        canvasObj.__fillRects!.push({ x, y, w, h, fillStyle: activeFillStyle });
         if (activeFillStyle && activeFillStyle.__isRadialGrad && activeFillStyle.stops.length > 0) {
           const data = new Uint8ClampedArray(w * h * 4);
           const parsed = activeFillStyle.stops
@@ -173,6 +179,9 @@ function ensureCanvas2dMock() {
       lineTo: (x: number, y: number) => {
         currentPath.push({ type: 'lineTo', x, y });
       },
+      closePath: () => {
+        currentPath.push({ type: 'closePath' });
+      },
       arc: (x: number, y: number, r: number, startAngle: number, endAngle: number, counterclockwise?: boolean) => {
         canvasObj.__arcs!.push({ x, y, r, startAngle, endAngle });
         currentPath.push({ type: 'arc', x, y, r, startAngle, endAngle, counterclockwise });
@@ -187,11 +196,18 @@ function ensureCanvas2dMock() {
           commands: currentPath.map((c) => ({ ...c })),
         });
       },
-      fill: () => {
+      fill: (fillRule?: string) => {
         canvasObj.__fills!.push({
           fillStyle: activeFillStyle,
+          fillRule: fillRule ?? 'nonzero',
           commands: currentPath.map((c) => ({ ...c })),
         });
+      },
+      fillText: (text: string) => {
+        canvasObj.__fontCalls!.push({ method: 'fillText', text: String(text) });
+      },
+      strokeText: (text: string) => {
+        canvasObj.__fontCalls!.push({ method: 'strokeText', text: String(text) });
       },
       measureText: () => ({ width: 40 }),
       canvas: canvasObj,
@@ -1096,15 +1112,20 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // 3. ARC-093: Recessed Engraved Horizontal A.R.C. Wordmark in Open Crown Channel (1024x320 / 1.16x0.3625, 16:5 aspect ratio)
-    // Note: This analytical test validates the Canvas path geometry, 3D mounting/clearances, camera visibility,
-    // and PBR material model; live GPU Bloom thresholds and ACES/sRGB framebuffer pixels require Windows GPU review.
+    // 3. ARC-094: Custom Industrial Closed Vector A.R.C. Wordmark in ARC-093 Recessed Crown Channel (1024x320 / 1.16x0.3625, 16:5)
+    // Note: This analytical test validates recorded Canvas closed-polygon paths, evenodd counters, perpendicular stroke mass,
+    // 3D mounting/clearances, camera visibility, and PBR material model; live GPU Bloom/ACES pixels require Windows GPU review.
     clearStaticTextureCache();
     const logoTex1024 = createArcCenterLogoTexture();
     const logoCanvas1024 = logoTex1024.image as any;
     expect(logoCanvas1024.width).toBe(1024);
     expect(logoCanvas1024.height).toBe(320);
     expect(logoCanvas1024.width / logoCanvas1024.height).toBeCloseTo(16 / 5, 5);
+    expect(logoTex1024.colorSpace).toBe(THREE.SRGBColorSpace);
+    expect(logoTex1024.generateMipmaps).toBe(true);
+    expect(logoTex1024.anisotropy).toBe(16);
+    expect(logoTex1024.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+    expect(logoTex1024.magFilter).toBe(THREE.LinearFilter);
     // Same size returns cached instance
     expect(createArcCenterLogoTexture(1024)).toBe(logoTex1024);
     let disposed1024 = 0;
@@ -1122,22 +1143,148 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     expect(logoCanvas2048.height).toBe(640);
     expect(logoCanvas2048.width / logoCanvas2048.height).toBeCloseTo(16 / 5, 5);
 
-    type StrokeBBox = { minX: number; maxX: number; minY: number; maxY: number };
-    const mergeBBox = (a: StrokeBBox, b: StrokeBBox): StrokeBBox => ({
+    type Pt2 = { x: number; y: number };
+    type BBox2 = { minX: number; maxX: number; minY: number; maxY: number };
+    const mergeBBox = (a: BBox2, b: BBox2): BBox2 => ({
       minX: Math.min(a.minX, b.minX),
       maxX: Math.max(a.maxX, b.maxX),
       minY: Math.min(a.minY, b.minY),
       maxY: Math.max(a.maxY, b.maxY),
     });
 
-    // Exact Canvas 2D stroke bounding box respecting butt caps, miter joins (with miterLimit), and circular arcs
-    const computeCanvasStrokeBBox = (stroke: {
+    // Strictly parses recorded Canvas path commands into closed polygonal subpaths (rejects missing closePath or arc calls)
+    const parseClosedSubpaths = (commands: RecordedPathCmd[]): Pt2[][] => {
+      const contours: Pt2[][] = [];
+      let current: Pt2[] | null = null;
+      for (const cmd of commands) {
+        if (cmd.type === 'moveTo') {
+          expect(current, 'previous subpath must be closed via closePath()').toBeNull();
+          current = [{ x: cmd.x, y: cmd.y }];
+        } else if (cmd.type === 'lineTo') {
+          expect(current, 'lineTo must follow moveTo').not.toBeNull();
+          current!.push({ x: cmd.x, y: cmd.y });
+        } else if (cmd.type === 'closePath') {
+          expect(current, 'closePath must close an open subpath').not.toBeNull();
+          expect(current!.length, 'closed polygon requires >= 3 vertices').toBeGreaterThanOrEqual(3);
+          contours.push(current!);
+          current = null;
+        } else {
+          throw new Error(`Unexpected Canvas path command in closed vector silhouette: ${cmd.type}`);
+        }
+      }
+      expect(current, 'unclosed trailing subpath detected').toBeNull();
+      return contours;
+    };
+
+    const polygonSignedArea = (pts: Pt2[]): number => {
+      let sum = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        sum += a.x * b.y - b.x * a.y;
+      }
+      return 0.5 * sum;
+    };
+
+    const pointInPolygon = (pt: Pt2, pts: Pt2[]): boolean => {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i].x;
+        const yi = pts[i].y;
+        const xj = pts[j].x;
+        const yj = pts[j].y;
+        const intersects = (yi > pt.y) !== (yj > pt.y) && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi) + xi;
+        if (intersects) inside = !inside;
+      }
+      return inside;
+    };
+
+    const pointInCompoundEvenOdd = (pt: Pt2, contours: Pt2[][]): boolean => {
+      let parity = false;
+      for (const c of contours) {
+        if (pointInPolygon(pt, c)) parity = !parity;
+      }
+      return parity;
+    };
+
+    const segmentsIntersect = (a1: Pt2, a2: Pt2, b1: Pt2, b2: Pt2): boolean => {
+      const eps = 1e-7;
+      const orient = (p: Pt2, q: Pt2, r: Pt2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+      const onSeg = (p: Pt2, q: Pt2, r: Pt2) =>
+        Math.min(p.x, r.x) - eps <= q.x &&
+        q.x <= Math.max(p.x, r.x) + eps &&
+        Math.min(p.y, r.y) - eps <= q.y &&
+        q.y <= Math.max(p.y, r.y) + eps;
+      const o1 = orient(a1, a2, b1);
+      const o2 = orient(a1, a2, b2);
+      const o3 = orient(b1, b2, a1);
+      const o4 = orient(b1, b2, a2);
+      if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) {
+        return true;
+      }
+      if (Math.abs(o1) <= eps && onSeg(a1, b1, a2)) return true;
+      if (Math.abs(o2) <= eps && onSeg(a1, b2, a2)) return true;
+      if (Math.abs(o3) <= eps && onSeg(b1, a1, b2)) return true;
+      if (Math.abs(o4) <= eps && onSeg(b1, a2, b2)) return true;
+      return false;
+    };
+
+    const hasPolygonSelfIntersection = (pts: Pt2[]): boolean => {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const a1 = pts[i];
+        const a2 = pts[(i + 1) % n];
+        for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue; // adjacent wrap-around edge
+          const b1 = pts[j];
+          const b2 = pts[(j + 1) % n];
+          if (segmentsIntersect(a1, a2, b1, b2)) return true;
+        }
+      }
+      return false;
+    };
+
+    const contoursHaveEdgeIntersection = (c1: Pt2[], c2: Pt2[]): boolean => {
+      for (let i = 0; i < c1.length; i++) {
+        const a1 = c1[i];
+        const a2 = c1[(i + 1) % c1.length];
+        for (let j = 0; j < c2.length; j++) {
+          const b1 = c2[j];
+          const b2 = c2[(j + 1) % c2.length];
+          if (segmentsIntersect(a1, a2, b1, b2)) return true;
+        }
+      }
+      return false;
+    };
+
+    const computePolygonBBox = (pts: Pt2[]): BBox2 => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      return { minX, maxX, minY, maxY };
+    };
+
+    const computeContoursBBox = (contours: Pt2[][]): BBox2 =>
+      contours.reduce(
+        (acc, c) => mergeBBox(acc, computePolygonBBox(c)),
+        { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity }
+      );
+
+    // Exact closed-polygon miter stroke bounding box including closing edges and every vertex join
+    const computeClosedStrokeBBox = (stroke: {
       lineWidth: number;
-      lineCap: string;
       lineJoin: string;
       miterLimit: number;
       commands: RecordedPathCmd[];
-    }): StrokeBBox => {
+    }): BBox2 => {
+      const contours = parseClosedSubpaths(stroke.commands);
       const hw = stroke.lineWidth * 0.5;
       let minX = Infinity;
       let maxX = -Infinity;
@@ -1149,117 +1296,61 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       };
-      const addMiterJoin = (
-        vx: number,
-        vy: number,
-        u1: { x: number; y: number },
-        u2: { x: number; y: number }
-      ) => {
-        if (stroke.lineJoin !== 'miter') return;
-        const cross = u1.x * u2.y - u1.y * u2.x;
-        if (Math.abs(cross) <= 1e-6) return;
-        const out1 = cross > 0 ? { x: u1.y, y: -u1.x } : { x: -u1.y, y: u1.x };
-        const out2 = cross > 0 ? { x: u2.y, y: -u2.x } : { x: -u2.y, y: u2.x };
-        const bx = out1.x + out2.x;
-        const by = out1.y + out2.y;
-        const bLen = Math.hypot(bx, by);
-        if (bLen <= 1e-6) return;
-        const mx = bx / bLen;
-        const my = by / bLen;
-        const cosAlpha = out1.x * mx + out1.y * my;
-        if (cosAlpha > 1e-6 && 1 / cosAlpha <= stroke.miterLimit) {
-          const miterDist = hw / cosAlpha;
-          includePt(vx + mx * miterDist, vy + my * miterDist);
-        }
-      };
-
-      let curX = 0;
-      let curY = 0;
-      let hasCurrent = false;
-      let prevEndDir: { x: number; y: number } | null = null;
-
-      for (const cmd of stroke.commands) {
-        if (cmd.type === 'moveTo') {
-          curX = cmd.x;
-          curY = cmd.y;
-          hasCurrent = true;
-          prevEndDir = null;
-        } else if (cmd.type === 'lineTo') {
-          if (!hasCurrent) {
-            curX = cmd.x;
-            curY = cmd.y;
-            hasCurrent = true;
-            continue;
-          }
-          const dx = cmd.x - curX;
-          const dy = cmd.y - curY;
+      for (const pts of contours) {
+        const n = pts.length;
+        const edgeDirs: Pt2[] = [];
+        for (let i = 0; i < n; i++) {
+          const p0 = pts[i];
+          const p1 = pts[(i + 1) % n];
+          const dx = p1.x - p0.x;
+          const dy = p1.y - p0.y;
           const len = Math.hypot(dx, dy);
-          if (len > 1e-8) {
-            const u = { x: dx / len, y: dy / len };
-            const nx = -u.y * hw;
-            const ny = u.x * hw;
-            // Butt cap endpoints: perpendicular offset only, zero tangent inflation
-            includePt(curX + nx, curY + ny);
-            includePt(curX - nx, curY - ny);
-            includePt(cmd.x + nx, cmd.y + ny);
-            includePt(cmd.x - nx, cmd.y - ny);
-            if (prevEndDir) {
-              addMiterJoin(curX, curY, prevEndDir, u);
-            }
-            prevEndDir = u;
-          }
-          curX = cmd.x;
-          curY = cmd.y;
-        } else if (cmd.type === 'arc') {
-          const ccw = Boolean(cmd.counterclockwise);
-          const innerR = Math.max(0, cmd.r - hw);
-          const outerR = cmd.r + hw;
-          for (const a of [cmd.startAngle, cmd.endAngle]) {
-            const ca = Math.cos(a);
-            const sa = Math.sin(a);
-            includePt(cmd.x + innerR * ca, cmd.y + innerR * sa);
-            includePt(cmd.x + outerR * ca, cmd.y + outerR * sa);
-          }
-          const twoPi = Math.PI * 2;
-          const normAngle = (a: number) => ((a % twoPi) + twoPi) % twoPi;
-          const startNorm = normAngle(cmd.startAngle);
-          const endNorm = normAngle(cmd.endAngle);
-          const sweep = ccw
-            ? (startNorm >= endNorm ? startNorm - endNorm : startNorm + twoPi - endNorm)
-            : (endNorm >= startNorm ? endNorm - startNorm : endNorm + twoPi - startNorm);
-          for (let k = 0; k < 4; k++) {
-            const cardinal = k * (Math.PI / 2);
-            const delta = ccw
-              ? normAngle(startNorm - cardinal)
-              : normAngle(cardinal - startNorm);
-            if (delta <= sweep + 1e-9) {
-              const cc = Math.cos(cardinal);
-              const cs = Math.sin(cardinal);
-              includePt(cmd.x + innerR * cc, cmd.y + innerR * cs);
-              includePt(cmd.x + outerR * cc, cmd.y + outerR * cs);
+          const u = { x: dx / len, y: dy / len };
+          edgeDirs.push(u);
+          const nx = -u.y * hw;
+          const ny = u.x * hw;
+          includePt(p0.x + nx, p0.y + ny);
+          includePt(p0.x - nx, p0.y - ny);
+          includePt(p1.x + nx, p1.y + ny);
+          includePt(p1.x - nx, p1.y - ny);
+        }
+        if (stroke.lineJoin === 'miter') {
+          for (let i = 0; i < n; i++) {
+            const u1 = edgeDirs[(i - 1 + n) % n];
+            const u2 = edgeDirs[i];
+            const cross = u1.x * u2.y - u1.y * u2.x;
+            if (Math.abs(cross) <= 1e-6) continue;
+            const out1 = cross > 0 ? { x: u1.y, y: -u1.x } : { x: -u1.y, y: u1.x };
+            const out2 = cross > 0 ? { x: u2.y, y: -u2.x } : { x: -u2.y, y: u2.x };
+            const bx = out1.x + out2.x;
+            const by = out1.y + out2.y;
+            const bLen = Math.hypot(bx, by);
+            if (bLen <= 1e-6) continue;
+            const mx = bx / bLen;
+            const my = by / bLen;
+            const cosAlpha = out1.x * mx + out1.y * my;
+            if (cosAlpha > 1e-6 && 1 / cosAlpha <= stroke.miterLimit) {
+              const miterDist = hw / cosAlpha;
+              includePt(pts[i].x + mx * miterDist, pts[i].y + my * miterDist);
             }
           }
-          const startTan = ccw
-            ? { x: Math.sin(cmd.startAngle), y: -Math.cos(cmd.startAngle) }
-            : { x: -Math.sin(cmd.startAngle), y: Math.cos(cmd.startAngle) };
-          if (prevEndDir) {
-            addMiterJoin(
-              cmd.x + cmd.r * Math.cos(cmd.startAngle),
-              cmd.y + cmd.r * Math.sin(cmd.startAngle),
-              prevEndDir,
-              startTan
-            );
-          }
-          curX = cmd.x + cmd.r * Math.cos(cmd.endAngle);
-          curY = cmd.y + cmd.r * Math.sin(cmd.endAngle);
-          hasCurrent = true;
-          prevEndDir = ccw
-            ? { x: Math.sin(cmd.endAngle), y: -Math.cos(cmd.endAngle) }
-            : { x: -Math.sin(cmd.endAngle), y: Math.cos(cmd.endAngle) };
         }
       }
-
       return { minX, maxX, minY, maxY };
+    };
+
+    const pointToLineDistance = (pt: Pt2, a: Pt2, b: Pt2): number => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      return Math.abs(dx * (a.y - pt.y) - dy * (a.x - pt.x)) / Math.hypot(dx, dy);
+    };
+
+    const segmentPerpendicularDistance = (a0: Pt2, a1: Pt2, b0: Pt2, b1: Pt2): number => {
+      const uaLen = Math.hypot(a1.x - a0.x, a1.y - a0.y);
+      const ubLen = Math.hypot(b1.x - b0.x, b1.y - b0.y);
+      const crossNorm = Math.abs(((a1.x - a0.x) * (b1.y - b0.y) - (a1.y - a0.y) * (b1.x - b0.x)) / (uaLen * ubLen));
+      expect(crossNorm, 'measured opposing wall edges must be parallel').toBeLessThan(0.01);
+      return 0.5 * (pointToLineDistance(a0, b0, b1) + pointToLineDistance(a1, b0, b1));
     };
 
     const verifyWordmarkCanvas = (logoCanvas: any, expectedWidth: number, expectedHeight: number) => {
@@ -1267,176 +1358,312 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       expect(logoCanvas.width).toBe(expectedWidth);
       expect(logoCanvas.height).toBe(expectedHeight);
 
-      // 100% transparent background: no radial shadow cushions, no linear gradients, and no opaque background fills
+      // 100% transparent backdrop: zero gradients, zero fillRects, zero arcs, zero font calls
       expect(logoCanvas.__radialGradients.length).toBe(0);
       expect(logoCanvas.__linearGradients.length).toBe(0);
-      expect(logoCanvas.__fills.length).toBe(0);
+      expect(logoCanvas.__fillRects.length).toBe(0);
+      expect(logoCanvas.__arcs.length).toBe(0);
+      expect(logoCanvas.__fontCalls.length).toBe(0);
+
+      // Exact ARC-094 operation counts: 18 fills (3 layers x 6 elements) + 6 strokes (Layer 1 groove only)
+      expect(logoCanvas.__fills.length).toBe(18);
+      expect(logoCanvas.__strokes.length).toBe(6);
 
       const expectedLayers = [
-        { name: 'groove', style: 'rgba(4, 6, 9, 0.94)', strokeWidth: 32.0 * scale, dotRadius: 11.2 * scale },
-        { name: 'catchlight', style: 'rgba(196, 204, 216, 0.52)', strokeWidth: 20.0 * scale, dotRadius: 8.2 * scale },
-        { name: 'face', style: 'rgba(168, 178, 192, 0.88)', strokeWidth: 23.0 * scale, dotRadius: 9.0 * scale },
+        { name: 'groove', style: 'rgba(4, 6, 9, 0.94)', yOffset: -3.5 * scale },
+        { name: 'catchlight', style: 'rgba(196, 204, 216, 0.52)', yOffset: 3.0 * scale },
+        { name: 'face', style: 'rgba(168, 178, 192, 0.88)', yOffset: 0 },
       ] as const;
 
-      expect(logoCanvas.__strokes.length).toBe(24);
+      const expectedElementSpecs = [
+        { label: 'A', contourCounts: [8, 4] },
+        { label: 'dot1', contourCounts: [8] },
+        { label: 'R', contourCounts: [11, 6] },
+        { label: 'dot2', contourCounts: [8] },
+        { label: 'C', contourCounts: [20] },
+        { label: 'dot3', contourCounts: [8] },
+      ] as const;
 
-      let overallBox: StrokeBBox = {
-        minX: Infinity,
-        maxX: -Infinity,
-        minY: Infinity,
-        maxY: -Infinity,
-      };
+      let overallBox: BBox2 = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+      let faceOverallBox: BBox2 = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+      const faceContoursByElement: Pt2[][][] = [];
+      const grooveBoxesByElement: BBox2[] = [];
 
+      // Verify all 3 layers in strict order: groove (0..5) -> catchlight (6..11) -> face (12..17)
       expectedLayers.forEach((layer, layerIdx) => {
-        // Preserve strict three-layer drawing order: groove (0..7) -> catchlight (8..15) -> face (16..23)
-        const layerStrokes = logoCanvas.__strokes.slice(layerIdx * 8, (layerIdx + 1) * 8);
-        expect(layerStrokes.length, `${layer.name} stroke count`).toBe(8);
-        for (const s of layerStrokes) {
-          expect(s.strokeStyle).toBe(layer.style);
-          expect(s.lineCap).toBe('butt');
-          expect(s.lineJoin).toBe('miter');
-          expect(s.miterLimit).toBe(6);
-        }
+        const layerFills = logoCanvas.__fills.slice(layerIdx * 6, (layerIdx + 1) * 6);
+        expect(layerFills.length, `${layer.name} fill count`).toBe(6);
 
-        const [aLegs, aCrossbar, rStemBowl, rLeg, cArcStroke, dot1, dot2, dot3] = layerStrokes;
-        const primaryStrokes = layerStrokes.filter((s: any) => Math.abs(s.lineWidth - layer.strokeWidth) < 1e-6);
-        expect(primaryStrokes.length, `${layer.name} primary glyph stroke count`).toBe(4);
-        expect(aLegs.lineWidth).toBeCloseTo(layer.strokeWidth, 5);
-        expect(rStemBowl.lineWidth).toBeCloseTo(layer.strokeWidth, 5);
-        expect(rLeg.lineWidth).toBeCloseTo(layer.strokeWidth, 5);
-        expect(cArcStroke.lineWidth).toBeCloseTo(layer.strokeWidth, 5);
+        layerFills.forEach((fillRec: any, elIdx: number) => {
+          const spec = expectedElementSpecs[elIdx];
+          expect(fillRec.fillStyle, `${layer.name} ${spec.label} fillStyle`).toBe(layer.style);
+          expect(fillRec.fillRule, `${layer.name} ${spec.label} fillRule`).toBe('evenodd');
 
-        // Crossbar width = strokeWidth * 0.80
-        expect(aCrossbar.lineWidth).toBeCloseTo(layer.strokeWidth * 0.80, 5);
-
-        // Dot width = dotRadius * 2 and horizontal segment length = dotRadius
-        for (const dotStroke of [dot1, dot2, dot3]) {
-          expect(dotStroke.lineWidth).toBeCloseTo(layer.dotRadius * 2, 5);
-          expect(dotStroke.commands.length).toBe(2);
-          const [dStart, dEnd] = dotStroke.commands;
-          expect(dStart.type).toBe('moveTo');
-          expect(dEnd.type).toBe('lineTo');
-          expect(Math.abs(dEnd.x - dStart.x)).toBeCloseTo(layer.dotRadius, 5);
-          expect(dEnd.y).toBeCloseTo(dStart.y, 5);
-        }
-
-        // A geometry checks from actual recorded Canvas path commands
-        expect(aLegs.commands.map((c: RecordedPathCmd) => c.type)).toEqual(['moveTo', 'lineTo', 'lineTo']);
-        expect(aCrossbar.commands.map((c: RecordedPathCmd) => c.type)).toEqual(['moveTo', 'lineTo']);
-        const aLeftFoot = aLegs.commands[0];
-        const aApex = aLegs.commands[1];
-        const aRightFoot = aLegs.commands[2];
-        const aBarLeft = aCrossbar.commands[0];
-        const aBarRight = aCrossbar.commands[1];
-
-        const aHalfBase = aApex.x - aLeftFoot.x;
-        const aTotalHeight = aLeftFoot.y - aApex.y;
-        const aLegLen = Math.hypot(aHalfBase, aTotalHeight);
-        const aSinTheta = aHalfBase / aLegLen;
-        const aCosTheta = aTotalHeight / aLegLen;
-        const aHalfStroke = aLegs.lineWidth * 0.5;
-        const aHorizLegHalf = aHalfStroke / aCosTheta;
-        const aMiterTipY = aApex.y - aHalfStroke / aSinTheta;
-        const aInnerApexY = aApex.y + aHalfStroke / aSinTheta;
-        const aBarTopY = aBarLeft.y - aCrossbar.lineWidth * 0.5;
-        const aBarBottomY = aBarLeft.y + aCrossbar.lineWidth * 0.5;
-
-        // Miter apex stays strictly inside canvas with >= 6 * scale edge margin
-        expect(aMiterTipY, `${layer.name} A miter apex Y`).toBeGreaterThanOrEqual(6 * scale);
-        // Open upper triangular counter of A
-        expect(aBarTopY - aInnerApexY, `${layer.name} A upper counter height`).toBeGreaterThan(25 * scale);
-        const tAtBarTop = (aBarTopY - aApex.y) / aTotalHeight;
-        const aUpperCounterWidth = 2 * (aHalfBase * tAtBarTop - aHorizLegHalf);
-        expect(aUpperCounterWidth, `${layer.name} A upper counter width`).toBeGreaterThan(20 * scale);
-        // Crossbar joins legs cleanly without protruding outside outer leg edges
-        const tAtBarCenter = (aBarLeft.y - aApex.y) / aTotalHeight;
-        const aLegCenterHalfAtBar = aHalfBase * tAtBarCenter;
-        const aBarHalfSpan = (aBarRight.x - aBarLeft.x) * 0.5;
-        expect(aBarHalfSpan).toBeGreaterThan(aLegCenterHalfAtBar - aHorizLegHalf);
-        expect(aBarHalfSpan).toBeLessThan(aLegCenterHalfAtBar + aHorizLegHalf);
-        // Open lower section of A below crossbar
-        expect(aLeftFoot.y - aBarBottomY, `${layer.name} A lower opening height`).toBeGreaterThan(25 * scale);
-        expect((aRightFoot.x - aLeftFoot.x) - 2 * aHorizLegHalf, `${layer.name} A lower opening width`).toBeGreaterThan(60 * scale);
-
-        // R geometry checks from actual recorded Canvas path commands
-        expect(rStemBowl.commands.map((c: RecordedPathCmd) => c.type)).toEqual(['moveTo', 'lineTo', 'lineTo', 'arc', 'lineTo']);
-        expect(rLeg.commands.map((c: RecordedPathCmd) => c.type)).toEqual(['moveTo', 'lineTo']);
-        const rStemTop = rStemBowl.commands[1];
-        const rBowlArc = rStemBowl.commands[3];
-        const rLegStart = rLeg.commands[0];
-        const rLegEnd = rLeg.commands[1];
-        const rHalfStroke = rStemBowl.lineWidth * 0.5;
-        expect(2 * rBowlArc.r - rStemBowl.lineWidth, `${layer.name} R bowl vertical counter`).toBeGreaterThan(25 * scale);
-        expect(
-          (rBowlArc.x + rBowlArc.r - rHalfStroke) - (rStemTop.x + rHalfStroke),
-          `${layer.name} R bowl horizontal counter`
-        ).toBeGreaterThan(40 * scale);
-        expect(
-          (rLegStart.x - rLeg.lineWidth * 0.5) - (rStemTop.x + rHalfStroke),
-          `${layer.name} R stem-to-leg separation`
-        ).toBeGreaterThan(20 * scale);
-        expect(rLegEnd.x).toBeGreaterThan(rLegStart.x);
-        expect(rLegEnd.y).toBeGreaterThan(rLegStart.y);
-
-        // C geometry checks from actual recorded Canvas path commands
-        expect(cArcStroke.commands.map((c: RecordedPathCmd) => c.type)).toEqual(['arc']);
-        const cArc = cArcStroke.commands[0];
-        expect(cArc.r - cArcStroke.lineWidth * 0.5, `${layer.name} C interior radius`).toBeGreaterThan(35 * scale);
-        const cMouthVerticalGap = 2 * cArc.r * Math.sin(cArc.startAngle) - cArcStroke.lineWidth * Math.cos(cArc.startAngle);
-        expect(cMouthVerticalGap, `${layer.name} C right-side opening`).toBeGreaterThan(50 * scale);
-
-        // Exact Canvas stroke bounding boxes (butt caps + miter joins) for all 6 wordmark elements
-        const elementBoxes: Array<{ label: string; box: StrokeBBox }> = [
-          { label: 'A', box: mergeBBox(computeCanvasStrokeBBox(aLegs), computeCanvasStrokeBBox(aCrossbar)) },
-          { label: 'dot1', box: computeCanvasStrokeBBox(dot1) },
-          { label: 'R', box: mergeBBox(computeCanvasStrokeBBox(rStemBowl), computeCanvasStrokeBBox(rLeg)) },
-          { label: 'dot2', box: computeCanvasStrokeBBox(dot2) },
-          { label: 'C', box: computeCanvasStrokeBBox(cArcStroke) },
-          { label: 'dot3', box: computeCanvasStrokeBBox(dot3) },
-        ];
-
-        // Minimum edge margin >= 6 * scale on all four sides across all 6 elements (zero clipping)
-        const minEdgeMargin = 6 * scale;
-        for (const el of elementBoxes) {
-          expect(el.box.minX, `${layer.name} ${el.label} left margin`).toBeGreaterThanOrEqual(minEdgeMargin);
-          expect(logoCanvas.width - el.box.maxX, `${layer.name} ${el.label} right margin`).toBeGreaterThanOrEqual(minEdgeMargin);
-          expect(el.box.minY, `${layer.name} ${el.label} top margin`).toBeGreaterThanOrEqual(minEdgeMargin);
-          expect(logoCanvas.height - el.box.maxY, `${layer.name} ${el.label} bottom margin`).toBeGreaterThanOrEqual(minEdgeMargin);
-          overallBox = mergeBBox(overallBox, el.box);
-        }
-
-        // Strictly ordered with zero inter-glyph intersections and >= 30 * scale horizontal clearance
-        for (let i = 0; i < elementBoxes.length - 1; i++) {
-          const leftEl = elementBoxes[i];
-          const rightEl = elementBoxes[i + 1];
+          const contours = parseClosedSubpaths(fillRec.commands);
           expect(
-            rightEl.box.minX - leftEl.box.maxX,
-            `${layer.name} gap ${leftEl.label} -> ${rightEl.label}`
-          ).toBeGreaterThanOrEqual(30 * scale);
-        }
+            contours.map((c) => c.length),
+            `${layer.name} ${spec.label} contour vertex counts`
+          ).toEqual([...spec.contourCounts]);
+
+          // Geometric validity: no zero-length edges, non-zero area, no self-intersections
+          for (const contour of contours) {
+            expect(Math.abs(polygonSignedArea(contour)), `${layer.name} ${spec.label} non-zero area`).toBeGreaterThan(100 * scale * scale);
+            for (let i = 0; i < contour.length; i++) {
+              const p0 = contour[i];
+              const p1 = contour[(i + 1) % contour.length];
+              expect(Math.hypot(p1.x - p0.x, p1.y - p0.y), `${layer.name} ${spec.label} non-zero edge`).toBeGreaterThan(1 * scale);
+            }
+            expect(hasPolygonSelfIntersection(contour), `${layer.name} ${spec.label} no self-intersection`).toBe(false);
+          }
+
+          // For compound glyphs (A and R), inner hole must be strictly inside outer contour with zero edge intersections
+          if (contours.length === 2) {
+            const [outer, hole] = contours;
+            expect(contoursHaveEdgeIntersection(outer, hole), `${layer.name} ${spec.label} outer/hole edge disjoint`).toBe(false);
+            for (const pt of hole) {
+              expect(pointInPolygon(pt, outer), `${layer.name} ${spec.label} hole vertex strictly inside outer`).toBe(true);
+            }
+          }
+
+          const fillBox = computeContoursBBox(contours);
+          overallBox = mergeBBox(overallBox, fillBox);
+
+          if (layerIdx === 0) {
+            // Groove layer also emits one stroke per element with exact miter outline config
+            const strokeRec = logoCanvas.__strokes[elIdx];
+            expect(strokeRec.strokeStyle).toBe('rgba(4, 6, 9, 0.94)');
+            expect(strokeRec.lineWidth).toBeCloseTo(7.0 * scale, 5);
+            expect(strokeRec.lineCap).toBe('butt');
+            expect(strokeRec.lineJoin).toBe('miter');
+            expect(strokeRec.miterLimit).toBe(4);
+            expect(strokeRec.commands).toEqual(fillRec.commands);
+            const grooveStrokeBox = computeClosedStrokeBBox(strokeRec);
+            grooveBoxesByElement.push(grooveStrokeBox);
+            overallBox = mergeBBox(overallBox, grooveStrokeBox);
+          } else if (layerIdx === 2) {
+            faceContoursByElement.push(contours);
+            faceOverallBox = mergeBBox(faceOverallBox, fillBox);
+          }
+        });
       });
 
-      // ARC-093 overall engraving footprint: 80-84% canvas width and 78-82% canvas height
+      // Verify exact Y-offset alignment across layers (Layer 1 = Face - 3.5*scale, Layer 2 = Face + 3.0*scale)
+      for (let elIdx = 0; elIdx < 6; elIdx++) {
+        const grooveContours = parseClosedSubpaths(logoCanvas.__fills[elIdx].commands);
+        const catchContours = parseClosedSubpaths(logoCanvas.__fills[6 + elIdx].commands);
+        const faceContours = faceContoursByElement[elIdx];
+        for (let ci = 0; ci < faceContours.length; ci++) {
+          for (let vi = 0; vi < faceContours[ci].length; vi++) {
+            expect(grooveContours[ci][vi].x).toBeCloseTo(faceContours[ci][vi].x, 5);
+            expect(grooveContours[ci][vi].y - faceContours[ci][vi].y).toBeCloseTo(-3.5 * scale, 5);
+            expect(catchContours[ci][vi].x).toBeCloseTo(faceContours[ci][vi].x, 5);
+            expect(catchContours[ci][vi].y - faceContours[ci][vi].y).toBeCloseTo(3.0 * scale, 5);
+          }
+        }
+      }
+
+      const [aContours, dot1Contours, rContours, dot2Contours, cContours, dot3Contours] = faceContoursByElement;
+      const [aOuter, aHole] = aContours;
+      const [rOuter, rHole] = rContours;
+      const [cOuter] = cContours;
+
+      // Exact face bounds, uniform 240px cap height, Y=282 baseline, X=512 horizontal centering
+      const aBox = computeContoursBBox(aContours);
+      const dot1Box = computeContoursBBox(dot1Contours);
+      const rBox = computeContoursBBox(rContours);
+      const dot2Box = computeContoursBBox(dot2Contours);
+      const cBox = computeContoursBBox(cContours);
+      const dot3Box = computeContoursBBox(dot3Contours);
+
+      for (const letterBox of [aBox, rBox, cBox]) {
+        expect(letterBox.minY).toBeCloseTo(42 * scale, 4);
+        expect(letterBox.maxY).toBeCloseTo(282 * scale, 4);
+        expect(letterBox.maxY - letterBox.minY).toBeCloseTo(240 * scale, 4);
+      }
+      expect(aBox.minX).toBeCloseTo(98 * scale, 4);
+      expect(aBox.maxX).toBeCloseTo(302 * scale, 4);
+      expect(dot1Box.minX).toBeCloseTo(328 * scale, 4);
+      expect(dot1Box.maxX).toBeCloseTo(362 * scale, 4);
+      expect(rBox.minX).toBeCloseTo(398 * scale, 4);
+      expect(rBox.maxX).toBeCloseTo(584 * scale, 4);
+      expect(dot2Box.minX).toBeCloseTo(610 * scale, 4);
+      expect(dot2Box.maxX).toBeCloseTo(644 * scale, 4);
+      expect(cBox.minX).toBeCloseTo(680 * scale, 4);
+      expect(cBox.maxX).toBeCloseTo(866 * scale, 4);
+      expect(dot3Box.minX).toBeCloseTo(892 * scale, 4);
+      expect(dot3Box.maxX).toBeCloseTo(926 * scale, 4);
+      expect(0.5 * (faceOverallBox.minX + faceOverallBox.maxX)).toBeCloseTo(512 * scale, 4);
+
+      // Measure actual perpendicular stroke thicknesses from recorded polygon edges (all principal members in [31.0, 34.5] * scale)
+      const assertPrincipalThickness = (val: number, expectedPx: number, label: string) => {
+        expect(val, `${label} expected`).toBeCloseTo(expectedPx * scale, 1);
+        expect(val, `${label} min bound`).toBeGreaterThanOrEqual(31.0 * scale - 1e-4);
+        expect(val, `${label} max bound`).toBeLessThanOrEqual(34.5 * scale + 1e-4);
+      };
+
+      // A geometry: clipped 62px apex, perpendicular diagonal legs (~33.56px), crossbar (31px), upper counter (~77.2x113), lower opening
+      expect(aOuter[1].x - aOuter[0].x).toBeCloseTo(62 * scale, 4);
+      expect(aOuter[0].y).toBeCloseTo(42 * scale, 4);
+      expect(aOuter[1].y).toBeCloseTo(42 * scale, 4);
+      const aLeftLegThick = segmentPerpendicularDistance(aOuter[7], aOuter[0], aOuter[6], aOuter[5]);
+      const aRightLegThick = segmentPerpendicularDistance(aOuter[1], aOuter[2], aOuter[4], aOuter[3]);
+      const aTopBarThick = aHole[0].y - aOuter[0].y;
+      const aCrossbarThick = aOuter[4].y - aHole[2].y;
+      assertPrincipalThickness(aLeftLegThick, 33.56, 'A left leg');
+      assertPrincipalThickness(aRightLegThick, 33.56, 'A right leg');
+      assertPrincipalThickness(aTopBarThick, 31.0, 'A top bar');
+      assertPrincipalThickness(aCrossbarThick, 31.0, 'A crossbar');
+
+      const aHoleBox = computePolygonBBox(aHole);
+      expect(aHoleBox.maxX - aHoleBox.minX).toBeCloseTo(77.2 * scale, 1);
+      expect(aHoleBox.maxY - aHoleBox.minY).toBeCloseTo(113 * scale, 1);
+      expect(aOuter[6].y - aOuter[5].y).toBeCloseTo(65 * scale, 4);
+      expect(aOuter[4].x - aOuter[5].x).toBeCloseTo(95.54 * scale, 2);
+      expect(aOuter[3].x - aOuter[6].x).toBeCloseTo(134 * scale, 4);
+      // Evenodd interior samples for A
+      expect(pointInCompoundEvenOdd({ x: 200 * scale, y: 140 * scale }, aContours), 'A upper counter transparent').toBe(false);
+      expect(pointInCompoundEvenOdd({ x: 200 * scale, y: 201.5 * scale }, aContours), 'A crossbar filled').toBe(true);
+      expect(pointInCompoundEvenOdd({ x: 200 * scale, y: 250 * scale }, aContours), 'A lower opening transparent').toBe(false);
+
+      // R geometry: 34px stem, faceted D-bowl, 33.23px 45-deg chamfers, 33.55px diagonal leg, 110x70 counter, open stem-to-leg
+      const rStemThick = rOuter[9].x - rOuter[10].x;
+      const rBowlTopThick = rHole[0].y - rOuter[0].y;
+      const rBowlMidThick = rOuter[8].y - rHole[5].y;
+      const rBowlRightThick = rOuter[2].x - rHole[2].x;
+      const rTopChamferThick = segmentPerpendicularDistance(rOuter[1], rOuter[2], rHole[1], rHole[2]);
+      const rBotChamferThick = segmentPerpendicularDistance(rOuter[3], rOuter[4], rHole[3], rHole[4]);
+      const rDiagLegThick = segmentPerpendicularDistance(rOuter[4], rOuter[5], rOuter[7], rOuter[6]);
+      assertPrincipalThickness(rStemThick, 34.0, 'R stem');
+      assertPrincipalThickness(rBowlTopThick, 31.0, 'R bowl top');
+      assertPrincipalThickness(rBowlMidThick, 31.0, 'R bowl mid');
+      assertPrincipalThickness(rBowlRightThick, 34.0, 'R bowl right');
+      assertPrincipalThickness(rTopChamferThick, 33.23, 'R top-right chamfer');
+      assertPrincipalThickness(rBotChamferThick, 33.23, 'R bottom-right chamfer');
+      assertPrincipalThickness(rDiagLegThick, 33.55, 'R diagonal leg');
+
+      const rHoleBox = computePolygonBBox(rHole);
+      expect(rHoleBox.maxX - rHoleBox.minX).toBeCloseTo(110 * scale, 4);
+      expect(rHoleBox.maxY - rHoleBox.minY).toBeCloseTo(70 * scale, 4);
+      expect(rOuter[7].x - rOuter[8].x).toBeCloseTo(74 * scale, 4);
+      expect(rOuter[6].x - rOuter[9].x).toBeCloseTo(116 * scale, 4);
+      // Evenodd interior samples for R
+      expect(pointInCompoundEvenOdd({ x: 480 * scale, y: 108 * scale }, rContours), 'R bowl counter transparent').toBe(false);
+      expect(pointInCompoundEvenOdd({ x: 545 * scale, y: 230 * scale }, rContours), 'R diagonal leg filled').toBe(true);
+      expect(pointInCompoundEvenOdd({ x: 475 * scale, y: 240 * scale }, rContours), 'R lower opening transparent').toBe(false);
+
+      // C geometry: 20-vertex single concave contour, 34px spine & terminals, 31px arms, 33.23px 45-deg chamfers, 112px open mouth
+      const cSpineThick = cOuter[8].x - cOuter[19].x;
+      const cTopArmThick = cOuter[7].y - cOuter[0].y;
+      const cBotArmThick = cOuter[17].y - cOuter[10].y;
+      const cUpperTermThick = cOuter[3].x - cOuter[4].x;
+      const cLowerTermThick = cOuter[14].x - cOuter[13].x;
+      const cTopLeftChamfer = segmentPerpendicularDistance(cOuter[19], cOuter[0], cOuter[8], cOuter[7]);
+      const cTopRightChamfer = segmentPerpendicularDistance(cOuter[1], cOuter[2], cOuter[6], cOuter[5]);
+      const cBotRightChamfer = segmentPerpendicularDistance(cOuter[15], cOuter[16], cOuter[12], cOuter[11]);
+      const cBotLeftChamfer = segmentPerpendicularDistance(cOuter[17], cOuter[18], cOuter[10], cOuter[9]);
+      assertPrincipalThickness(cSpineThick, 34.0, 'C spine');
+      assertPrincipalThickness(cTopArmThick, 31.0, 'C top arm');
+      assertPrincipalThickness(cBotArmThick, 31.0, 'C bottom arm');
+      assertPrincipalThickness(cUpperTermThick, 34.0, 'C upper terminal');
+      assertPrincipalThickness(cLowerTermThick, 34.0, 'C lower terminal');
+      assertPrincipalThickness(cTopLeftChamfer, 33.23, 'C top-left chamfer');
+      assertPrincipalThickness(cTopRightChamfer, 33.23, 'C top-right chamfer');
+      assertPrincipalThickness(cBotRightChamfer, 33.23, 'C bottom-right chamfer');
+      assertPrincipalThickness(cBotLeftChamfer, 33.23, 'C bottom-left chamfer');
+
+      // Right-side mouth opening (Y=106 -> Y=218 = 112px) and inner cavity
+      expect(cOuter[14].y - cOuter[3].y).toBeCloseTo(112 * scale, 4);
+      expect(cOuter[13].y - cOuter[4].y).toBeCloseTo(112 * scale, 4);
+      expect(cOuter[5].x - cOuter[8].x).toBeCloseTo(118 * scale, 4);
+      expect(cOuter[10].y - cOuter[7].y).toBeCloseTo(178 * scale, 4);
+      // Evenodd interior samples for C
+      expect(pointInCompoundEvenOdd({ x: 773 * scale, y: 162 * scale }, cContours), 'C cavity center transparent').toBe(false);
+      expect(pointInCompoundEvenOdd({ x: 850 * scale, y: 162 * scale }, cContours), 'C mouth opening transparent').toBe(false);
+      expect(pointInCompoundEvenOdd({ x: 775 * scale, y: 57.5 * scale }, cContours), 'C upper arm filled').toBe(true);
+      expect(pointInCompoundEvenOdd({ x: 775 * scale, y: 266.5 * scale }, cContours), 'C lower arm filled').toBe(true);
+
+      // Three machined octagonal dot separators (34x34, 8px 45-deg chamfers, Y=248..282 baseline aligned)
+      const dotBoxes = [dot1Box, dot2Box, dot3Box];
+      const dotContoursList = [dot1Contours[0], dot2Contours[0], dot3Contours[0]];
+      const dotExpectedXs = [328, 610, 892];
+      dotContoursList.forEach((dotPts, idx) => {
+        const dBox = dotBoxes[idx];
+        const x0 = dotExpectedXs[idx] * scale;
+        expect(dBox.maxX - dBox.minX).toBeCloseTo(34 * scale, 4);
+        expect(dBox.maxY - dBox.minY).toBeCloseTo(34 * scale, 4);
+        expect(dBox.minY).toBeCloseTo(248 * scale, 4);
+        expect(dBox.maxY).toBeCloseTo(282 * scale, 4);
+        // 8px horizontal/vertical chamfer offsets
+        expect(dotPts[0].x - x0).toBeCloseTo(8 * scale, 4);
+        expect(dotPts[2].y - 248 * scale).toBeCloseTo(8 * scale, 4);
+        expect(pointInCompoundEvenOdd({ x: x0 + 17 * scale, y: 265 * scale }, [dotPts]), `dot${idx + 1} center filled`).toBe(true);
+      });
+
+      // Face horizontal clearances (26 / 36 / 26 / 36 / 26)
+      expect(dot1Box.minX - aBox.maxX).toBeCloseTo(26 * scale, 4);
+      expect(rBox.minX - dot1Box.maxX).toBeCloseTo(36 * scale, 4);
+      expect(dot2Box.minX - rBox.maxX).toBeCloseTo(26 * scale, 4);
+      expect(cBox.minX - dot2Box.maxX).toBeCloseTo(36 * scale, 4);
+      expect(dot3Box.minX - cBox.maxX).toBeCloseTo(26 * scale, 4);
+
+      // Groove clearances after actual 7px miter stroke expansion (>= 15 * scale air gap, zero intersections)
+      for (let i = 0; i < grooveBoxesByElement.length - 1; i++) {
+        const airGap = grooveBoxesByElement[i + 1].minX - grooveBoxesByElement[i].maxX;
+        expect(
+          airGap,
+          `groove air gap ${expectedElementSpecs[i].label} -> ${expectedElementSpecs[i + 1].label}`
+        ).toBeGreaterThanOrEqual(15 * scale);
+      }
+
+      // Minimum canvas edge margins >= 30 * scale on all four sides (zero clipping)
+      expect(overallBox.minX, 'left margin').toBeGreaterThanOrEqual(30 * scale);
+      expect(logoCanvas.width - overallBox.maxX, 'right margin').toBeGreaterThanOrEqual(30 * scale);
+      expect(overallBox.minY, 'top margin').toBeGreaterThanOrEqual(30 * scale);
+      expect(logoCanvas.height - overallBox.maxY, 'bottom margin').toBeGreaterThanOrEqual(30 * scale);
+
+      // ARC-094 overall engraving occupancy: width 80-84% (~81.66%), height 78-82% (~78.13%)
       const occupiedWidthRatio = (overallBox.maxX - overallBox.minX) / logoCanvas.width;
       const occupiedHeightRatio = (overallBox.maxY - overallBox.minY) / logoCanvas.height;
-      expect(occupiedWidthRatio, `${expectedWidth}x${expectedHeight} width footprint ratio`).toBeGreaterThanOrEqual(0.80);
-      expect(occupiedWidthRatio, `${expectedWidth}x${expectedHeight} width footprint ratio`).toBeLessThanOrEqual(0.84);
-      expect(occupiedHeightRatio, `${expectedWidth}x${expectedHeight} height footprint ratio`).toBeGreaterThanOrEqual(0.78);
-      expect(occupiedHeightRatio, `${expectedWidth}x${expectedHeight} height footprint ratio`).toBeLessThanOrEqual(0.82);
+      expect(occupiedWidthRatio, `${expectedWidth}x${expectedHeight} width occupancy`).toBeGreaterThanOrEqual(0.80);
+      expect(occupiedWidthRatio, `${expectedWidth}x${expectedHeight} width occupancy`).toBeLessThanOrEqual(0.84);
+      expect(occupiedHeightRatio, `${expectedWidth}x${expectedHeight} height occupancy`).toBeGreaterThanOrEqual(0.78);
+      expect(occupiedHeightRatio, `${expectedWidth}x${expectedHeight} height occupancy`).toBeLessThanOrEqual(0.82);
 
-      return { overallBox, occupiedWidthRatio, occupiedHeightRatio };
+      return {
+        overallBox,
+        faceOverallBox,
+        occupiedWidthRatio,
+        occupiedHeightRatio,
+        faceContoursByElement,
+        normalizedLegThickness: aLeftLegThick / expectedWidth,
+      };
     };
 
     const metrics1024 = verifyWordmarkCanvas(logoCanvas1024, 1024, 320);
     const metrics2048 = verifyWordmarkCanvas(logoCanvas2048, 2048, 640);
 
-    // Proportional consistency between 1024x320 and 2048x640 instances
+    // Exact 2x coordinate & normalized metric consistency between 1024x320 and 2048x640 instances
     expect(metrics2048.occupiedWidthRatio).toBeCloseTo(metrics1024.occupiedWidthRatio, 5);
     expect(metrics2048.occupiedHeightRatio).toBeCloseTo(metrics1024.occupiedHeightRatio, 5);
+    expect(metrics2048.normalizedLegThickness).toBeCloseTo(metrics1024.normalizedLegThickness, 6);
     expect(metrics2048.overallBox.minX).toBeCloseTo(metrics1024.overallBox.minX * 2, 4);
     expect(metrics2048.overallBox.maxX).toBeCloseTo(metrics1024.overallBox.maxX * 2, 4);
     expect(metrics2048.overallBox.minY).toBeCloseTo(metrics1024.overallBox.minY * 2, 4);
     expect(metrics2048.overallBox.maxY).toBeCloseTo(metrics1024.overallBox.maxY * 2, 4);
+    for (let elIdx = 0; elIdx < 6; elIdx++) {
+      for (let ci = 0; ci < metrics1024.faceContoursByElement[elIdx].length; ci++) {
+        for (let vi = 0; vi < metrics1024.faceContoursByElement[elIdx][ci].length; vi++) {
+          expect(metrics2048.faceContoursByElement[elIdx][ci][vi].x).toBeCloseTo(
+            metrics1024.faceContoursByElement[elIdx][ci][vi].x * 2,
+            4
+          );
+          expect(metrics2048.faceContoursByElement[elIdx][ci][vi].y).toBeCloseTo(
+            metrics1024.faceContoursByElement[elIdx][ci][vi].y * 2,
+            4
+          );
+        }
+      }
+    }
 
     // Verify arcCenterLogoMat is non-emissive MeshStandardMaterial with DoubleSide, NormalBlending, and calibrated ARC-090 response
     expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshStandardMaterial);
@@ -1836,10 +2063,21 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     // 3F. Physical glyph scale and real screen-space projection via computeReactorViewportTransform()
     const visiblePhysicalWidth = glyphLocalRight - glyphLocalLeft;
     const visiblePhysicalHeight = glyphLocalTop - glyphLocalBottom;
-    expect(visiblePhysicalWidth).toBeCloseTo(0.9572, 2);
-    expect(visiblePhysicalHeight).toBeCloseTo(0.2847, 2);
+    expect(visiblePhysicalWidth).toBeCloseTo(0.9473, 2);
+    expect(visiblePhysicalHeight).toBeCloseTo(0.2832, 2);
 
-    const projectVisibleGlyphPixels = (winW: number, winH: number) => {
+    const faceLocalLeft = (metrics1024.faceOverallBox.minX / 1024 - 0.5) * hudGeoParams.width;
+    const faceLocalRight = (metrics1024.faceOverallBox.maxX / 1024 - 0.5) * hudGeoParams.width;
+    const faceLocalTop = (0.5 - metrics1024.faceOverallBox.minY / 320) * hudGeoParams.height;
+    const faceLocalBottom = (0.5 - metrics1024.faceOverallBox.maxY / 320) * hudGeoParams.height;
+    const faceLocalCorners = [
+      new THREE.Vector3(faceLocalLeft, faceLocalBottom, 0),
+      new THREE.Vector3(faceLocalRight, faceLocalBottom, 0),
+      new THREE.Vector3(faceLocalLeft, faceLocalTop, 0),
+      new THREE.Vector3(faceLocalRight, faceLocalTop, 0),
+    ];
+
+    const projectLocalCornersPixels = (winW: number, winH: number, corners: THREE.Vector3[]) => {
       const projCam = new THREE.PerspectiveCamera(DEFAULT_REACTOR_CAMERA.fov, winW / winH, 0.5, 500);
       projCam.position.set(...DEFAULT_REACTOR_CAMERA.position);
       projCam.lookAt(...DEFAULT_REACTOR_CAMERA.target);
@@ -1865,7 +2103,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       let maxPxX = -Infinity;
       let minPxY = Infinity;
       let maxPxY = -Infinity;
-      for (const corner of visibleGlyphLocalCorners) {
+      for (const corner of corners) {
         const ndc = corner.clone().applyMatrix4(hudMesh.matrixWorld).project(projCam);
         const pxX = (ndc.x + 1) * 0.5 * winW;
         const pxY = (1 - ndc.y) * 0.5 * winH;
@@ -1881,26 +2119,30 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       return { scale: tf.scale, widthPx: maxPxX - minPxX, heightPx: maxPxY - minPxY };
     };
 
-    const proj720 = projectVisibleGlyphPixels(1280, 720);
+    const proj720 = projectLocalCornersPixels(1280, 720, visibleGlyphLocalCorners);
     expect(proj720.scale).toBeCloseTo(1.10, 2);
     expect(proj720.heightPx).toBeGreaterThanOrEqual(12.0);
     expect(proj720.heightPx).toBeLessThanOrEqual(14.0);
     expect(proj720.widthPx).toBeGreaterThan(42.0);
-    expect(proj720.widthPx).toBeLessThan(45.5);
+    expect(proj720.widthPx).toBeLessThan(45.0);
 
-    const proj1080 = projectVisibleGlyphPixels(1920, 1080);
+    const proj720Face = projectLocalCornersPixels(1280, 720, faceLocalCorners);
+    expect(proj720Face.heightPx).toBeGreaterThanOrEqual(12.0);
+    expect(proj720Face.heightPx).toBeLessThanOrEqual(13.0);
+
+    const proj1080 = projectLocalCornersPixels(1920, 1080, visibleGlyphLocalCorners);
     expect(proj1080.scale).toBeCloseTo(1.10, 2);
     expect(proj1080.heightPx).toBeGreaterThan(18.5);
     expect(proj1080.heightPx).toBeLessThan(20.5);
     expect(proj1080.widthPx).toBeGreaterThan(63.0);
-    expect(proj1080.widthPx).toBeLessThan(67.5);
+    expect(proj1080.widthPx).toBeLessThan(67.0);
 
-    const proj800 = projectVisibleGlyphPixels(1280, 800);
+    const proj800 = projectLocalCornersPixels(1280, 800, visibleGlyphLocalCorners);
     expect(proj800.scale).toBeCloseTo(1.10, 2);
     expect(proj800.heightPx).toBeGreaterThan(13.5);
     expect(proj800.heightPx).toBeLessThan(15.5);
     expect(proj800.widthPx).toBeGreaterThan(46.5);
-    expect(proj800.widthPx).toBeLessThan(50.5);
+    expect(proj800.widthPx).toBeLessThan(50.0);
 
     let activeState = 'idle';
     let activePower = 1.0;
