@@ -636,19 +636,24 @@ export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
 
     ctx.clearRect(0, 0, size, height);
 
-    const h = 58 * scale;
-    const w = 48 * scale;
+    const horizLayoutScale = 1.30;
+    const horizGlyphScale = 1.30;
+    const vertGlyphScale = 1.00;
+    const strokeScale = 1.10;
 
-    // Horizontal centered positions for A . R . C . on 1024x192 canvas
+    const h = 58 * vertGlyphScale * scale;
+    const w = 48 * horizGlyphScale * scale;
+
+    // Horizontal centered positions for A . R . C . on 1024x192 canvas (ARC-091 independent horizontal scaling)
     const glyphs = [
-      { char: 'A', x: cx - 262 * scale, y: cy },
-      { char: 'R', x: cx - 20 * scale, y: cy },
-      { char: 'C', x: cx + 218 * scale, y: cy },
+      { char: 'A', x: cx - 262 * horizLayoutScale * scale, y: cy },
+      { char: 'R', x: cx - 20 * horizLayoutScale * scale, y: cy },
+      { char: 'C', x: cx + 218 * horizLayoutScale * scale, y: cy },
     ];
     const dots = [
-      { x: cx - 140 * scale, y: cy + h - 5 * scale },
-      { x: cx + 102 * scale, y: cy + h - 5 * scale },
-      { x: cx + 328 * scale, y: cy + h - 5 * scale },
+      { x: cx - 140 * horizLayoutScale * scale, y: cy + h - 5 * scale },
+      { x: cx + 102 * horizLayoutScale * scale, y: cy + h - 5 * scale },
+      { x: cx + 328 * horizLayoutScale * scale, y: cy + h - 5 * scale },
     ];
 
     const strokeWordmarkLayer = (yOffset: number, strokeWidth: number, dotRadius: number) => {
@@ -689,7 +694,7 @@ export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
           ctx.stroke();
         } else if (g.char === 'C') {
           ctx.beginPath();
-          ctx.arc(gx + 4 * scale, gy, h * 0.94, 0.26 * Math.PI, 1.74 * Math.PI, false);
+          ctx.arc(gx + 4 * horizLayoutScale * scale, gy, h * 0.94, 0.26 * Math.PI, 1.74 * Math.PI, false);
           ctx.stroke();
         }
       }
@@ -710,15 +715,15 @@ export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
 
     // Layer 1: Dark recessed engraved groove (-2.0px vertical offset)
     ctx.strokeStyle = 'rgba(4, 6, 9, 0.96)';
-    strokeWordmarkLayer(-2.0 * scale, 24 * scale, 8.2 * scale);
+    strokeWordmarkLayer(-2.0 * scale, 24 * strokeScale * scale, 8.2 * strokeScale * scale);
 
     // Layer 2: Restrained lower bevel catchlight (+1.8px vertical offset)
     ctx.strokeStyle = 'rgba(226, 232, 242, 0.72)';
-    strokeWordmarkLayer(1.8 * scale, 15 * scale, 6.0 * scale);
+    strokeWordmarkLayer(1.8 * scale, 15 * strokeScale * scale, 6.0 * strokeScale * scale);
 
     // Layer 3: Machined matte steel face (centered)
     ctx.strokeStyle = 'rgba(206, 214, 226, 0.96)';
-    strokeWordmarkLayer(0, 17 * scale, 6.6 * scale);
+    strokeWordmarkLayer(0, 17 * strokeScale * scale, 6.6 * strokeScale * scale);
 
     ctx.restore();
   }
