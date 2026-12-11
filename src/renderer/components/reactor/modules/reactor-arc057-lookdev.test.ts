@@ -1096,7 +1096,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // 3. ARC-092: Engraved Horizontal A.R.C. Wordmark on Integrated Crown Nameplate (1024x320 / 1.28x0.40, 16:5 aspect ratio)
+    // 3. ARC-093: Recessed Engraved Horizontal A.R.C. Wordmark in Open Crown Channel (1024x320 / 1.16x0.3625, 16:5 aspect ratio)
     // Note: This analytical test validates the Canvas path geometry, 3D mounting/clearances, camera visibility,
     // and PBR material model; live GPU Bloom thresholds and ACES/sRGB framebuffer pixels require Windows GPU review.
     clearStaticTextureCache();
@@ -1273,9 +1273,9 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       expect(logoCanvas.__fills.length).toBe(0);
 
       const expectedLayers = [
-        { name: 'groove', style: 'rgba(4, 6, 9, 0.96)', strokeWidth: 36.0 * scale, dotRadius: 12.3 * scale },
-        { name: 'catchlight', style: 'rgba(226, 232, 242, 0.72)', strokeWidth: 22.5 * scale, dotRadius: 9.0 * scale },
-        { name: 'face', style: 'rgba(206, 214, 226, 0.96)', strokeWidth: 25.5 * scale, dotRadius: 9.9 * scale },
+        { name: 'groove', style: 'rgba(4, 6, 9, 0.94)', strokeWidth: 32.0 * scale, dotRadius: 11.2 * scale },
+        { name: 'catchlight', style: 'rgba(196, 204, 216, 0.52)', strokeWidth: 20.0 * scale, dotRadius: 8.2 * scale },
+        { name: 'face', style: 'rgba(168, 178, 192, 0.88)', strokeWidth: 23.0 * scale, dotRadius: 9.0 * scale },
       ] as const;
 
       expect(logoCanvas.__strokes.length).toBe(24);
@@ -1416,7 +1416,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
         }
       });
 
-      // ARC-092 overall engraving footprint: 80-84% canvas width and 78-82% canvas height
+      // ARC-093 overall engraving footprint: 80-84% canvas width and 78-82% canvas height
       const occupiedWidthRatio = (overallBox.maxX - overallBox.minX) / logoCanvas.width;
       const occupiedHeightRatio = (overallBox.maxY - overallBox.minY) / logoCanvas.height;
       expect(occupiedWidthRatio, `${expectedWidth}x${expectedHeight} width footprint ratio`).toBeGreaterThanOrEqual(0.80);
@@ -1454,7 +1454,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     expect(mats.arcCenterLogoMat.polygonOffsetFactor).toBe(-2);
     expect(mats.arcCenterLogoMat.polygonOffsetUnits).toBe(-2);
 
-    // Verify assembled ARC-092 crown nameplate, logo plane, mounting support, clearances, camera visibility & real screen-space size
+    // Verify assembled ARC-093 recessed crown engraving channel, removed nameplate, C-shaped crown bezel, support, clearances & screen-space size
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(DEFAULT_REACTOR_CAMERA.fov, 16 / 9, 0.5, 500);
     camera.position.set(...DEFAULT_REACTOR_CAMERA.position);
@@ -1485,12 +1485,12 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
 
     // 3A. Logo plane dimensions, aspect ratio, local & chamber-root placement
     const hudGeoParams = (hudMesh.geometry as THREE.PlaneGeometry).parameters;
-    expect(hudGeoParams.width).toBeCloseTo(1.28, 4);
-    expect(hudGeoParams.height).toBeCloseTo(0.40, 4);
+    expect(hudGeoParams.width).toBeCloseTo(1.16, 4);
+    expect(hudGeoParams.height).toBeCloseTo(0.3625, 4);
     expect(hudGeoParams.width / hudGeoParams.height).toBeCloseTo(16 / 5, 5);
     expect(hudMesh.position.x).toBeCloseTo(0, 4);
-    expect(hudMesh.position.y).toBeCloseTo(1.100, 4);
-    expect(hudMesh.position.z).toBeCloseTo(0.0465, 4);
+    expect(hudMesh.position.y).toBeCloseTo(1.070, 4);
+    expect(hudMesh.position.z).toBeCloseTo(-0.072, 4);
     expect(hudGroup.position.z).toBeCloseTo(0.38, 4);
     expect(hudMesh.renderOrder).toBe(7);
 
@@ -1499,8 +1499,17 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     hudMesh.getWorldPosition(hudWorldPos);
     const hudChamberPos = hudWorldPos.clone().applyMatrix4(invChamber);
     expect(hudChamberPos.x).toBeCloseTo(0, 4);
-    expect(hudChamberPos.y).toBeCloseTo(1.100, 4);
-    expect(hudChamberPos.z).toBeCloseTo(0.4265, 4);
+    expect(hudChamberPos.y).toBeCloseTo(1.070, 4);
+    expect(hudChamberPos.z).toBeCloseTo(0.3080, 4);
+
+    const planeMinX = hudChamberPos.x - hudGeoParams.width * 0.5;
+    const planeMaxX = hudChamberPos.x + hudGeoParams.width * 0.5;
+    const planeMinY = hudChamberPos.y - hudGeoParams.height * 0.5;
+    const planeMaxY = hudChamberPos.y + hudGeoParams.height * 0.5;
+    expect(planeMinX).toBeCloseTo(-0.58, 4);
+    expect(planeMaxX).toBeCloseTo(0.58, 4);
+    expect(planeMinY).toBeCloseTo(0.88875, 5);
+    expect(planeMaxY).toBeCloseTo(1.25125, 5);
 
     // Helper to extract transformed triangles of a mesh in chamberRoot space
     type ChamberTri = {
@@ -1545,63 +1554,57 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       return box;
     };
 
-    // 3B. Verify integrated crown nameplate inside arc-merged-chamber-ringFrameMat
+    // 3B. Verify removed ARC-092 crown nameplate and open C-shaped titanium crown bezel
     const ringTris = extractChamberTriangles(mergedRingMesh);
-    const nameplateTris = ringTris.filter(
+    const removedNameplateTris = ringTris.filter(
       (tri) =>
         Math.abs(tri.center.x) < 0.735 &&
         tri.center.y > 0.84 &&
         tri.center.y < 1.36 &&
         tri.center.z > 0.25
     );
-    expect(nameplateTris.length).toBeGreaterThan(20);
-    const plateBox = computeBoxFromTris(nameplateTris);
-    expect(plateBox.min.x).toBeCloseTo(-0.7286, 2);
-    expect(plateBox.max.x).toBeCloseTo(0.7286, 2);
-    expect(plateBox.min.y).toBeCloseTo(0.8620, 2);
-    expect(plateBox.max.y).toBeCloseTo(1.3374, 2);
-    expect(plateBox.min.z).toBeCloseTo(0.3015, 3);
-    expect(plateBox.max.z).toBeCloseTo(0.4225, 3);
+    expect(removedNameplateTris.length).toBe(0);
 
-    const plateFlatFrontTris = nameplateTris.filter(
-      (tri) => tri.normal.z > 0.999 && Math.abs(tri.center.z - 0.4225) < 0.002
+    const titaniumTris = extractChamberTriangles(mergedTitaniumMesh);
+    const crownBezelTris = titaniumTris.filter((tri) => Math.hypot(tri.center.x, tri.center.y) < 2.6);
+    expect(crownBezelTris.length).toBeGreaterThan(50);
+    const crownBezelBox = computeBoxFromTris(crownBezelTris);
+    expect(crownBezelBox.min.x).toBeCloseTo(-2.0905, 2);
+    expect(crownBezelBox.max.x).toBeCloseTo(2.0905, 2);
+    expect(crownBezelBox.min.y).toBeCloseTo(-2.4139, 2);
+    expect(crownBezelBox.max.y).toBeCloseTo(1.2140, 2);
+    expect(crownBezelBox.min.z).toBeCloseTo(0.2360, 3);
+    expect(crownBezelBox.max.z).toBeCloseTo(0.3840, 3);
+
+    // Central recessed engraving channel must have ZERO titanium front-face triangles
+    const centralChannelTitaniumTris = crownBezelTris.filter(
+      (tri) =>
+        Math.abs(tri.center.x) < 0.82 &&
+        tri.center.y > 0.94 &&
+        tri.center.y < 1.19 &&
+        tri.center.z > 0.35
     );
-    expect(plateFlatFrontTris.length).toBeGreaterThan(0);
-    const plateFlatBox = computeBoxFromTris(plateFlatFrontTris);
-    expect(plateFlatBox.min.y).toBeCloseTo(0.8800, 3);
-    expect(plateFlatBox.max.y).toBeCloseTo(1.3200, 3);
-    expect(plateFlatBox.max.x).toBeCloseTo(0.7100, 3);
+    expect(centralChannelTitaniumTris.length).toBe(0);
 
-    // Verify structural seating: nameplate back (z=0.3015) is embedded inside mainBarrelMesh (arc-merged-chamber-anodizedBlack, front z=0.3040)
+    // Left and right upper crown titanium legs remain intact beyond |x| > 0.83
+    const upperLeftTitaniumTris = crownBezelTris.filter(
+      (tri) => tri.center.x < -0.83 && tri.center.y > 0.91 && tri.center.z > 0.35
+    );
+    const upperRightTitaniumTris = crownBezelTris.filter(
+      (tri) => tri.center.x > 0.83 && tri.center.y > 0.91 && tri.center.z > 0.35
+    );
+    expect(upperLeftTitaniumTris.length).toBeGreaterThan(0);
+    expect(upperRightTitaniumTris.length).toBeGreaterThan(0);
+
+    // Verify strictly positive-Z front face normals on C-shaped crownBezelMesh (10-vertex polygon cap = 8 flat front tris, zero inverted)
+    const crownFrontPosZ = crownBezelTris.filter((tri) => tri.center.z > 0.382 && tri.normal.z > 0.999);
+    const crownFrontNegZ = crownBezelTris.filter((tri) => tri.center.z > 0.380 && tri.normal.z < -0.5);
+    expect(crownFrontPosZ.length).toBe(8);
+    expect(crownFrontNegZ.length).toBe(0);
+
+    // 3C. Deterministic 33x17 (561-point) logo plane support raycast against exposed anodized mainBarrelMesh front face
     const raycaster = new THREE.Raycaster();
     const negZDir = new THREE.Vector3(0, 0, -1).transformDirection(chamberRoot.matrixWorld).normalize();
-    let barrelSeatedCount = 0;
-    const seatCols = 17;
-    const seatRows = 9;
-    for (let r = 0; r < seatRows; r++) {
-      const y = 0.88 + (r / (seatRows - 1)) * (1.30 - 0.88);
-      for (let c = 0; c < seatCols; c++) {
-        const x = -0.64 + (c / (seatCols - 1)) * 1.28;
-        const originWorld = new THREE.Vector3(x, y, 0.45).applyMatrix4(chamberRoot.matrixWorld);
-        raycaster.set(originWorld, negZDir);
-        const hits = raycaster.intersectObject(mergedAnodizedMesh, false);
-        expect(hits.length, `mainBarrel support at (${x.toFixed(2)}, ${y.toFixed(2)})`).toBeGreaterThan(0);
-        const hitChamber = hits[0].point.clone().applyMatrix4(invChamber);
-        // mainBarrelMesh front face (z=0.3040) meets/overlaps nameplate back face (z=0.3015) -> zero air gap
-        expect(hitChamber.z).toBeGreaterThanOrEqual(plateBox.min.z + 0.001);
-        barrelSeatedCount++;
-      }
-    }
-    expect(barrelSeatedCount).toBe(seatCols * seatRows);
-
-    // Also verify crownBezelMesh (arc-merged-chamber-brushedTitanium, z=0.3840) sits structurally behind the center band
-    const crownProbeOrigin = new THREE.Vector3(0, 1.065, 0.45).applyMatrix4(chamberRoot.matrixWorld);
-    raycaster.set(crownProbeOrigin, negZDir);
-    const crownHits = raycaster.intersectObject(mergedTitaniumMesh, false);
-    expect(crownHits.length).toBeGreaterThan(0);
-    expect(crownHits[0].point.clone().applyMatrix4(invChamber).z).toBeCloseTo(0.3840, 3);
-
-    // 3C. Deterministic 33x17 (561-point) logo plane support raycast against nameplate flat face
     const supportCols = 33;
     const supportRows = 17;
     let supportedPoints = 0;
@@ -1617,27 +1620,40 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
         const ptWorld = new THREE.Vector3(localX, localY, 0).applyMatrix4(hudMesh.matrixWorld);
         planeSampleWorldPoints.push(ptWorld);
         raycaster.set(ptWorld, negZDir);
-        const hits = raycaster.intersectObject(mergedRingMesh, false);
+        const hits = raycaster.intersectObject(mergedAnodizedMesh, false);
         if (hits.length === 0 || !hits[0].face) {
           unsupportedPoints++;
-          continue;
+        } else {
+          const hitChamber = hits[0].point.clone().applyMatrix4(invChamber);
+          const hitNormalWorld = hits[0].face.normal.clone().transformDirection(mergedAnodizedMesh.matrixWorld);
+          const hitNormalChamber = hitNormalWorld.applyMatrix3(worldToChamberNormal).normalize();
+          const isFlatMainBarrel =
+            Math.abs(hitChamber.z - 0.3040) < 0.001 &&
+            hitNormalChamber.z > 0.999 &&
+            Math.abs(hits[0].distance - 0.0040) < 0.001;
+          if (isFlatMainBarrel) supportedPoints++;
+          else unsupportedPoints++;
         }
-        const hitChamber = hits[0].point.clone().applyMatrix4(invChamber);
-        const hitNormalWorld = hits[0].face.normal.clone().transformDirection(mergedRingMesh.matrixWorld);
-        const hitNormalChamber = hitNormalWorld.applyMatrix3(worldToChamberNormal).normalize();
-        const isFlatNameplate =
-          Math.abs(hitChamber.z - 0.4225) < 0.001 &&
-          hitNormalChamber.z > 0.999 &&
-          Math.abs(hits[0].distance - 0.0040) < 0.001;
-        if (isFlatNameplate) supportedPoints++;
-        else unsupportedPoints++;
       }
     }
     expect(planeSampleWorldPoints.length).toBe(561);
     expect(supportedPoints).toBe(561);
     expect(unsupportedPoints).toBe(0);
 
-    // 3D. Neighbor clearance checks on actual transformed scene geometry
+    // Exact 17x9 (153-point) raycast check: zero titanium bezel geometry overlaps the recessed logo plane footprint
+    let channelTitaniumHits = 0;
+    for (let r = 0; r < 9; r++) {
+      const localY = (r / 8 - 0.5) * hudGeoParams.height;
+      for (let c = 0; c < 17; c++) {
+        const localX = (c / 16 - 0.5) * hudGeoParams.width;
+        const probeFrontWorld = new THREE.Vector3(localX, localY, 0.14).applyMatrix4(hudMesh.matrixWorld);
+        raycaster.set(probeFrontWorld, negZDir);
+        if (raycaster.intersectObject(mergedTitaniumMesh, false).length > 0) channelTitaniumHits++;
+      }
+    }
+    expect(channelTitaniumHits).toBe(0);
+
+    // 3D. Crown bezel end concealment inside edge0-yoke-L/R & neighbor clearance checks on transformed scene geometry
     const yokeLTris = ringTris.filter(
       (tri) => tri.center.x < -0.735 && tri.center.x > -1.08 && tri.center.y > 0.78 && tri.center.y < 1.47 && tri.center.z > 0.20
     );
@@ -1663,39 +1679,61 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     const glassBox = computeBoxFromTris(extractChamberTriangles(glassMesh));
     const edge0TubeBox = computeBoxFromTris(extractChamberTriangles(edge0TubeMesh));
 
-    // AABB X clearances to flanking yokes >= 0.015 (and recessed behind yoke fronts)
-    expect(plateBox.min.x - yokeLBox.max.x).toBeGreaterThanOrEqual(0.015);
-    expect(yokeRBox.min.x - plateBox.max.x).toBeGreaterThanOrEqual(0.015);
-    expect(plateBox.max.z).toBeLessThan(yokeRBox.max.z - 0.05);
+    // Verify both C-shaped crown bezel ends (|x| = 0.836..0.884, y = 0.916..1.214, z = 0.236..0.384) terminate inside edge0-yoke-L/R
+    expect(yokeLBox.min.y).toBeLessThan(0.916);
+    expect(yokeLBox.max.y).toBeGreaterThan(1.214);
+    expect(yokeLBox.min.z).toBeLessThan(0.236);
+    expect(yokeLBox.max.z).toBeGreaterThan(0.384);
+    expect(yokeRBox.min.y).toBeLessThan(0.916);
+    expect(yokeRBox.max.y).toBeGreaterThan(1.214);
+    expect(yokeRBox.min.z).toBeLessThan(0.236);
+    expect(yokeRBox.max.z).toBeGreaterThan(0.384);
 
-    // Per-Y slice local side clearance between nameplate right edge and edge0-yoke-R inner edge >= 0.04
-    const maxAbsXAtY = (tris: ChamberTri[], yCenter: number, halfBand: number, pickMin: boolean): number => {
-      let best = pickMin ? Infinity : -Infinity;
-      for (const tri of tris) {
-        for (const p of [tri.a, tri.b, tri.c]) {
-          if (Math.abs(p.y - yCenter) <= halfBand) {
-            best = pickMin ? Math.min(best, p.x) : Math.max(best, p.x);
-          }
-        }
-      }
-      return best;
-    };
-    let minYokeSliceClearance = Infinity;
+    const posXDir = new THREE.Vector3(1, 0, 0).transformDirection(chamberRoot.matrixWorld).normalize();
+    const negXDir = new THREE.Vector3(-1, 0, 0).transformDirection(chamberRoot.matrixWorld).normalize();
     for (let s = 0; s <= 12; s++) {
-      const ySlice = 0.88 + (s / 12) * (1.32 - 0.88);
-      const plateMaxX = maxAbsXAtY(nameplateTris, ySlice, 0.025, false);
-      const yokeMinX = maxAbsXAtY(yokeRTris, ySlice, 0.025, true);
-      if (Number.isFinite(plateMaxX) && Number.isFinite(yokeMinX)) {
-        minYokeSliceClearance = Math.min(minYokeSliceClearance, yokeMinX - plateMaxX);
-      }
-    }
-    expect(minYokeSliceClearance).toBeGreaterThanOrEqual(0.04);
+      const ySlice = 0.92 + (s / 12) * (1.21 - 0.92);
+      // Right yoke inner and outer walls at bezel front z = 0.38
+      const rInnerOrigin = new THREE.Vector3(0, ySlice, 0.38).applyMatrix4(chamberRoot.matrixWorld);
+      raycaster.set(rInnerOrigin, posXDir);
+      const rInnerHits = raycaster.intersectObject(mergedRingMesh, false);
+      expect(rInnerHits.length, `yokeR inner hit at y=${ySlice.toFixed(2)}`).toBeGreaterThan(0);
+      const yokeRInnerX = rInnerHits[0].point.clone().applyMatrix4(invChamber).x;
+      expect(yokeRInnerX).toBeLessThan(0.78);
 
-    // Clearances to copper straps, glassWindow, clip-1/2, edge0-tube, and upper arc-trench-0 bridge
-    expect(strapRBox.min.x - plateBox.max.x).toBeGreaterThan(0.10);
-    expect(plateBox.min.y - glassBox.max.y).toBeGreaterThanOrEqual(0.015);
-    expect(clipRBox.min.x - plateBox.max.x).toBeGreaterThan(0.35);
-    expect(plateBox.min.z - edge0TubeBox.max.z).toBeGreaterThan(0.001);
+      const rOuterOrigin = new THREE.Vector3(1.4, ySlice, 0.38).applyMatrix4(chamberRoot.matrixWorld);
+      raycaster.set(rOuterOrigin, negXDir);
+      const rOuterHits = raycaster.intersectObject(mergedRingMesh, false);
+      expect(rOuterHits.length, `yokeR outer hit at y=${ySlice.toFixed(2)}`).toBeGreaterThan(0);
+      const yokeROuterX = rOuterHits[0].point.clone().applyMatrix4(invChamber).x;
+      expect(yokeROuterX).toBeGreaterThan(1.02);
+
+      // Left yoke inner and outer walls at bezel front z = 0.38
+      const lInnerOrigin = new THREE.Vector3(0, ySlice, 0.38).applyMatrix4(chamberRoot.matrixWorld);
+      raycaster.set(lInnerOrigin, negXDir);
+      const lInnerHits = raycaster.intersectObject(mergedRingMesh, false);
+      expect(lInnerHits.length, `yokeL inner hit at y=${ySlice.toFixed(2)}`).toBeGreaterThan(0);
+      const yokeLInnerX = lInnerHits[0].point.clone().applyMatrix4(invChamber).x;
+      expect(yokeLInnerX).toBeGreaterThan(-0.78);
+
+      const lOuterOrigin = new THREE.Vector3(-1.4, ySlice, 0.38).applyMatrix4(chamberRoot.matrixWorld);
+      raycaster.set(lOuterOrigin, posXDir);
+      const lOuterHits = raycaster.intersectObject(mergedRingMesh, false);
+      expect(lOuterHits.length, `yokeL outer hit at y=${ySlice.toFixed(2)}`).toBeGreaterThan(0);
+      const yokeLOuterX = lOuterHits[0].point.clone().applyMatrix4(invChamber).x;
+      expect(yokeLOuterX).toBeLessThan(-1.02);
+    }
+
+    // Logo plane clearances to flanking yokes, copper straps, glassWindow, clip-1/2, edge0-tube, plasma, and arc-trench-0
+    expect(planeMinX - yokeLBox.max.x).toBeGreaterThanOrEqual(0.15);
+    expect(yokeRBox.min.x - planeMaxX).toBeGreaterThanOrEqual(0.15);
+    expect(hudChamberPos.z).toBeLessThan(yokeRBox.max.z - 0.15);
+    expect(strapRBox.min.x - planeMaxX).toBeGreaterThanOrEqual(0.25);
+    expect(planeMinY - glassBox.max.y).toBeGreaterThanOrEqual(0.04);
+    expect(clipRBox.min.x - planeMaxX).toBeGreaterThanOrEqual(0.55);
+    expect(0.3040 - edge0TubeBox.max.z).toBeGreaterThan(0.001);
+    expect(hudChamberPos.z - edge0TubeBox.max.z).toBeGreaterThan(0.005);
+    expect(planeMinY).toBeGreaterThan(0.78);
 
     let upperTrenchMinY = Infinity;
     scene.traverse((obj) => {
@@ -1709,9 +1747,10 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
         }
       }
     });
-    expect(upperTrenchMinY - plateBox.max.y).toBeGreaterThan(0.50);
+    expect(upperTrenchMinY - planeMaxY).toBeGreaterThanOrEqual(0.65);
 
     // 3E. Camera occlusion check from DEFAULT_REACTOR_CAMERA across all 561 plane samples & visible glyph corners
+    // Verified both in default root transform and under the runtime 1280x720 computeReactorViewportTransform()
     const opaqueOccluders: THREE.Mesh[] = [];
     scene.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh) || obj === hudMesh || !obj.visible) return;
@@ -1730,31 +1769,75 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       new THREE.Vector3(glyphLocalLeft, glyphLocalTop, 0),
       new THREE.Vector3(glyphLocalRight, glyphLocalTop, 0),
     ];
-    const visibilityTestTargets = [
-      ...planeSampleWorldPoints,
-      ...visibleGlyphLocalCorners.map((pt) => pt.clone().applyMatrix4(hudMesh.matrixWorld)),
-    ];
-    let occludedCount = 0;
-    const rayDir = new THREE.Vector3();
-    for (const targetPt of visibilityTestTargets) {
-      rayDir.subVectors(targetPt, camOrigin);
-      const targetDist = rayDir.length();
-      rayDir.divideScalar(targetDist);
-      raycaster.set(camOrigin, rayDir);
-      raycaster.far = targetDist - 1e-4;
-      const hits = raycaster.intersectObjects(opaqueOccluders, false);
-      if (hits.length > 0) occludedCount++;
-    }
-    raycaster.far = Infinity;
-    expect(occludedCount).toBe(0);
+    const checkCameraOcclusions = (cols: number, rows: number): number => {
+      const occluderBoxes = opaqueOccluders.map((mesh) => {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        return {
+          mesh,
+          box: mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld),
+        };
+      });
+      const targets: THREE.Vector3[] = [];
+      for (let r = 0; r < rows; r++) {
+        const v = r / (rows - 1);
+        const localY = (v - 0.5) * hudGeoParams.height;
+        for (let c = 0; c < cols; c++) {
+          const u = c / (cols - 1);
+          const localX = (u - 0.5) * hudGeoParams.width;
+          targets.push(new THREE.Vector3(localX, localY, 0).applyMatrix4(hudMesh.matrixWorld));
+        }
+      }
+      for (const corner of visibleGlyphLocalCorners) {
+        targets.push(corner.clone().applyMatrix4(hudMesh.matrixWorld));
+      }
+      let occluded = 0;
+      const rayDir = new THREE.Vector3();
+      for (const targetPt of targets) {
+        rayDir.subVectors(targetPt, camOrigin);
+        const targetDist = rayDir.length();
+        rayDir.divideScalar(targetDist);
+        raycaster.set(camOrigin, rayDir);
+        raycaster.far = targetDist - 1e-4;
+        let hitFound = false;
+        for (const { mesh, box } of occluderBoxes) {
+          if (!raycaster.ray.intersectsBox(box)) continue;
+          if (raycaster.intersectObject(mesh, false).length > 0) {
+            hitFound = true;
+            break;
+          }
+        }
+        if (hitFound) occluded++;
+      }
+      raycaster.far = Infinity;
+      return occluded;
+    };
 
-    // 3F. Physical glyph scale vs ARC-091 (0.7927 x 0.1440) and real screen-space projection via computeReactorViewportTransform()
+    expect(checkCameraOcclusions(supportCols, supportRows)).toBe(0);
+
+    const tf720Vis = computeReactorViewportTransform({
+      winW: 1280,
+      winH: 720,
+      camZ: DEFAULT_REACTOR_CAMERA.position[2],
+      fov: DEFAULT_REACTOR_CAMERA.fov,
+      aspect: 1280 / 720,
+      centerProp: { x: 640, y: 720 * 0.47 },
+      scaleProp: 1.0,
+    });
+    const savedReactorPos = geometry.reactorGroup.position.clone();
+    const savedReactorScale = geometry.reactorGroup.scale.clone();
+    geometry.reactorGroup.position.set(tf720Vis.x, tf720Vis.y, 0);
+    geometry.reactorGroup.scale.setScalar(tf720Vis.scale);
+    scene.updateMatrixWorld(true);
+    expect(checkCameraOcclusions(11, 5)).toBe(0);
+    geometry.reactorGroup.position.copy(savedReactorPos);
+    geometry.reactorGroup.scale.copy(savedReactorScale);
+    scene.updateMatrixWorld(true);
+
+    // 3F. Physical glyph scale and real screen-space projection via computeReactorViewportTransform()
     const visiblePhysicalWidth = glyphLocalRight - glyphLocalLeft;
     const visiblePhysicalHeight = glyphLocalTop - glyphLocalBottom;
-    const arc091PhysicalWidth = 0.7927;
-    const arc091PhysicalHeight = 0.1440;
-    expect(visiblePhysicalWidth / arc091PhysicalWidth).toBeGreaterThanOrEqual(1.30);
-    expect(visiblePhysicalHeight / arc091PhysicalHeight).toBeGreaterThanOrEqual(2.0);
+    expect(visiblePhysicalWidth).toBeCloseTo(0.9572, 2);
+    expect(visiblePhysicalHeight).toBeCloseTo(0.2847, 2);
 
     const projectVisibleGlyphPixels = (winW: number, winH: number) => {
       const projCam = new THREE.PerspectiveCamera(DEFAULT_REACTOR_CAMERA.fov, winW / winH, 0.5, 500);
@@ -1801,15 +1884,23 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     const proj720 = projectVisibleGlyphPixels(1280, 720);
     expect(proj720.scale).toBeCloseTo(1.10, 2);
     expect(proj720.heightPx).toBeGreaterThanOrEqual(12.0);
-    expect(proj720.heightPx).toBeGreaterThan(14.0);
-    expect(proj720.heightPx).toBeLessThan(15.5);
-    expect(proj720.widthPx).toBeGreaterThan(46.0);
+    expect(proj720.heightPx).toBeLessThanOrEqual(14.0);
+    expect(proj720.widthPx).toBeGreaterThan(42.0);
+    expect(proj720.widthPx).toBeLessThan(45.5);
 
     const proj1080 = projectVisibleGlyphPixels(1920, 1080);
     expect(proj1080.scale).toBeCloseTo(1.10, 2);
-    expect(proj1080.heightPx).toBeGreaterThan(21.0);
-    expect(proj1080.heightPx).toBeLessThan(23.0);
-    expect(proj1080.widthPx).toBeGreaterThan(70.0);
+    expect(proj1080.heightPx).toBeGreaterThan(18.5);
+    expect(proj1080.heightPx).toBeLessThan(20.5);
+    expect(proj1080.widthPx).toBeGreaterThan(63.0);
+    expect(proj1080.widthPx).toBeLessThan(67.5);
+
+    const proj800 = projectVisibleGlyphPixels(1280, 800);
+    expect(proj800.scale).toBeCloseTo(1.10, 2);
+    expect(proj800.heightPx).toBeGreaterThan(13.5);
+    expect(proj800.heightPx).toBeLessThan(15.5);
+    expect(proj800.widthPx).toBeGreaterThan(46.5);
+    expect(proj800.widthPx).toBeLessThan(50.5);
 
     let activeState = 'idle';
     let activePower = 1.0;

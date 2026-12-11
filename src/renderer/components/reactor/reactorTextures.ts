@@ -610,8 +610,8 @@ export function createTriangularReticleTexture(size = 512): THREE.CanvasTexture 
 }
 
 /**
- * Creates a horizontal 16:5 laser-engraved A.R.C. technical wordmark texture for the
- * integrated machined gunmetal crown nameplate (1024x320 by default, 2048x640 at 2x, 100% transparent backdrop).
+ * Creates a horizontal 16:5 laser-engraved A.R.C. technical wordmark texture seated directly
+ * in the recessed anodized upper crown channel (1024x320 by default, 2048x640 at 2x, 100% transparent backdrop).
  */
 export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
   const height = Math.round((size * 5) / 16);
@@ -632,14 +632,14 @@ export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
   if (ctx) {
     const scale = size / 1024;
     const cx = size / 2;
-    const cy = 172 * scale;
+    const cy = 170 * scale;
 
     ctx.clearRect(0, 0, size, height);
 
-    const h = 98 * scale;
+    const h = 100 * scale;
     const w = 84 * scale;
 
-    // Horizontal centered positions for A . R . C . on 1024x320 (16:5) canvas (ARC-092 Rev 2)
+    // Horizontal centered positions for A . R . C . on 1024x320 (16:5) canvas (ARC-093 recessed crown engraving)
     const glyphs = [
       { char: 'A', x: cx - 324 * scale, y: cy },
       { char: 'R', x: cx - 22 * scale, y: cy },
@@ -708,17 +708,17 @@ export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
     ctx.lineJoin = 'miter';
     ctx.miterLimit = 6;
 
-    // Layer 1: Dark recessed engraved groove (-3.2px vertical offset)
-    ctx.strokeStyle = 'rgba(4, 6, 9, 0.96)';
-    strokeWordmarkLayer(-3.2 * scale, 36.0 * scale, 12.3 * scale);
+    // Layer 1: Dark recessed engraved groove (-2.8px vertical offset)
+    ctx.strokeStyle = 'rgba(4, 6, 9, 0.94)';
+    strokeWordmarkLayer(-2.8 * scale, 32.0 * scale, 11.2 * scale);
 
-    // Layer 2: Restrained lower bevel catchlight (+2.8px vertical offset)
-    ctx.strokeStyle = 'rgba(226, 232, 242, 0.72)';
-    strokeWordmarkLayer(2.8 * scale, 22.5 * scale, 9.0 * scale);
+    // Layer 2: Restrained lower-edge catchlight (+2.4px vertical offset)
+    ctx.strokeStyle = 'rgba(196, 204, 216, 0.52)';
+    strokeWordmarkLayer(2.4 * scale, 20.0 * scale, 8.2 * scale);
 
-    // Layer 3: Machined matte steel face (centered)
-    ctx.strokeStyle = 'rgba(206, 214, 226, 0.96)';
-    strokeWordmarkLayer(0, 25.5 * scale, 9.9 * scale);
+    // Layer 3: Etched steel face (centered)
+    ctx.strokeStyle = 'rgba(168, 178, 192, 0.88)';
+    strokeWordmarkLayer(0, 23.0 * scale, 9.0 * scale);
 
     ctx.restore();
   }
