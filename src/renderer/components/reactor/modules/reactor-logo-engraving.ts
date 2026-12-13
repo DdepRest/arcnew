@@ -11,8 +11,9 @@ export interface EngravingScratch {
   readonly depthScene: number; readonly ampH: number; readonly rScratch: number;
 }
 
-export const ARC_LOGO_PLANE_WIDTH = 1.16, ARC_LOGO_PLANE_HEIGHT = 0.3625, ARC_LOGO_GROOVE_DEPTH = 0.0030;
-export const ARC_LOGO_BASE_NORMAL_SCALE = 0.48, ARC_LOGO_BEVEL_TEXELS_BASE = 12.0, ARC_LOGO_PRNG_SEED = 0x5A3C91E7;
+// ARC_LOGO_GROOVE_DEPTH controls simulated height-field/Normal Map relief amplitude only (ARC-093 geometry unchanged)
+export const ARC_LOGO_PLANE_WIDTH = 1.16, ARC_LOGO_PLANE_HEIGHT = 0.3625, ARC_LOGO_GROOVE_DEPTH = 0.0036;
+export const ARC_LOGO_BASE_NORMAL_SCALE = 0.56, ARC_LOGO_BEVEL_TEXELS_BASE = 9.5, ARC_LOGO_PRNG_SEED = 0x5A3C91E7;
 const GROOVE_HALF_STROKE_BASE = 3.5, GROOVE_Y_OFFSET_BASE = -3.5, CATCHLIGHT_Y_OFFSET_BASE = 3.0, GROOVE_MITER_LIMIT = 4;
 
 const makeDot = (x: number): readonly Pt2[] => [
@@ -207,13 +208,13 @@ export function generateArcLogoScratches(scale = 1): EngravingScratch[] {
       const cx = (minX + 0.12 * elW + 0.76 * elW * uCx) * scale, cy = (minY + 0.12 * elH + 0.76 * elH * uCy) * scale;
       const rad = ((uFam < 0.70 ? -12 + 22 * uAng : uFam < 0.85 ? 18 + 24 * uAng : -38 + 18 * uAng) * Math.PI) / 180;
       const tx = Math.cos(rad), ty = Math.sin(rad);
-      const length = (isDot ? (tier === 1 ? 26 + 18 * uLen : 16 + 12 * uLen) : (tier === 1 ? 65 + 100 * uLen : 30 + 55 * uLen)) * scale;
-      const width = (isDot ? (tier === 1 ? 3.2 + 1.6 * uWid : 1.8 + 1.0 * uWid) : (tier === 1 ? 5.0 + 3.5 * uWid : 2.0 + 1.5 * uWid)) * scale;
-      const depthScene = tier === 1 ? 0.00055 + 0.00025 * uDep : 0.00025 + 0.00020 * uDep;
+      const length = (isDot ? (tier === 1 ? 28 + 18 * uLen : 18 + 12 * uLen) : (tier === 1 ? 85 + 100 * uLen : 45 + 55 * uLen)) * scale;
+      const width = (isDot ? (tier === 1 ? 6.0 + 2.5 * uWid : 3.8 + 1.8 * uWid) : (tier === 1 ? 10.0 + 5.0 * uWid : 5.5 + 3.0 * uWid)) * scale;
+      const depthScene = tier === 1 ? 0.00105 + 0.00045 * uDep : 0.00050 + 0.00030 * uDep;
       scratches.push({
         index: scratches.length, elementId: el.id, tier, x0: cx - 0.5 * length * tx, y0: cy - 0.5 * length * ty,
         x1: cx + 0.5 * length * tx, y1: cy + 0.5 * length * ty, length, tx, ty, width, hw: 0.5 * width,
-        depthScene, ampH: depthScene / ARC_LOGO_GROOVE_DEPTH, rScratch: (tier === 1 ? 0.34 : 0.36) - 0.04 * uDep,
+        depthScene, ampH: depthScene / ARC_LOGO_GROOVE_DEPTH, rScratch: (tier === 1 ? 0.28 : 0.31) - 0.04 * uDep,
       });
     }
   }
@@ -261,26 +262,31 @@ function rasterizeAlbedoToRgba(elements: readonly VectorGlyphElement[], scratche
   ctx.save(); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.miterLimit = GROOVE_MITER_LIMIT;
   ctx.fillStyle = 'rgba(4, 6, 9, 0.94)'; ctx.strokeStyle = 'rgba(4, 6, 9, 0.94)'; ctx.lineWidth = 7.0 * scale;
   for (const el of elements) { traceCompound(ctx, el.contours, scale, GROOVE_Y_OFFSET_BASE * scale); ctx.fill('evenodd'); ctx.stroke(); }
-  ctx.fillStyle = 'rgba(182, 191, 204, 0.38)';
+  ctx.fillStyle = 'rgba(214, 222, 234, 0.62)';
   for (const el of elements) { traceCompound(ctx, el.contours, scale, CATCHLIGHT_Y_OFFSET_BASE * scale); ctx.fill('evenodd'); }
   const faceGrad = ctx.createLinearGradient(0, 42 * scale, 0, 282 * scale);
-  faceGrad.addColorStop(0.0, 'rgba(142, 152, 166, 0.88)'); faceGrad.addColorStop(0.52, 'rgba(166, 176, 190, 0.88)'); faceGrad.addColorStop(1.0, 'rgba(148, 158, 172, 0.88)');
+  faceGrad.addColorStop(0.0, 'rgba(164, 174, 188, 0.92)'); faceGrad.addColorStop(0.38, 'rgba(202, 211, 222, 0.92)');
+  faceGrad.addColorStop(0.72, 'rgba(182, 192, 206, 0.92)'); faceGrad.addColorStop(1.0, 'rgba(194, 203, 216, 0.92)');
   ctx.fillStyle = faceGrad;
   for (const el of elements) { traceCompound(ctx, el.contours, scale, 0); ctx.fill('evenodd'); }
   ctx.restore();
-  // Layer 4 (ARC-095): Brushed grain & 32 deterministic scratches strictly clipped to Layer 3 faces
+  // Layer 4 (ARC-096): Dual-scale brushed grain (11 macro + 34 micro) & 32 scratches (64 strokes) strictly inside evenodd clip
   ctx.save(); ctx.beginPath();
   for (const el of elements) for (const c of el.contours) { ctx.moveTo(c[0][0] * scale, c[0][1] * scale); for (let i = 1; i < c.length; i++) ctx.lineTo(c[i][0] * scale, c[i][1] * scale); ctx.closePath(); }
   ctx.clip('evenodd'); ctx.lineCap = 'butt';
-  for (let row = 44; row <= 280; row += 5) {
-    ctx.strokeStyle = row % 10 === 4 ? 'rgba(182, 190, 202, 0.08)' : 'rgba(42, 48, 56, 0.09)'; ctx.lineWidth = 1.2 * scale;
-    ctx.beginPath(); ctx.moveTo(92 * scale, (row - 6) * scale); ctx.lineTo(932 * scale, (row + 12) * scale); ctx.stroke();
-  }
+  const strokeSeg = (x0: number, y0: number, x1: number, y1: number, style: string, lw: number) => {
+    ctx.strokeStyle = style; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  };
+  const strokeBrush = (y0: number, y1: number, step: number, lw: number, hi: string, lo: string) => {
+    for (let r = y0, k = 0; r <= y1; r += step, k++) strokeSeg(92 * scale, (r - 6) * scale, 932 * scale, (r + 12) * scale, k % 2 === 0 ? hi : lo, lw * scale);
+  };
+  strokeBrush(46, 278, 22, 7.5, 'rgba(218, 226, 236, 0.14)', 'rgba(34, 42, 52, 0.16)');
+  strokeBrush(44, 280, 7, 1.6, 'rgba(214, 222, 234, 0.07)', 'rgba(38, 46, 56, 0.08)');
   for (const sc of scratches) {
-    ctx.strokeStyle = sc.tier === 1 ? 'rgba(26, 32, 40, 0.34)' : 'rgba(28, 34, 42, 0.26)'; ctx.lineWidth = sc.width * 0.55;
-    ctx.beginPath(); ctx.moveTo(sc.x0, sc.y0); ctx.lineTo(sc.x1, sc.y1); ctx.stroke();
-    ctx.strokeStyle = sc.tier === 1 ? 'rgba(188, 196, 208, 0.22)' : 'rgba(186, 194, 206, 0.16)'; ctx.lineWidth = sc.width * 0.32;
-    ctx.beginPath(); ctx.moveTo(sc.x0 - sc.ty * 1.1 * scale, sc.y0 + sc.tx * 1.1 * scale); ctx.lineTo(sc.x1 - sc.ty * 1.1 * scale, sc.y1 + sc.tx * 1.1 * scale); ctx.stroke();
+    const t1 = sc.tier === 1, off = sc.width * (t1 ? 0.48 : 0.44);
+    strokeSeg(sc.x0, sc.y0, sc.x1, sc.y1, t1 ? 'rgba(18, 24, 32, 0.50)' : 'rgba(24, 30, 38, 0.34)', sc.width * (t1 ? 0.62 : 0.58));
+    strokeSeg(sc.x0 - sc.ty * off, sc.y0 + sc.tx * off, sc.x1 - sc.ty * off, sc.y1 + sc.tx * off, t1 ? 'rgba(220, 228, 238, 0.36)' : 'rgba(210, 218, 230, 0.22)', sc.width * (t1 ? 0.42 : 0.38));
   }
   ctx.restore();
   const imgData = ctx.getImageData(0, 0, width, height), rgba = new Uint8Array(width * height * 4);
@@ -347,9 +353,10 @@ export function buildArcCenterLogoPbrMaps(size = 1024, elementsOverride?: readon
         const idx = row + x, uCov = unionCov[idx], fCov = faceCov[idx], cCov = catchCov[idx], oIdx = idx * 4;
         if (uCov <= 0) { roughData[oIdx] = roughData[oIdx + 1] = roughData[oIdx + 2] = 166; roughData[oIdx + 3] = 255; continue; }
         const bx = (x + 0.5) / scale, bxRot = bx * cosA + by * sinA, byRot = -bx * sinA + by * cosA;
-        const grainWave = 0.50 * Math.sin(byRot * 3.10 + 0.06 * bxRot + 0.7) + 0.32 * Math.sin(byRot * 5.25 - 0.04 * bxRot + 2.1) + 0.18 * Math.sin(byRot * 2.15 + 0.09 * bxRot + 4.3);
+        const macroBrush = 0.62 * Math.sin(byRot * 0.19 + 0.015 * bxRot + 0.5) + 0.38 * Math.sin(byRot * 0.28 - 0.012 * bxRot + 1.9);
+        const microGrain = 0.60 * Math.sin(byRot * 1.15 + 0.04 * bxRot + 0.7) + 0.40 * Math.sin(byRot * 1.85 - 0.03 * bxRot + 2.1);
         const etchWave = 0.60 * Math.sin(byRot * 0.065 + 0.012 * bxRot + 1.2) + 0.40 * Math.cos(bxRot * 0.022 - 0.035 * byRot + 0.4);
-        const t = clamp(sdUnion[idx] / bevelPx, 0, 1), hBase = 1.0 - t * t * (3.0 - 2.0 * t), rFace = 0.47 + 0.03 * grainWave + 0.02 * etchWave;
+        const t = clamp(sdUnion[idx] / bevelPx, 0, 1), hBase = 1.0 - t * t * (3.0 - 2.0 * t), rFace = 0.39 + 0.045 * macroBrush + 0.025 * microGrain + 0.02 * etchWave;
         let dHScratches = 0, scratchMask = 0, bestW = 0, rScratch = rFace;
         if (fCov > 0) {
           const localScratches = ownerEl[idx] >= 0 ? scratchesByEl[ownerEl[idx]] : scratches, px = x + 0.5, py = y + 0.5;
@@ -363,12 +370,12 @@ export function buildArcCenterLogoPbrMaps(size = 1024, elementsOverride?: readon
             if (w > bestW) { bestW = w; scratchMask = w; rScratch = sc.rScratch; }
           }
         }
-        heightField[idx] = clamp(hBase + fCov * smoothstepRange(0.35, 0.90, t) * (dHScratches + 0.030 * grainWave), -0.30, 1.0);
-        const rGroove = 0.81 + 0.03 * etchWave, rBevel = 0.38 + 0.02 * etchWave, bevelBand = clamp(4 * t * (1 - t), 0, 1);
+        heightField[idx] = clamp(hBase + fCov * smoothstepRange(0.22, 0.68, t) * (dHScratches + 0.042 * macroBrush + 0.018 * microGrain), -0.50, 1.0);
+        const rGroove = 0.82 + 0.03 * etchWave, rBevel = 0.30 + 0.02 * etchWave, bevelBand = clamp(4 * t * (1 - t), 0, 1);
         let r = lerp(lerp(0.65, rGroove, uCov), rFace, fCov);
         r = lerp(r, rBevel, clamp(Math.max(cCov * (1 - fCov), fCov * bevelBand * 0.65), 0, 1));
         r = lerp(r, rScratch, clamp(fCov * scratchMask, 0, 1));
-        const rByte = Math.round(clamp(r, 0.30, 0.84) * 255);
+        const rByte = Math.round(clamp(r, 0.24, 0.85) * 255);
         roughData[oIdx] = roughData[oIdx + 1] = roughData[oIdx + 2] = rByte; roughData[oIdx + 3] = 255;
       }
     }
@@ -376,9 +383,7 @@ export function buildArcCenterLogoPbrMaps(size = 1024, elementsOverride?: readon
     roughness = configureLogoDataTexture(new THREE.DataTexture(roughData, width, height, THREE.RGBAFormat, THREE.UnsignedByteType), THREE.NoColorSpace);
     return { albedo, normal, roughness };
   } catch (err) {
-    try { albedo?.dispose(); } catch {}
-    try { normal?.dispose(); } catch {}
-    try { roughness?.dispose(); } catch {}
+    [albedo, normal, roughness].forEach((tex) => { try { tex?.dispose(); } catch {} });
     throw err;
   }
 }
@@ -387,8 +392,8 @@ export function createArcCenterLogoMaterial(maps: ArcCenterLogoPbrMaps): THREE.M
   return new THREE.MeshStandardMaterial({
     map: maps.albedo, normalMap: maps.normal, roughnessMap: maps.roughness,
     normalScale: new THREE.Vector2(ARC_LOGO_BASE_NORMAL_SCALE, ARC_LOGO_BASE_NORMAL_SCALE),
-    color: 0xffffff, transparent: true, opacity: 0.82, blending: THREE.NormalBlending,
-    side: THREE.DoubleSide, depthWrite: false, roughness: 1.0, metalness: 0.60, envMapIntensity: 0.64,
+    color: 0xffffff, transparent: true, opacity: 0.90, blending: THREE.NormalBlending,
+    side: THREE.DoubleSide, depthWrite: false, roughness: 1.0, metalness: 0.46, envMapIntensity: 0.82,
     emissive: 0x000000, emissiveIntensity: 0.0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
 }

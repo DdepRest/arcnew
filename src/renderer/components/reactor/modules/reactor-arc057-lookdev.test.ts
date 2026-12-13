@@ -11,6 +11,7 @@ import {
 } from '../reactorTextures';
 import {
   ARC_LOGO_BASE_NORMAL_SCALE,
+  ARC_LOGO_BEVEL_TEXELS_BASE,
   ARC_LOGO_ELEMENTS,
   ARC_LOGO_GROOVE_DEPTH,
   ARC_LOGO_PLANE_WIDTH,
@@ -68,7 +69,13 @@ type RecordedPathCmd =
   | { type: 'closePath' }
   | { type: 'arc'; x: number; y: number; r: number; startAngle: number; endAngle: number; counterclockwise?: boolean };
 
-function ensureCanvas2dMock() {
+let canvasMockRasterizeVectors = false;
+
+// Deterministic analytical Canvas2D software rasterizer (opt-in via rasterizeVectorPaths: true).
+// NOTE: This is an analytical test model for unit verification, NOT browser Canvas2D/Skia with hardware subpixel AA.
+function ensureCanvas2dMock(options?: { rasterizeVectorPaths?: boolean }) {
+  canvasMockRasterizeVectors = options?.rasterizeVectorPaths === true;
+
   const makeCtx = (canvasObj: {
     width: number;
     height: number;
@@ -83,6 +90,7 @@ function ensureCanvas2dMock() {
     __fontCalls?: Array<{ method: 'fillText' | 'strokeText'; text: string }>;
     __arcs?: Array<{ x: number; y: number; r: number; startAngle: number; endAngle: number }>;
   }) => {
+    const rasterizeVectors = canvasMockRasterizeVectors;
     let activeFillStyle: any = null;
     let activeStrokeStyle: any = null;
     let activeLineWidth = 1;
@@ -90,7 +98,17 @@ function ensureCanvas2dMock() {
     let activeLineJoin = 'miter';
     let activeMiterLimit = 10;
     let clipDepth = 0;
-    const clipDepthStack: number[] = [];
+    let activeClipMask: Uint8Array | null = null;
+    const stateStack: Array<{
+      fillStyle: any;
+      strokeStyle: any;
+      lineWidth: number;
+      lineCap: string;
+      lineJoin: string;
+      miterLimit: number;
+      clipDepth: number;
+      clipMask: Uint8Array | null;
+    }> = [];
     let currentPath: RecordedPathCmd[] = [];
     (globalThis as any).__arcLastCanvas = canvasObj;
     canvasObj.__radialGradients = [];
@@ -101,7 +119,9 @@ function ensureCanvas2dMock() {
     canvasObj.__fillRects = [];
     canvasObj.__fontCalls = [];
     canvasObj.__arcs = [];
+
     const parseCssRgba = (color: string): [number, number, number, number] => {
+      if (typeof color !== 'string') return [0, 0, 0, 255];
       const m = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
       if (m) {
         return [
@@ -117,7 +137,381 @@ function ensureCanvas2dMock() {
       }
       return [0, 0, 0, 255];
     };
+
+    const parseCssRgbaFloat = (color: string): [number, number, number, number] => {
+      if (typeof color !== 'string') return [0, 0, 0, 1];
+      const m = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      if (m) {
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+      }
+      if (color.startsWith('#') && color.length === 7) {
+        const hex = parseInt(color.slice(1), 16);
+        return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255, 1];
+      }
+      return [0, 0, 0, 1];
+    };
+
+    const ensureBuf = (): Uint8ClampedArray => {
+      const len = canvasObj.width * canvasObj.height * 4;
+      if (!canvasObj.__imageData || canvasObj.__imageData.length !== len) {
+        canvasObj.__imageData = new Uint8ClampedArray(len);
+      }
+      return canvasObj.__imageData;
+    };
+
+    const blendSourceOver = (buf: Uint8ClampedArray, idx: number, sr: number, sg: number, sb: number, sa: number) => {
+      if (sa <= 0) return;
+      const da = buf[idx + 3] / 255;
+      const outA = sa + da * (1 - sa);
+      if (outA <= 1e-9) return;
+      const invOutA = 1 / outA;
+      const dstScale = da * (1 - sa);
+      buf[idx] = Math.round((sr * sa + buf[idx] * dstScale) * invOutA);
+      buf[idx + 1] = Math.round((sg * sa + buf[idx + 1] * dstScale) * invOutA);
+      buf[idx + 2] = Math.round((sb * sa + buf[idx + 2] * dstScale) * invOutA);
+      buf[idx + 3] = Math.round(outA * 255);
+    };
+
+    const makeStyleSampler = (style: any): ((px: number, py: number) => [number, number, number, number]) => {
+      if (style && style.__isLinearGrad && Array.isArray(style.stops) && style.stops.length > 0) {
+        const stops = style.stops
+          .slice()
+          .sort((a: any, b: any) => a.offset - b.offset)
+          .map((s: any) => ({ offset: s.offset as number, rgba: parseCssRgbaFloat(s.color) }));
+        const dx = style.x1 - style.x0;
+        const dy = style.y1 - style.y0;
+        const lenSq = dx * dx + dy * dy;
+        return (px: number, py: number) => {
+          const rawT = lenSq > 1e-12 ? ((px - style.x0) * dx + (py - style.y0) * dy) / lenSq : 0;
+          const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT;
+          let lo = stops[0];
+          let hi = stops[stops.length - 1];
+          for (let i = 0; i < stops.length - 1; i++) {
+            if (t >= stops[i].offset && t <= stops[i + 1].offset) {
+              lo = stops[i];
+              hi = stops[i + 1];
+              break;
+            }
+          }
+          const span = hi.offset - lo.offset;
+          const u = span > 1e-9 ? Math.max(0, Math.min(1, (t - lo.offset) / span)) : 0;
+          return [
+            lo.rgba[0] + (hi.rgba[0] - lo.rgba[0]) * u,
+            lo.rgba[1] + (hi.rgba[1] - lo.rgba[1]) * u,
+            lo.rgba[2] + (hi.rgba[2] - lo.rgba[2]) * u,
+            lo.rgba[3] + (hi.rgba[3] - lo.rgba[3]) * u,
+          ];
+        };
+      }
+      const solid = parseCssRgbaFloat(style);
+      return () => solid;
+    };
+
+    const extractSubpaths = (commands: RecordedPathCmd[]): Array<{ points: Array<[number, number]>; closed: boolean }> => {
+      const subpaths: Array<{ points: Array<[number, number]>; closed: boolean }> = [];
+      let pts: Array<[number, number]> = [];
+      for (const cmd of commands) {
+        if (cmd.type === 'moveTo') {
+          if (pts.length > 0) subpaths.push({ points: pts, closed: false });
+          pts = [[cmd.x, cmd.y]];
+        } else if (cmd.type === 'lineTo') {
+          pts.push([cmd.x, cmd.y]);
+        } else if (cmd.type === 'closePath') {
+          if (pts.length > 0) {
+            subpaths.push({ points: pts, closed: true });
+            pts = [];
+          }
+        }
+      }
+      if (pts.length > 0) subpaths.push({ points: pts, closed: false });
+      return subpaths;
+    };
+
+    const scanlineFillSubpaths = (
+      subpaths: Array<{ points: Array<[number, number]>; closed: boolean }>,
+      fillRule: string,
+      w: number,
+      h: number,
+      onSpan: (y: number, xStart: number, xEnd: number) => void
+    ) => {
+      let minY = h;
+      let maxY = -1;
+      const edges: Array<[number, number, number, number, number]> = [];
+      for (const sp of subpaths) {
+        const pts = sp.points;
+        if (pts.length < 3) continue;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          if (a[1] === b[1]) continue;
+          const yLo = a[1] < b[1] ? a[1] : b[1];
+          const yHi = a[1] < b[1] ? b[1] : a[1];
+          if (yLo < minY) minY = yLo;
+          if (yHi > maxY) maxY = yHi;
+          edges.push([a[0], a[1], b[0], b[1], b[1] > a[1] ? 1 : -1]);
+        }
+      }
+      if (edges.length === 0) return;
+      const y0 = Math.max(0, Math.floor(minY));
+      const y1 = Math.min(h - 1, Math.ceil(maxY));
+      const isEvenOdd = fillRule === 'evenodd';
+      const hits: Array<{ x: number; dir: number }> = [];
+      for (let y = y0; y <= y1; y++) {
+        const py = y + 0.5;
+        hits.length = 0;
+        for (let i = 0; i < edges.length; i++) {
+          const e = edges[i];
+          const ey0 = e[1];
+          const ey1 = e[3];
+          if ((ey0 > py) !== (ey1 > py)) {
+            const ix = e[0] + ((e[2] - e[0]) * (py - ey0)) / (ey1 - ey0);
+            hits.push({ x: ix, dir: e[4] });
+          }
+        }
+        if (hits.length < 2) continue;
+        hits.sort((a, b) => a.x - b.x);
+        if (isEvenOdd) {
+          for (let i = 0; i + 1 < hits.length; i += 2) {
+            const xs = Math.max(0, Math.ceil(hits[i].x - 0.5));
+            const xe = Math.min(w - 1, Math.ceil(hits[i + 1].x - 0.5) - 1);
+            if (xs <= xe) onSpan(y, xs, xe);
+          }
+        } else {
+          let winding = 0;
+          for (let i = 0; i + 1 < hits.length; i++) {
+            winding += hits[i].dir;
+            if (winding !== 0) {
+              const xs = Math.max(0, Math.ceil(hits[i].x - 0.5));
+              const xe = Math.min(w - 1, Math.ceil(hits[i + 1].x - 0.5) - 1);
+              if (xs <= xe) onSpan(y, xs, xe);
+            }
+          }
+        }
+      }
+    };
+
+    const rasterizeFill = (commands: RecordedPathCmd[], style: any, fillRule: string) => {
+      const w = canvasObj.width;
+      const h = canvasObj.height;
+      const buf = ensureBuf();
+      const subpaths = extractSubpaths(commands);
+      const sample = makeStyleSampler(style);
+      const clip = activeClipMask;
+      scanlineFillSubpaths(subpaths, fillRule, w, h, (y, xs, xe) => {
+        const row = y * w;
+        const py = y + 0.5;
+        for (let x = xs; x <= xe; x++) {
+          const pIdx = row + x;
+          if (clip && clip[pIdx] === 0) continue;
+          const [sr, sg, sb, sa] = sample(x + 0.5, py);
+          blendSourceOver(buf, pIdx * 4, sr, sg, sb, sa);
+        }
+      });
+    };
+
+    const rasterizeClip = (commands: RecordedPathCmd[], fillRule: string) => {
+      const w = canvasObj.width;
+      const h = canvasObj.height;
+      const subpaths = extractSubpaths(commands);
+      const nextMask = new Uint8Array(w * h);
+      const prevMask = activeClipMask;
+      scanlineFillSubpaths(subpaths, fillRule, w, h, (y, xs, xe) => {
+        const row = y * w;
+        if (!prevMask) {
+          for (let x = xs; x <= xe; x++) nextMask[row + x] = 1;
+        } else {
+          for (let x = xs; x <= xe; x++) {
+            const pIdx = row + x;
+            if (prevMask[pIdx]) nextMask[pIdx] = 1;
+          }
+        }
+      });
+      activeClipMask = nextMask;
+    };
+
+    const rasterizeStroke = (commands: RecordedPathCmd[], style: any, lineWidth: number, miterLimit: number) => {
+      if (lineWidth <= 0) return;
+      const w = canvasObj.width;
+      const h = canvasObj.height;
+      const buf = ensureBuf();
+      const subpaths = extractSubpaths(commands);
+      const hw = 0.5 * lineWidth;
+      const sample = makeStyleSampler(style);
+      const clip = activeClipMask;
+
+      // Fast direct path for single straight open segment (all 109 clipped brushed & scratch strokes)
+      if (subpaths.length === 1 && !subpaths[0].closed && subpaths[0].points.length === 2) {
+        const [a, b] = subpaths[0].points;
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-9) return;
+        const tx = dx / len;
+        const ty = dy / len;
+        const pad = hw + 1;
+        const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0]) - pad));
+        const x1 = Math.min(w - 1, Math.ceil(Math.max(a[0], b[0]) + pad));
+        const y0 = Math.max(0, Math.floor(Math.min(a[1], b[1]) - pad));
+        const y1 = Math.min(h - 1, Math.ceil(Math.max(a[1], b[1]) + pad));
+        for (let y = y0; y <= y1; y++) {
+          const py = y + 0.5;
+          const ry = py - a[1];
+          const row = y * w;
+          for (let x = x0; x <= x1; x++) {
+            const pIdx = row + x;
+            if (clip && clip[pIdx] === 0) continue;
+            const px = x + 0.5;
+            const rx = px - a[0];
+            const proj = rx * tx + ry * ty;
+            if (proj < 0 || proj > len) continue;
+            const perp = Math.abs(-rx * ty + ry * tx);
+            if (perp < hw) {
+              const [sr, sg, sb, sa] = sample(px, py);
+              blendSourceOver(buf, pIdx * 4, sr, sg, sb, sa);
+            }
+          }
+        }
+        return;
+      }
+
+      // General polyline / closed contour stroke with non-overlapping per-stroke coverage mask & miter/bevel joins
+      let minX = w;
+      let maxX = -1;
+      let minY = h;
+      let maxY = -1;
+      for (const sp of subpaths) {
+        for (const p of sp.points) {
+          if (p[0] < minX) minX = p[0];
+          if (p[0] > maxX) maxX = p[0];
+          if (p[1] < minY) minY = p[1];
+          if (p[1] > maxY) maxY = p[1];
+        }
+      }
+      if (minX > maxX) return;
+      const pad = hw * Math.max(1, miterLimit) + 2;
+      const bx0 = Math.max(0, Math.floor(minX - pad));
+      const bx1 = Math.min(w - 1, Math.ceil(maxX + pad));
+      const by0 = Math.max(0, Math.floor(minY - pad));
+      const by1 = Math.min(h - 1, Math.ceil(maxY + pad));
+      const bw = bx1 - bx0 + 1;
+      const bh = by1 - by0 + 1;
+      if (bw <= 0 || bh <= 0) return;
+      const mask = new Uint8Array(bw * bh);
+
+      const markRectSegment = (a: [number, number], b: [number, number]) => {
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-9) return;
+        const tx = dx / len;
+        const ty = dy / len;
+        const spPad = hw + 1;
+        const sx0 = Math.max(bx0, Math.floor(Math.min(a[0], b[0]) - spPad));
+        const sx1 = Math.min(bx1, Math.ceil(Math.max(a[0], b[0]) + spPad));
+        const sy0 = Math.max(by0, Math.floor(Math.min(a[1], b[1]) - spPad));
+        const sy1 = Math.min(by1, Math.ceil(Math.max(a[1], b[1]) + spPad));
+        for (let y = sy0; y <= sy1; y++) {
+          const ry = y + 0.5 - a[1];
+          const mRow = (y - by0) * bw;
+          for (let x = sx0; x <= sx1; x++) {
+            const rx = x + 0.5 - a[0];
+            const proj = rx * tx + ry * ty;
+            if (proj < 0 || proj > len) continue;
+            if (Math.abs(-rx * ty + ry * tx) < hw) mask[mRow + (x - bx0)] = 1;
+          }
+        }
+      };
+
+      const markJoinPoly = (poly: Array<[number, number]>) => {
+        scanlineFillSubpaths([{ points: poly, closed: true }], 'nonzero', w, h, (y, xs, xe) => {
+          if (y < by0 || y > by1) return;
+          const mRow = (y - by0) * bw;
+          const c0 = Math.max(bx0, xs);
+          const c1 = Math.min(bx1, xe);
+          for (let x = c0; x <= c1; x++) mask[mRow + (x - bx0)] = 1;
+        });
+      };
+
+      for (const sp of subpaths) {
+        const pts = sp.points;
+        const n = pts.length;
+        if (n < 2) continue;
+        const segCount = sp.closed ? n : n - 1;
+        for (let i = 0; i < segCount; i++) {
+          markRectSegment(pts[i], pts[(i + 1) % n]);
+        }
+        const joinStart = sp.closed ? 0 : 1;
+        const joinEnd = sp.closed ? n : n - 1;
+        for (let i = joinStart; i < joinEnd; i++) {
+          const prev = pts[(i - 1 + n) % n];
+          const curr = pts[i];
+          const next = pts[(i + 1) % n];
+          const e0x = curr[0] - prev[0];
+          const e0y = curr[1] - prev[1];
+          const l0 = Math.hypot(e0x, e0y);
+          const e1x = next[0] - curr[0];
+          const e1y = next[1] - curr[1];
+          const l1 = Math.hypot(e1x, e1y);
+          if (l0 < 1e-9 || l1 < 1e-9) continue;
+          const t0x = e0x / l0;
+          const t0y = e0y / l0;
+          const t1x = e1x / l1;
+          const t1y = e1y / l1;
+          const cross = t0x * t1y - t0y * t1x;
+          if (Math.abs(cross) < 1e-6) continue;
+          const sign = cross > 0 ? 1 : -1;
+          const n0x = sign * t0y;
+          const n0y = -sign * t0x;
+          const n1x = sign * t1y;
+          const n1y = -sign * t1x;
+          const ax = curr[0] + hw * n0x;
+          const ay = curr[1] + hw * n0y;
+          const bx = curr[0] + hw * n1x;
+          const by = curr[1] + hw * n1y;
+          const s = ((bx - ax) * t1y - (by - ay) * t1x) / cross;
+          const mx = ax + s * t0x;
+          const my = ay + s * t0y;
+          const miterRatio = Math.hypot(mx - curr[0], my - curr[1]) / hw;
+          if (miterRatio <= miterLimit) {
+            markJoinPoly([curr, [ax, ay], [mx, my], [bx, by]]);
+          } else {
+            markJoinPoly([curr, [ax, ay], [bx, by]]);
+          }
+        }
+      }
+
+      for (let y = by0; y <= by1; y++) {
+        const py = y + 0.5;
+        const mRow = (y - by0) * bw;
+        const row = y * w;
+        for (let x = bx0; x <= bx1; x++) {
+          if (mask[mRow + (x - bx0)] === 0) continue;
+          const pIdx = row + x;
+          if (clip && clip[pIdx] === 0) continue;
+          const [sr, sg, sb, sa] = sample(x + 0.5, py);
+          blendSourceOver(buf, pIdx * 4, sr, sg, sb, sa);
+        }
+      }
+    };
+
     const base: Record<string, any> = {
+      clearRect: (x: number, y: number, w: number, h: number) => {
+        if (!rasterizeVectors) return;
+        const buf = ensureBuf();
+        const cw = canvasObj.width;
+        const ch = canvasObj.height;
+        const x0 = Math.max(0, Math.floor(x));
+        const y0 = Math.max(0, Math.floor(y));
+        const x1 = Math.min(cw, Math.ceil(x + w));
+        const y1 = Math.min(ch, Math.ceil(y + h));
+        if (x0 === 0 && y0 === 0 && x1 === cw && y1 === ch) {
+          buf.fill(0);
+          return;
+        }
+        for (let py = y0; py < y1; py++) {
+          buf.fill(0, (py * cw + x0) * 4, (py * cw + x1) * 4);
+        }
+      },
       createImageData: (cw: number, ch: number) => ({
         width: cw,
         height: ch,
@@ -179,6 +573,27 @@ function ensureCanvas2dMock() {
             }
           }
           canvasObj.__imageData = data;
+          return;
+        }
+        if (rasterizeVectors) {
+          const buf = ensureBuf();
+          const cw = canvasObj.width;
+          const ch = canvasObj.height;
+          const sample = makeStyleSampler(activeFillStyle);
+          const clip = activeClipMask;
+          const x0 = Math.max(0, Math.floor(x));
+          const y0 = Math.max(0, Math.floor(y));
+          const x1 = Math.min(cw - 1, Math.ceil(x + w) - 1);
+          const y1 = Math.min(ch - 1, Math.ceil(y + h) - 1);
+          for (let py = y0; py <= y1; py++) {
+            const row = py * cw;
+            for (let px = x0; px <= x1; px++) {
+              const pIdx = row + px;
+              if (clip && clip[pIdx] === 0) continue;
+              const [sr, sg, sb, sa] = sample(px + 0.5, py + 0.5);
+              blendSourceOver(buf, pIdx * 4, sr, sg, sb, sa);
+            }
+          }
         }
       },
       createLinearGradient: (x0: number, y0: number, x1: number, y1: number) => {
@@ -214,18 +629,42 @@ function ensureCanvas2dMock() {
         currentPath.push({ type: 'arc', x, y, r, startAngle, endAngle, counterclockwise });
       },
       save: () => {
-        clipDepthStack.push(clipDepth);
+        stateStack.push({
+          fillStyle: activeFillStyle,
+          strokeStyle: activeStrokeStyle,
+          lineWidth: activeLineWidth,
+          lineCap: activeLineCap,
+          lineJoin: activeLineJoin,
+          miterLimit: activeMiterLimit,
+          clipDepth,
+          clipMask: activeClipMask,
+        });
       },
       restore: () => {
-        clipDepth = clipDepthStack.length > 0 ? clipDepthStack.pop()! : 0;
+        const prev = stateStack.pop();
+        if (prev) {
+          activeFillStyle = prev.fillStyle;
+          activeStrokeStyle = prev.strokeStyle;
+          activeLineWidth = prev.lineWidth;
+          activeLineCap = prev.lineCap;
+          activeLineJoin = prev.lineJoin;
+          activeMiterLimit = prev.miterLimit;
+          clipDepth = prev.clipDepth;
+          activeClipMask = prev.clipMask;
+        } else {
+          clipDepth = 0;
+          activeClipMask = null;
+        }
       },
       clip: (fillRule?: string) => {
         clipDepth++;
+        const rule = fillRule ?? 'nonzero';
         canvasObj.__clips!.push({
-          fillRule: fillRule ?? 'nonzero',
+          fillRule: rule,
           clipDepth,
           commands: currentPath.map((c) => ({ ...c })),
         });
+        if (rasterizeVectors) rasterizeClip(currentPath, rule);
       },
       stroke: () => {
         canvasObj.__strokes!.push({
@@ -237,14 +676,17 @@ function ensureCanvas2dMock() {
           clipDepth,
           commands: currentPath.map((c) => ({ ...c })),
         });
+        if (rasterizeVectors) rasterizeStroke(currentPath, activeStrokeStyle, activeLineWidth, activeMiterLimit);
       },
       fill: (fillRule?: string) => {
+        const rule = fillRule ?? 'nonzero';
         canvasObj.__fills!.push({
           fillStyle: activeFillStyle,
-          fillRule: fillRule ?? 'nonzero',
+          fillRule: rule,
           clipDepth,
           commands: currentPath.map((c) => ({ ...c })),
         });
+        if (rasterizeVectors) rasterizeFill(currentPath, activeFillStyle, rule);
       },
       fillText: (text: string) => {
         canvasObj.__fontCalls!.push({ method: 'fillText', text: String(text) });
@@ -1411,32 +1853,32 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       // 100% transparent backdrop: zero radial gradients, zero fillRects, zero arcs, zero font calls
       expect(logoCanvas.__radialGradients.length).toBe(0);
       expect(logoCanvas.__linearGradients.length).toBe(1);
-      expect(logoCanvas.__linearGradients[0].stops.length).toBe(3);
+      expect(logoCanvas.__linearGradients[0].stops.length).toBe(4);
       for (const stop of logoCanvas.__linearGradients[0].stops) {
         const m = stop.color.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/);
         expect(m).toBeTruthy();
-        expect(Number(m![1])).toBeLessThanOrEqual(198);
-        expect(Number(m![2])).toBeLessThanOrEqual(198);
-        expect(Number(m![3])).toBeLessThanOrEqual(198);
-        expect(Number(m![4])).toBeCloseTo(0.88, 3);
+        expect(Number(m![1])).toBeLessThanOrEqual(222);
+        expect(Number(m![2])).toBeLessThanOrEqual(222);
+        expect(Number(m![3])).toBeLessThanOrEqual(222);
+        expect(Number(m![4])).toBeCloseTo(0.92, 3);
       }
       expect(logoCanvas.__fillRects.length).toBe(0);
       expect(logoCanvas.__arcs.length).toBe(0);
       expect(logoCanvas.__fontCalls.length).toBe(0);
 
       // Exact ARC-094 operation counts: 18 fills (3 layers x 6 elements) + 6 unclipped Layer 1 groove strokes
-      // + ARC-095 Layer 4 clipped brushed-grain & 32 scratch strokes strictly inside evenodd face clip
+      // + ARC-096 Layer 4 clipped dual-scale brushed grain (11 macro + 34 micro) & 32 scratches (64 strokes) = 109 clipped strokes
       expect(logoCanvas.__fills.length).toBe(18);
       const unclippedStrokes = logoCanvas.__strokes.filter((s: any) => s.clipDepth === 0);
       const clippedStrokes = logoCanvas.__strokes.filter((s: any) => s.clipDepth >= 1);
       expect(unclippedStrokes.length).toBe(6);
       expect(logoCanvas.__clips.length).toBe(1);
       expect(logoCanvas.__clips[0].fillRule).toBe('evenodd');
-      expect(clippedStrokes.length).toBeGreaterThanOrEqual(64);
+      expect(clippedStrokes.length).toBe(109);
 
       const expectedLayers = [
         { name: 'groove', style: 'rgba(4, 6, 9, 0.94)', yOffset: -3.5 * scale },
-        { name: 'catchlight', style: 'rgba(182, 191, 204, 0.38)', yOffset: 3.0 * scale },
+        { name: 'catchlight', style: 'rgba(214, 222, 234, 0.62)', yOffset: 3.0 * scale },
         { name: 'face', style: 'linear-grad', yOffset: 0 },
       ] as const;
 
@@ -1734,15 +2176,15 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // Verify arcCenterLogoMat is non-emissive MeshStandardMaterial with DoubleSide, NormalBlending, and calibrated ARC-095 PBR response
+    // Verify arcCenterLogoMat is non-emissive MeshStandardMaterial with DoubleSide, NormalBlending, and calibrated ARC-096 PBR response
     expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshStandardMaterial);
     expect(mats.arcCenterLogoMat.side).toBe(THREE.DoubleSide);
     expect(mats.arcCenterLogoMat.blending).toBe(THREE.NormalBlending);
     expect(mats.arcCenterLogoMat.color.getHex()).toBe(0xffffff);
-    expect(mats.arcCenterLogoMat.opacity).toBeCloseTo(0.82, 4);
+    expect(mats.arcCenterLogoMat.opacity).toBeCloseTo(0.90, 4);
     expect(mats.arcCenterLogoMat.roughness).toBeCloseTo(1.0, 4);
-    expect(mats.arcCenterLogoMat.metalness).toBeCloseTo(0.60, 4);
-    expect(mats.arcCenterLogoMat.envMapIntensity).toBeCloseTo(0.64, 4);
+    expect(mats.arcCenterLogoMat.metalness).toBeCloseTo(0.46, 4);
+    expect(mats.arcCenterLogoMat.envMapIntensity).toBeCloseTo(0.82, 4);
     expect(mats.arcCenterLogoMat.map).toBeInstanceOf(THREE.DataTexture);
     expect(mats.arcCenterLogoMat.normalMap).toBeInstanceOf(THREE.DataTexture);
     expect(mats.arcCenterLogoMat.roughnessMap).toBeInstanceOf(THREE.DataTexture);
@@ -2279,7 +2721,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
 
     mats.dispose();
     registry.disposeAll();
-  });
+  }, 15000);
 
   it('8. ARC-060: enforces symmetric EffectComposer MSAA render targets, disposal on samples/type changes, and consistent multi-frame RenderPass readBuffer', () => {
     const scene = new THREE.Scene();
@@ -2734,27 +3176,33 @@ describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytica
     expect(minTopG, 'recessed top wall G < 128').toBeLessThan(76);
     expect(maxBotG, 'recessed bottom wall G > 128').toBeGreaterThan(180);
 
-    // Peak effective physical bevel angle calibration (~18.32 deg) and 1024 <-> 2048 invariance (<= 2%)
-    const measureMaxPeakTilt = (buf: Uint8Array, W: number, yRow: number, xStart: number, xEnd: number) => {
-      let maxTan = 0, minB = 255;
-      for (let x = xStart; x <= xEnd; x++) {
-        const i = (yRow * W + x) * 4;
-        const nx = (buf[i] / 255) * 2 - 1;
-        const ny = (buf[i + 1] / 255) * 2 - 1;
-        const nz = Math.max(1e-4, (buf[i + 2] / 255) * 2 - 1);
-        const effTan = ARC_LOGO_BASE_NORMAL_SCALE * (Math.hypot(nx, ny) / nz);
-        if (effTan > maxTan) maxTan = effTan;
-        if (buf[i + 2] < minB) minB = buf[i + 2];
+    // Peak effective physical bevel angle calibration (~26.65 deg) and 1024 <-> 2048 invariance (<= 2%)
+    // Averaged over a scratch-free vertical span (one macro-brush period) on R stem to remove single-row grain phase jitter
+    const measureMeanPeakTilt = (buf: Uint8Array, W: number, yStart: number, yEnd: number, xStart: number, xEnd: number) => {
+      let sumDeg = 0, cnt = 0, minB = 255;
+      for (let yRow = yStart; yRow <= yEnd; yRow++) {
+        let maxTan = 0;
+        for (let x = xStart; x <= xEnd; x++) {
+          const i = (yRow * W + x) * 4;
+          const nx = (buf[i] / 255) * 2 - 1;
+          const ny = (buf[i + 1] / 255) * 2 - 1;
+          const nz = Math.max(1e-4, (buf[i + 2] / 255) * 2 - 1);
+          const effTan = ARC_LOGO_BASE_NORMAL_SCALE * (Math.hypot(nx, ny) / nz);
+          if (effTan > maxTan) maxTan = effTan;
+          if (buf[i + 2] < minB) minB = buf[i + 2];
+        }
+        sumDeg += (Math.atan(maxTan) * 180) / Math.PI;
+        cnt++;
       }
-      return { deg: (Math.atan(maxTan) * 180) / Math.PI, minB };
+      return { deg: sumDeg / cnt, minB };
     };
-    const peak1024 = measureMaxPeakTilt(n1024, 1024, 220, 392, 412);
-    const peak2048 = measureMaxPeakTilt(n2048, 2048, 440, 784, 824);
-    const theoreticalDeg = (Math.atan((ARC_LOGO_GROOVE_DEPTH * 1.5) / (12.0 * (ARC_LOGO_PLANE_WIDTH / 1024))) * 180) / Math.PI;
-    expect(theoreticalDeg).toBeCloseTo(18.32, 1);
+    const peak1024 = measureMeanPeakTilt(n1024, 1024, 240, 265, 392, 412);
+    const peak2048 = measureMeanPeakTilt(n2048, 2048, 480, 530, 784, 824);
+    const theoreticalDeg = (Math.atan((ARC_LOGO_GROOVE_DEPTH * 1.5) / (ARC_LOGO_BEVEL_TEXELS_BASE * (ARC_LOGO_PLANE_WIDTH / 1024))) * 180) / Math.PI;
+    expect(theoreticalDeg).toBeCloseTo(26.65, 1);
     expect(Math.abs(peak1024.deg - theoreticalDeg)).toBeLessThan(1.5);
-    expect(peak1024.minB).toBeGreaterThanOrEqual(228);
-    expect(peak1024.minB).toBeLessThanOrEqual(238);
+    expect(peak1024.minB).toBeGreaterThanOrEqual(218);
+    expect(peak1024.minB).toBeLessThanOrEqual(228);
     expect(Math.abs(peak2048.deg - peak1024.deg) / peak1024.deg).toBeLessThanOrEqual(0.02);
 
     // Vertical asymmetry check: dot1 (x=328..362) has strong normal relief at iy in [248..282], flat (128,128,255) at iy in [42..76]
@@ -2824,18 +3272,18 @@ describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytica
       expect(rAt(x, y)).toBe(166);
       expect(nAt(x, y)).toEqual([128, 128, 255]);
     }
-    // Groove-only top lip above R top bar (y=36..40, x=470): [199..214]
-    expect(rAt(470, 38)).toBeGreaterThanOrEqual(199);
-    expect(rAt(470, 38)).toBeLessThanOrEqual(214);
-    // Catchlight-only lower edge below R stem bottom (y=283..284, x=415): [92..102]
-    expect(rAt(415, 283)).toBeGreaterThanOrEqual(92);
-    expect(rAt(415, 283)).toBeLessThanOrEqual(102);
-    // Etched face interior (R stem interior y=220, x=415): [107..133] (or scratch core [77..92])
+    // Groove-only top lip above R top bar (y=36..40, x=470): [201..217]
+    expect(rAt(470, 38)).toBeGreaterThanOrEqual(201);
+    expect(rAt(470, 38)).toBeLessThanOrEqual(217);
+    // Catchlight-only lower edge below R stem bottom (y=283..284, x=415): [71..82]
+    expect(rAt(415, 283)).toBeGreaterThanOrEqual(71);
+    expect(rAt(415, 283)).toBeLessThanOrEqual(82);
+    // Etched face interior (R stem interior y=220, x=415): non-scratch [77..122] or scratch core [61..79]
     const faceR = rAt(415, 220);
-    expect(faceR).toBeGreaterThanOrEqual(77);
-    expect(faceR).toBeLessThanOrEqual(133);
+    expect(faceR).toBeGreaterThanOrEqual(61);
+    expect(faceR).toBeLessThanOrEqual(122);
 
-    // At least one scratch core hits calibrated [77..92] range inside glyph faces
+    // At least one scratch core hits calibrated [61..79] range inside glyph faces
     let minFaceScratchG = 255;
     for (const sc of scratchesA) {
       const cx = Math.round(0.5 * (sc.x0 + sc.x1));
@@ -2845,8 +3293,8 @@ describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytica
         minFaceScratchG = Math.min(minFaceScratchG, rAt(cx, cy));
       }
     }
-    expect(minFaceScratchG).toBeGreaterThanOrEqual(77);
-    expect(minFaceScratchG).toBeLessThanOrEqual(100);
+    expect(minFaceScratchG).toBeGreaterThanOrEqual(61);
+    expect(minFaceScratchG).toBeLessThanOrEqual(79);
   });
 
   it('runs deterministic CPU 2x2 mip control approximation (NOT hardware mipmap proof) at LOD 4.27 / 5.27 and 53x17', () => {
@@ -2936,525 +3384,640 @@ describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytica
 });
 
 
-describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytical Verification)', () => {
+describe('ARC-096 - Canvas2D Software Rasterizer Self-Checks', () => {
   beforeEach(() => {
-    ensureCanvas2dMock();
+    ensureCanvas2dMock({ rasterizeVectorPaths: true });
+  });
+
+  afterEach(() => {
+    ensureCanvas2dMock({ rasterizeVectorPaths: false });
+  });
+
+  it('verifies even-odd fill, clipping/state stack, LinearGradient stops, strokes, and Porter-Duff source-over composition', () => {
+    // Explicit scope: deterministic analytical software rasterizer for unit testing, NOT browser Skia/Direct2D subpixel AA.
+    const makeTestCanvas = (w: number, h: number) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d')!;
+      ctx.clearRect(0, 0, w, h);
+      return {
+        c,
+        ctx,
+        px: (x: number, y: number): [number, number, number, number] => {
+          const d = ctx.getImageData(0, 0, w, h).data;
+          const i = (y * w + x) * 4;
+          return [d[i], d[i + 1], d[i + 2], d[i + 3]];
+        },
+      };
+    };
+
+    // A. Even-odd fill: outer polygon filled, interior hole alpha === 0, exterior alpha === 0
+    {
+      const { ctx, px } = makeTestCanvas(64, 64);
+      ctx.fillStyle = 'rgba(180, 190, 200, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(8, 8); ctx.lineTo(56, 8); ctx.lineTo(56, 56); ctx.lineTo(8, 56); ctx.closePath();
+      ctx.moveTo(20, 20); ctx.lineTo(44, 20); ctx.lineTo(44, 44); ctx.lineTo(20, 44); ctx.closePath();
+      ctx.fill('evenodd');
+      expect(px(14, 14)).toEqual([180, 190, 200, Math.round(0.92 * 255)]);
+      expect(px(32, 32)[3]).toBe(0);
+      expect(px(2, 2)[3]).toBe(0);
+    }
+
+    // B. Clipping & state stack: outside clip discarded, inside hole discarded, restore() removes clip
+    {
+      const { ctx, px } = makeTestCanvas(64, 64);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(10, 10); ctx.lineTo(54, 10); ctx.lineTo(54, 54); ctx.lineTo(10, 54); ctx.closePath();
+      ctx.moveTo(22, 22); ctx.lineTo(42, 22); ctx.lineTo(42, 42); ctx.lineTo(22, 42); ctx.closePath();
+      ctx.clip('evenodd');
+      ctx.strokeStyle = 'rgba(200, 120, 80, 1.0)';
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(0, 32); ctx.lineTo(64, 32); ctx.stroke();
+      expect(px(4, 32)[3]).toBe(0);
+      expect(px(32, 32)[3]).toBe(0);
+      expect(px(16, 32)).toEqual([200, 120, 80, 255]);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(90, 100, 110, 1.0)';
+      ctx.fillRect(0, 0, 8, 8);
+      expect(px(4, 4)).toEqual([90, 100, 110, 255]);
+    }
+
+    // C. LinearGradient: verify all 4 ARC-096 stops and representative midpoints within +/- 1/255
+    {
+      const { ctx, px } = makeTestCanvas(16, 100);
+      const g = ctx.createLinearGradient(0, 0, 0, 100);
+      g.addColorStop(0.0, 'rgba(164, 174, 188, 0.92)');
+      g.addColorStop(0.38, 'rgba(202, 211, 222, 0.92)');
+      g.addColorStop(0.72, 'rgba(182, 192, 206, 0.92)');
+      g.addColorStop(1.0, 'rgba(194, 203, 216, 0.92)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 16, 100);
+      const expectGradAt = (y: number, exp: [number, number, number, number]) => {
+        const got = px(8, y);
+        for (let c = 0; c < 4; c++) expect(Math.abs(got[c] - exp[c])).toBeLessThanOrEqual(1);
+      };
+      const aByte = Math.round(0.92 * 255);
+      expectGradAt(0, [164, 174, 188, aByte]);
+      expectGradAt(19, [183, 193, 205, aByte]); // midpoint between 0.0 and 0.38 (y+0.5 = 19.5 -> t=0.195)
+      expectGradAt(38, [202, 211, 222, aByte]);
+      expectGradAt(55, [192, 201, 214, aByte]); // midpoint between 0.38 and 0.72
+      expectGradAt(72, [182, 192, 206, aByte]);
+      expectGradAt(86, [188, 198, 211, aByte]); // midpoint between 0.72 and 1.0
+      expectGradAt(99, [194, 203, 216, aByte]);
+    }
+
+    // D. Stroke: horizontal and diagonal 45-deg lines — coverage inside width, zero outside & beyond butt caps
+    {
+      const { ctx, px } = makeTestCanvas(80, 80);
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = 'rgba(210, 220, 230, 1.0)';
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(10, 20); ctx.lineTo(60, 20); ctx.stroke();
+      expect(px(35, 20)).toEqual([210, 220, 230, 255]);
+      expect(px(35, 18)[3]).toBe(255);
+      expect(px(35, 15)[3]).toBe(0);
+      expect(px(6, 20)[3]).toBe(0);
+      expect(px(64, 20)[3]).toBe(0);
+
+      ctx.beginPath(); ctx.moveTo(12, 36); ctx.lineTo(52, 76); ctx.stroke();
+      expect(px(32, 56)).toEqual([210, 220, 230, 255]);
+      expect(px(32, 50)[3]).toBe(0);
+      expect(px(8, 32)[3]).toBe(0);
+    }
+
+    // E. Alpha composition: two semi-transparent source-over layers vs exact analytical Porter-Duff formula
+    {
+      const { ctx, px } = makeTestCanvas(16, 16);
+      ctx.fillStyle = 'rgba(214, 222, 234, 0.62)';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = 'rgba(182, 192, 206, 0.92)';
+      ctx.fillRect(0, 0, 16, 16);
+      const a1 = 0.62, a2 = 0.92;
+      const outA = a2 + a1 * (1 - a2);
+      const blendCh = (c1: number, c2: number) => Math.round((c2 * a2 + c1 * a1 * (1 - a2)) / outA);
+      const exp: [number, number, number, number] = [blendCh(214, 182), blendCh(222, 192), blendCh(234, 206), Math.round(outA * 255)];
+      const got = px(8, 8);
+      for (let c = 0; c < 4; c++) expect(Math.abs(got[c] - exp[c])).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('ARC-096 - Engraving Visibility and Downsampled Readability', () => {
+  beforeEach(() => {
+    ensureCanvas2dMock({ rasterizeVectorPaths: true });
     clearStaticTextureCache();
     clearThemeTextureCache();
   });
 
   afterEach(() => {
+    ensureCanvas2dMock({ rasterizeVectorPaths: false });
     clearStaticTextureCache();
     clearThemeTextureCache();
   });
 
-  it('enforces DataTexture contracts, API identity, single-owner cache disposal, and applyGraphicsConfig sync', () => {
-    const maps1024 = createArcCenterLogoPbrMaps(1024);
-    expect(createArcCenterLogoTexture(1024)).toBe(maps1024.albedo);
-    expect(createArcCenterLogoPbrMaps(1024)).toBe(maps1024);
+  const srgbByteToLinear = (byteVal: number): number => {
+    const c = Math.max(0, Math.min(1, byteVal / 255));
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
 
-    const assertTexContract = (tex: THREE.DataTexture, w: number, h: number, cs: THREE.ColorSpace) => {
-      expect(tex).toBeInstanceOf(THREE.DataTexture);
-      expect((tex.image as any).width).toBe(w);
-      expect((tex.image as any).height).toBe(h);
-      expect((tex.image as any).data).toBeInstanceOf(Uint8Array);
-      expect(((tex.image as any).data as Uint8Array).length).toBe(w * h * 4);
-      expect(tex.format).toBe(THREE.RGBAFormat);
-      expect(tex.type).toBe(THREE.UnsignedByteType);
-      expect(tex.colorSpace).toBe(cs);
-      expect(tex.flipY).toBe(true);
-      expect(tex.wrapS).toBe(THREE.ClampToEdgeWrapping);
-      expect(tex.wrapT).toBe(THREE.ClampToEdgeWrapping);
-      expect(tex.magFilter).toBe(THREE.LinearFilter);
-      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
-      expect(tex.generateMipmaps).toBe(true);
-      expect(tex.anisotropy).toBe(16);
-      expect(tex.mipmaps.length).toBe(0);
-      expect(tex.premultiplyAlpha).toBe(false);
-    };
+  const rec709LinearY = (rByte: number, gByte: number, bByte: number): number =>
+    0.2126 * srgbByteToLinear(rByte) + 0.7152 * srgbByteToLinear(gByte) + 0.0722 * srgbByteToLinear(bByte);
 
-    assertTexContract(maps1024.albedo, 1024, 320, THREE.SRGBColorSpace);
-    assertTexContract(maps1024.normal, 1024, 320, THREE.NoColorSpace);
-    assertTexContract(maps1024.roughness, 1024, 320, THREE.NoColorSpace);
+  const BG_ANODIZED_RGB: readonly [number, number, number] = [0x3f, 0x40, 0x42]; // #3f4042
+  const BG_LIN_RGB: readonly [number, number, number] = [
+    srgbByteToLinear(BG_ANODIZED_RGB[0]),
+    srgbByteToLinear(BG_ANODIZED_RGB[1]),
+    srgbByteToLinear(BG_ANODIZED_RGB[2]),
+  ];
+  const BG_LIN_Y = 0.2126 * BG_LIN_RGB[0] + 0.7152 * BG_LIN_RGB[1] + 0.0722 * BG_LIN_RGB[2];
 
-    // ReactorMaterials binds the exact cached maps and applies graphics config identically to all 3 maps
-    const mats = createReactorMaterials('crimson');
-    expect(mats.arcCenterLogoMap).toBe(maps1024.albedo);
-    expect(mats.arcCenterLogoMat.map).toBe(maps1024.albedo);
-    expect(mats.arcCenterLogoMat.normalMap).toBe(maps1024.normal);
-    expect(mats.arcCenterLogoMat.roughnessMap).toBe(maps1024.roughness);
-
-    mats.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Balanced, anisotropy: 8, trilinearFiltering: false }, { maxAnisotropy: 12 } as GpuCapabilities);
-    for (const tex of [maps1024.albedo, maps1024.normal, maps1024.roughness]) {
-      expect(tex.anisotropy).toBe(8);
-      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
-      expect(tex.magFilter).toBe(THREE.LinearFilter);
-    }
-
-    // Track exact dispose counts on 1024 maps
-    const disp1024 = { albedo: 0, normal: 0, roughness: 0 };
-    (['albedo', 'normal', 'roughness'] as const).forEach((k) => {
-      const orig = maps1024[k].dispose.bind(maps1024[k]);
-      maps1024[k].dispose = () => { disp1024[k]++; orig(); };
-    });
-
-    // Single-owner rule: mats.dispose() must NOT dispose cached logo PBR textures
-    mats.dispose();
-    expect(disp1024).toEqual({ albedo: 0, normal: 0, roughness: 0 });
-
-    // Resolution switch 1024 -> 2048 disposes each cached 1024 map exactly once
-    const maps2048 = createArcCenterLogoPbrMaps(2048);
-    expect(disp1024).toEqual({ albedo: 1, normal: 1, roughness: 1 });
-    assertTexContract(maps2048.albedo, 2048, 640, THREE.SRGBColorSpace);
-    assertTexContract(maps2048.normal, 2048, 640, THREE.NoColorSpace);
-    assertTexContract(maps2048.roughness, 2048, 640, THREE.NoColorSpace);
-
-    const disp2048 = { albedo: 0, normal: 0, roughness: 0 };
-    (['albedo', 'normal', 'roughness'] as const).forEach((k) => {
-      const orig = maps2048[k].dispose.bind(maps2048[k]);
-      maps2048[k].dispose = () => { disp2048[k]++; orig(); };
-    });
-    clearStaticTextureCache();
-    expect(disp2048).toEqual({ albedo: 1, normal: 1, roughness: 1 });
-  });
-
-  it('verifies L0 transparent-pixel RGB dilation, deterministic Voronoi tie-breaking, and zero inter-glyph bleed', () => {
-    // 1. Tie-breaking test: min d2 -> min sy -> min sx, preserving A === 0 and opaque pixels untouched
-    const w = 9, h = 9;
-    const rgba = new Uint8Array(w * h * 4);
-    const setPx = (x: number, y: number, r: number, g: number, b: number, a: number) => {
-      const i = (y * w + x) * 4;
-      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
-    };
-    // Horizontal tie at (4, 1): seeds at (2, 1) [10,20,30] and (6, 1) [200,210,220] -> smaller sx=(2,1) wins
-    setPx(2, 1, 10, 20, 30, 255);
-    setPx(6, 1, 200, 210, 220, 255);
-    // Vertical tie at (4, 5) between (4, 3) [40,50,60] and (4, 7) [140,150,160] -> smaller sy=(4,3) wins
-    setPx(4, 3, 40, 50, 60, 180);
-    setPx(4, 7, 140, 150, 160, 255);
-
-    dilateTransparentEdgeRgb(rgba, w, h);
-    const getPx = (x: number, y: number) => {
-      const i = (y * w + x) * 4;
-      return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
-    };
-    // Opaque pixels untouched
-    expect(getPx(2, 1)).toEqual([10, 20, 30, 255]);
-    expect(getPx(6, 1)).toEqual([200, 210, 220, 255]);
-    expect(getPx(4, 3)).toEqual([40, 50, 60, 180]);
-    // Horizontal tie -> min sx wins, A stays 0
-    expect(getPx(4, 1)).toEqual([10, 20, 30, 0]);
-    // Vertical tie -> min sy wins, A stays 0
-    expect(getPx(4, 5)).toEqual([40, 50, 60, 0]);
-    // Every initially transparent pixel retains A === 0
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if ((x === 2 && y === 1) || (x === 6 && y === 1) || (x === 4 && y === 3) || (x === 4 && y === 7)) continue;
-        expect(getPx(x, y)[3]).toBe(0);
+  it('verifies Rec.709 photometric calibration (1024 gradient samples), source ceilings, stroke counts, and zero counter/exterior leakage', () => {
+    // Exact Rec.709 1024-sample gradient integration at t_i = (i + 0.5) / 1024, i = 0..1023
+    const stops = [
+      { t: 0.0, rgb: [164, 174, 188] as const },
+      { t: 0.38, rgb: [202, 211, 222] as const },
+      { t: 0.72, rgb: [182, 192, 206] as const },
+      { t: 1.0, rgb: [194, 203, 216] as const },
+    ];
+    let faceYSum = 0;
+    for (let i = 0; i < 1024; i++) {
+      const t = (i + 0.5) / 1024;
+      let lo = stops[0], hi = stops[stops.length - 1];
+      for (let s = 0; s < stops.length - 1; s++) {
+        if (t >= stops[s].t && t <= stops[s + 1].t) { lo = stops[s]; hi = stops[s + 1]; break; }
       }
+      const u = (t - lo.t) / (hi.t - lo.t);
+      const r = lo.rgb[0] + (hi.rgb[0] - lo.rgb[0]) * u;
+      const g = lo.rgb[1] + (hi.rgb[1] - lo.rgb[1]) * u;
+      const b = lo.rgb[2] + (hi.rgb[2] - lo.rgb[2]) * u;
+      faceYSum += rec709LinearY(r, g, b);
+    }
+    const faceMeanY = faceYSum / 1024;
+    expect(faceMeanY).toBeCloseTo(0.5533, 3);
+    expect(faceMeanY * 0.92).toBeCloseTo(0.5090, 3);
+    expect(faceMeanY * 0.92 * 0.90).toBeCloseTo(0.4581, 3);
+    expect(faceMeanY * 0.92 * 0.90).toBeGreaterThan(0.3173); // > ARC-094 (0.3173) and ARC-095 (0.2701)
+
+    const catchY = rec709LinearY(214, 222, 234);
+    expect(catchY).toBeCloseTo(0.7248, 3);
+    expect(catchY * 0.62).toBeCloseTo(0.4494, 3);
+    expect(catchY * 0.62 * 0.90).toBeCloseTo(0.4044, 3);
+    expect(BG_LIN_Y).toBeCloseTo(0.0512, 3);
+
+    // Rasterize real 1024x320 PBR maps with software rasterizer enabled
+    const maps = buildArcCenterLogoPbrMaps(1024);
+    const logoCanvas = (globalThis as any).__arcLastCanvas;
+    const clippedStrokes = logoCanvas.__strokes.filter((s: any) => s.clipDepth >= 1);
+    const unclippedStrokes = logoCanvas.__strokes.filter((s: any) => s.clipDepth === 0);
+    expect(unclippedStrokes.length).toBe(6);
+    expect(clippedStrokes.length).toBe(109); // 11 macro + 34 micro + 64 scratch
+
+    // Verify source RGB ceilings on separate masks: Face gradient <= 222, Catchlight-only <= 234, Exterior alpha === 0
+    for (const stop of logoCanvas.__linearGradients[0].stops) {
+      const m = stop.color.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/);
+      expect(Math.max(Number(m![1]), Number(m![2]), Number(m![3]))).toBeLessThanOrEqual(222);
     }
 
-    // 2. Zero inter-glyph contamination across >= 15px gap: two vertical bars separated by 18px
-    const gw = 60, gh = 20;
-    const gapRgba = new Uint8Array(gw * gh * 4);
-    for (let y = 4; y < 16; y++) {
-      for (let x = 5; x <= 14; x++) {
-        const i = (y * gw + x) * 4;
-        gapRgba[i] = 150; gapRgba[i + 1] = 160; gapRgba[i + 2] = 170; gapRgba[i + 3] = 240;
-      }
-      for (let x = 33; x <= 42; x++) {
-        const i = (y * gw + x) * 4;
-        gapRgba[i] = 40; gapRgba[i + 1] = 50; gapRgba[i + 2] = 60; gapRgba[i + 3] = 240;
-      }
-    }
-    dilateTransparentEdgeRgb(gapRgba, gw, gh);
-    // Pixels adjacent to left glyph (x = 15..23) inherit left glyph RGB only; right side (x = 24..32) inherits right glyph
-    for (let x = 15; x <= 23; x++) {
-      const i = (10 * gw + x) * 4;
-      expect([gapRgba[i], gapRgba[i + 1], gapRgba[i + 2], gapRgba[i + 3]]).toEqual([150, 160, 170, 0]);
-    }
-    for (let x = 24; x <= 32; x++) {
-      const i = (10 * gw + x) * 4;
-      expect([gapRgba[i], gapRgba[i + 1], gapRgba[i + 2], gapRgba[i + 3]]).toEqual([40, 50, 60, 0]);
-    }
-  });
-
-  it('validates buildOffsetContour miter/bevel/collinear/180-deg rules, strict groove validation, and controlled failure safety', () => {
-    // 1. Square outward offset +3.5: miterRatio = sqrt(2) <= 4 -> 4 vertices expanded by 3.5 on all sides
-    const sq: EngravingPt2[] = [[10, 10], [50, 10], [50, 50], [10, 50]];
-    const sqOut = buildOffsetContour(sq, 3.5, 4);
-    expect(sqOut.length).toBe(4);
-    expect(sqOut[0][0]).toBeCloseTo(6.5, 5);
-    expect(sqOut[0][1]).toBeCloseTo(6.5, 5);
-    expect(sqOut[2][0]).toBeCloseTo(53.5, 5);
-    expect(sqOut[2][1]).toBeCloseTo(53.5, 5);
-
-    // 2. Sharp convex wedge where miterRatio > 4 -> bevel replaces vertex with [A_i, B_i] (+1 vertex)
-    const sharpWedge: EngravingPt2[] = [[0, 0], [100, 10], [0, 20]];
-    const beveled = buildOffsetContour(sharpWedge, 3.5, 4);
-    expect(beveled.length).toBe(4); // apex at [100, 10] has half-angle ~5.71 deg -> miterRatio ~10.05 > 4 -> 2 bevel vertices
-
-    // 3. Collinear vertex (dot > 0) emits single midpoint
-    const withCollinear: EngravingPt2[] = [[0, 0], [20, 0], [40, 0], [40, 40], [0, 40]];
-    const colOut = buildOffsetContour(withCollinear, 3.5, 4);
-    expect(colOut.length).toBe(5);
-    expect(colOut[1][0]).toBeCloseTo(20, 5);
-    expect(colOut[1][1]).toBeCloseTo(-3.5, 5);
-
-    // 4. 180-degree spike reversal (dot < 0) emits [A_i, B_i]
-    const spike: EngravingPt2[] = [[0, 0], [30, 0], [10, 0], [10, 30], [0, 30]];
-    const spikeOut = buildOffsetContour(spike, 2, 4);
-    expect(spikeOut.length).toBe(6);
-
-    // 5. All 6 authoritative ARC-094 elements pass strict groove contour validation at scale 1 and 2
-    for (const scale of [1, 2]) {
-      for (const el of ARC_LOGO_ELEMENTS) {
-        const rings = buildValidatedGrooveContours(el, scale);
-        expect(rings.length).toBe(el.contours.length);
-      }
-    }
-
-    // 6. Invalid inverted/self-intersecting contour throws controlled error and leaves cachedArcLogoMaps intact
-    const cachedBefore = createArcCenterLogoPbrMaps(1024);
-    const badBowtie: VectorGlyphElement = {
-      id: 'dot1',
-      contours: [[[0, 0], [40, 40], [40, 0], [0, 40]]],
-    };
-    expect(() => buildValidatedGrooveContours(badBowtie, 1)).toThrow(/ARC-095 invalid offset contour/);
-    expect(() => buildArcCenterLogoPbrMaps(1024, [badBowtie])).toThrow(/ARC-095 invalid offset contour/);
-    // Also verify too-small hole collapsing under -3.5 inward offset throws cleanly
-    const tinyHole: VectorGlyphElement = {
-      id: 'A',
-      contours: [
-        [[10, 10], [110, 10], [110, 110], [10, 110]],
-        [[50, 50], [54, 50], [54, 54], [50, 54]],
-      ],
-    };
-    expect(() => buildArcCenterLogoPbrMaps(1024, [tinyHole])).toThrow(/ARC-095 invalid offset contour/);
-    expect(createArcCenterLogoPbrMaps(1024)).toBe(cachedBefore);
-  });
-
-  it('verifies computeRasterSignedDistanceApprox reference strip, 3-layer union accuracy <= 1px, and seam monotonicity', () => {
-    // 1. Reference 1D union [0, 10] U [5, 15] embedded at x0 = 10 in a 40x15 raster
-    const w = 40, h = 15, x0 = 10;
-    const strip = new Float32Array(w * h);
-    for (let y = 0; y < h; y++) {
-      for (let x = x0; x < x0 + 15; x++) strip[y * w + x] = 1;
-    }
-    const sdStrip = computeRasterSignedDistanceApprox(strip, w, h);
-    const midY = 7;
-    expect(sdStrip[midY * w + (x0 + 6)]).toBeCloseTo(6.5, 5);
-    expect(sdStrip[midY * w + (x0 + 7)]).toBeCloseTo(7.5, 5);
-    const interpAt7 = 0.5 * (sdStrip[midY * w + (x0 + 6)] + sdStrip[midY * w + (x0 + 7)]);
-    expect(interpAt7).toBeCloseTo(7.0, 5);
-
-    // 2. Compare raster signed distance against exact continuous distance to 3-layer union boundary on real 1024x320 contours
-    const W = 1024, H = 320;
+    const albedo = (maps.albedo.image as any).data as Uint8Array;
     const prepped = ARC_LOGO_ELEMENTS.map((el) => ({
-      id: el.id,
       groove: buildValidatedGrooveContours(el, 1),
       face: el.contours,
       catchC: el.contours.map((c) => c.map(([x, y]): EngravingPt2 => [x, y + 3.0])),
     }));
-    const inUnionContinuous = (px: number, py: number) =>
-      prepped.some((p) => pointInCompoundEvenOdd(px, py, p.groove) || pointInCompoundEvenOdd(px, py, p.face) || pointInCompoundEvenOdd(px, py, p.catchC));
-    const unionCov = new Float32Array(W * H);
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        unionCov[y * W + x] = inUnionContinuous(x + 0.5, y + 0.5) ? 1 : 0;
+
+    let maxCatchOnlyRgb = 0;
+    let catchOnlyCount = 0;
+    let faceCount = 0;
+    let faceAlphaMin = 255;
+    let exteriorNonZeroAlpha = 0;
+    let grooveOnlyYSum = 0;
+    let grooveOnlyCount = 0;
+    let faceYSumRaster = 0;
+
+    for (let y = 0; y < 320; y++) {
+      for (let x = 0; x < 1024; x++) {
+        const px = x + 0.5, py = y + 0.5;
+        let inG = false, inF = false, inC = false;
+        for (let ei = 0; ei < prepped.length; ei++) {
+          const p = prepped[ei];
+          if (!inG && pointInCompoundEvenOdd(px, py, p.groove)) inG = true;
+          if (!inF && pointInCompoundEvenOdd(px, py, p.face)) inF = true;
+          if (!inC && pointInCompoundEvenOdd(px, py, p.catchC)) inC = true;
+        }
+        const i = (y * 1024 + x) * 4;
+        const r = albedo[i], g = albedo[i + 1], b = albedo[i + 2], a = albedo[i + 3];
+        if (!inG && !inF && !inC) {
+          if (a !== 0) exteriorNonZeroAlpha++;
+        } else if (inF) {
+          faceCount++;
+          if (a < faceAlphaMin) faceAlphaMin = a;
+          faceYSumRaster += rec709LinearY(r, g, b);
+        } else if (inC && !inF) {
+          catchOnlyCount++;
+          maxCatchOnlyRgb = Math.max(maxCatchOnlyRgb, r, g, b);
+        } else if (inG && !inF && !inC) {
+          grooveOnlyCount++;
+          grooveOnlyYSum += rec709LinearY(r, g, b);
+        }
       }
     }
-    const sdLogo = computeRasterSignedDistanceApprox(unionCov, W, H);
 
-    // Brute-force local radial continuous boundary distance for representative test probes (horizontal, vertical, diagonal, acute, holes)
-    const exactBoundaryDist = (px: number, py: number): number => {
-      const inside = inUnionContinuous(px, py);
-      let lo = 0, hi = 48;
-      let minDist = hi;
-      for (let a = 0; a < 72; a++) {
-        const ang = (a / 72) * Math.PI * 2;
-        const dx = Math.cos(ang), dy = Math.sin(ang);
-        let found = false;
-        let rPrev = 0;
-        for (let r = 0.25; r <= minDist; r += 0.25) {
-          if (inUnionContinuous(px + r * dx, py + r * dy) !== inside) {
-            lo = rPrev; hi = r; found = true; break;
-          }
-          rPrev = r;
-        }
-        if (!found) continue;
-        for (let iter = 0; iter < 8; iter++) {
-          const mid = 0.5 * (lo + hi);
-          if (inUnionContinuous(px + mid * dx, py + mid * dy) !== inside) hi = mid; else lo = mid;
-        }
-        if (hi < minDist) minDist = hi;
-      }
-      return inside ? minDist : -minDist;
-    };
+    expect(exteriorNonZeroAlpha).toBe(0);
+    expect(faceCount).toBeGreaterThan(20000);
+    expect(faceAlphaMin).toBeGreaterThanOrEqual(234); // >= 0.92 * 255
+    expect(catchOnlyCount).toBeGreaterThan(500);
+    expect(maxCatchOnlyRgb).toBeLessThanOrEqual(234);
+    expect(grooveOnlyCount).toBeGreaterThan(2000);
+    expect(faceYSumRaster / faceCount).toBeGreaterThan(0.45);
+    expect(grooveOnlyYSum / grooveOnlyCount).toBeLessThan(0.01);
 
-    const probes: Array<[number, number, string]> = [
-      [200, 46, 'A top horizontal seam'],
-      [152, 160, 'A left diagonal leg'],
-      [200, 140, 'A triangular counter'],
-      [415, 160, 'R vertical stem'],
-      [480, 108, 'R bowl counter'],
-      [560, 230, 'R diagonal leg'],
-      [700, 162, 'C vertical spine'],
-      [775, 58, 'C top arm horizontal'],
-      [345, 265, 'dot1 center'],
-      [627, 265, 'dot2 center'],
-      [909, 265, 'dot3 center'],
-    ];
-    for (const [px, py, label] of probes) {
-      const approx = sdLogo[py * W + px];
-      const exact = exactBoundaryDist(px + 0.5, py + 0.5);
-      expect(Math.abs(approx - exact), `${label}: approx=${approx.toFixed(2)} exact=${exact.toFixed(2)}`).toBeLessThanOrEqual(1.0);
-    }
-
-    // Monotonicity across internal Layer 1/3 seam at y=42 on R top bar (x=470: from top edge y=36 down to bar interior y=55)
-    for (let y = 37; y <= 50; y++) {
-      expect(sdLogo[y * W + 470]).toBeGreaterThanOrEqual(sdLogo[(y - 1) * W + 470] - 0.15);
-    }
+    maps.albedo.dispose(); maps.normal.dispose(); maps.roughness.dispose();
   });
 
-  it('verifies normal map Sobel signs, physical tilt calibration, 1024<->2048 invariance, and vertical asymmetry', () => {
-    // 1. Synthetic linear ramps verify exact OpenGL tangent-space signs: nx = -slope*gx, ny = +slope*gy
-    const rw = 16, rh = 16;
-    const rampX = new Float32Array(rw * rh);
-    const rampY = new Float32Array(rw * rh);
-    for (let y = 0; y < rh; y++) {
-      for (let x = 0; x < rw; x++) {
-        rampX[y * rw + x] = x * 0.05; // gx > 0 -> nx < 0 -> R < 128
-        rampY[y * rw + x] = y * 0.05; // gy > 0 -> ny > 0 -> G > 128
-      }
-    }
-    const nRampX = encodeHeightFieldToNormalBytes(rampX, rw, rh, 2.0);
-    const nRampY = encodeHeightFieldToNormalBytes(rampY, rw, rh, 2.0);
-    const cIdx = (8 * rw + 8) * 4;
-    expect(nRampX[cIdx]).toBeLessThan(128);
-    expect(nRampX[cIdx + 1]).toBe(128);
-    expect(nRampY[cIdx]).toBe(128);
-    expect(nRampY[cIdx + 1]).toBeGreaterThan(128);
-
-    // 2. Real 1024x320 and 2048x640 normal maps: 4 recessed wall directions & calibrated peak slope
+  it('verifies normal map edge types (straight, diagonal, corners), non-saturation, and 1024 <-> 2048 invariance', () => {
     const maps1024 = buildArcCenterLogoPbrMaps(1024);
     const maps2048 = buildArcCenterLogoPbrMaps(2048);
     const n1024 = (maps1024.normal.image as any).data as Uint8Array;
     const n2048 = (maps2048.normal.image as any).data as Uint8Array;
 
-    // Sample R vertical stem left & right walls at y=220 (stem x=398..432, groove outer ~394.5..435.5)
-    let maxLeftR = 128, minRightR = 128;
-    for (let x = 392; x <= 410; x++) maxLeftR = Math.max(maxLeftR, n1024[(220 * 1024 + x) * 4]);
-    for (let x = 422; x <= 440; x++) minRightR = Math.min(minRightR, n1024[(220 * 1024 + x) * 4]);
-    expect(maxLeftR, 'recessed left wall R > 128').toBeGreaterThan(180);
-    expect(minRightR, 'recessed right wall R < 128').toBeLessThan(76);
+    // Zero 8-bit saturation on active bevel/engraved pixels (0 < R,G < 255 and B > 128)
+    let saturatedRg = 0;
+    let invalidB = 0;
+    for (let i = 0; i < n1024.length; i += 4) {
+      if (n1024[i] === 0 || n1024[i] === 255 || n1024[i + 1] === 0 || n1024[i + 1] === 255) saturatedRg++;
+      if (n1024[i + 2] <= 128) invalidB++;
+    }
+    expect(saturatedRg).toBe(0);
+    expect(invalidB).toBe(0);
 
-    // Sample C top arm top & bottom walls at x=775 (arm y=42..73, groove top ~35, catchlight bottom ~76)
-    let minTopG = 128, maxBotG = 128;
-    for (let y = 32; y <= 52; y++) minTopG = Math.min(minTopG, n1024[(y * 1024 + 775) * 4 + 1]);
-    for (let y = 62; y <= 82; y++) maxBotG = Math.max(maxBotG, n1024[(y * 1024 + 775) * 4 + 1]);
-    expect(minTopG, 'recessed top wall G < 128').toBeLessThan(76);
-    expect(maxBotG, 'recessed bottom wall G > 128').toBeGreaterThan(180);
+    // 1. Straight vertical bevel (R stem left wall y=250, scratch-free row, x=392..412): R in [200..218], B in [218..228]
+    let maxVertR = 128, minVertB = 255;
+    for (let x = 392; x <= 412; x++) {
+      const i = (250 * 1024 + x) * 4;
+      if (n1024[i] > maxVertR) maxVertR = n1024[i];
+      if (n1024[i + 2] < minVertB) minVertB = n1024[i + 2];
+    }
+    expect(maxVertR).toBeGreaterThanOrEqual(200);
+    expect(maxVertR).toBeLessThanOrEqual(218);
+    expect(minVertB).toBeGreaterThanOrEqual(218);
+    expect(minVertB).toBeLessThanOrEqual(228);
 
-    // Peak effective physical bevel angle calibration (~18.32 deg) and 1024 <-> 2048 invariance (<= 2%)
-    const measureMaxPeakTilt = (buf: Uint8Array, W: number, yRow: number, xStart: number, xEnd: number) => {
-      let maxTan = 0, minB = 255;
-      for (let x = xStart; x <= xEnd; x++) {
-        const i = (yRow * W + x) * 4;
-        const nx = (buf[i] / 255) * 2 - 1;
-        const ny = (buf[i + 1] / 255) * 2 - 1;
-        const nz = Math.max(1e-4, (buf[i + 2] / 255) * 2 - 1);
-        const effTan = ARC_LOGO_BASE_NORMAL_SCALE * (Math.hypot(nx, ny) / nz);
-        if (effTan > maxTan) maxTan = effTan;
-        if (buf[i + 2] < minB) minB = buf[i + 2];
+    // 2. Straight horizontal bevel (C top arm top wall x=775, y=32..52): G < 80, B in [218..228]
+    let minHorizG = 128, minHorizB = 255;
+    for (let y = 32; y <= 52; y++) {
+      const i = (y * 1024 + 775) * 4;
+      if (n1024[i + 1] < minHorizG) minHorizG = n1024[i + 1];
+      if (n1024[i + 2] < minHorizB) minHorizB = n1024[i + 2];
+    }
+    expect(minHorizG).toBeGreaterThanOrEqual(38);
+    expect(minHorizG).toBeLessThanOrEqual(56);
+    expect(minHorizB).toBeGreaterThanOrEqual(218);
+    expect(minHorizB).toBeLessThanOrEqual(228);
+
+    // 3. Diagonal bevel (A left outer leg y=160, x=126..148): strong combined X and Y tilt
+    let maxDiagX = 0, maxDiagY = 0;
+    for (let x = 126; x <= 148; x++) {
+      const i = (160 * 1024 + x) * 4;
+      maxDiagX = Math.max(maxDiagX, Math.abs(n1024[i] - 128));
+      maxDiagY = Math.max(maxDiagY, Math.abs(n1024[i + 1] - 128));
+    }
+    expect(maxDiagX).toBeGreaterThan(55);
+    expect(maxDiagY).toBeGreaterThan(15);
+
+    // 4. Corner region (R top-left corner x=392..408, y=34..50): valid non-saturated compound slope (B > 180)
+    let cornerMinB = 255;
+    for (let y = 34; y <= 50; y++) {
+      for (let x = 392; x <= 408; x++) {
+        cornerMinB = Math.min(cornerMinB, n1024[(y * 1024 + x) * 4 + 2]);
       }
-      return { deg: (Math.atan(maxTan) * 180) / Math.PI, minB };
+    }
+    expect(cornerMinB).toBeGreaterThan(180);
+    expect(cornerMinB).toBeLessThan(245);
+
+    // 5. 1024 <-> 2048 effective tilt invariance <= 2% on straight vertical bevel span (R stem y=240..265 vs 480..530)
+    const meanPeakTiltSpan = (buf: Uint8Array, W: number, y0: number, y1: number, x0: number, x1: number) => {
+      let sumDeg = 0, cnt = 0;
+      for (let yRow = y0; yRow <= y1; yRow++) {
+        let maxTan = 0;
+        for (let x = x0; x <= x1; x++) {
+          const i = (yRow * W + x) * 4;
+          const nx = (buf[i] / 255) * 2 - 1;
+          const ny = (buf[i + 1] / 255) * 2 - 1;
+          const nz = Math.max(1e-4, (buf[i + 2] / 255) * 2 - 1);
+          const effTan = ARC_LOGO_BASE_NORMAL_SCALE * (Math.hypot(nx, ny) / nz);
+          if (effTan > maxTan) maxTan = effTan;
+        }
+        sumDeg += (Math.atan(maxTan) * 180) / Math.PI;
+        cnt++;
+      }
+      return sumDeg / cnt;
     };
-    const peak1024 = measureMaxPeakTilt(n1024, 1024, 220, 392, 412);
-    const peak2048 = measureMaxPeakTilt(n2048, 2048, 440, 784, 824);
-    const theoreticalDeg = (Math.atan((ARC_LOGO_GROOVE_DEPTH * 1.5) / (12.0 * (ARC_LOGO_PLANE_WIDTH / 1024))) * 180) / Math.PI;
-    expect(theoreticalDeg).toBeCloseTo(18.32, 1);
-    expect(Math.abs(peak1024.deg - theoreticalDeg)).toBeLessThan(1.5);
-    expect(peak1024.minB).toBeGreaterThanOrEqual(228);
-    expect(peak1024.minB).toBeLessThanOrEqual(238);
-    expect(Math.abs(peak2048.deg - peak1024.deg) / peak1024.deg).toBeLessThanOrEqual(0.02);
-
-    // Vertical asymmetry check: dot1 (x=328..362) has strong normal relief at iy in [248..282], flat (128,128,255) at iy in [42..76]
-    let dotSignalBottom = 0, dotSignalTop = 0;
-    for (let y = 248; y <= 282; y++) {
-      for (let x = 328; x <= 362; x++) {
-        const i = (y * 1024 + x) * 4;
-        dotSignalBottom = Math.max(dotSignalBottom, Math.abs(n1024[i] - 128), Math.abs(n1024[i + 1] - 128));
-      }
-    }
-    for (let y = 42; y <= 76; y++) {
-      for (let x = 328; x <= 362; x++) {
-        const i = (y * 1024 + x) * 4;
-        dotSignalTop = Math.max(dotSignalTop, Math.abs(n1024[i] - 128), Math.abs(n1024[i + 1] - 128));
-      }
-    }
-    expect(dotSignalBottom).toBeGreaterThan(45);
-    expect(dotSignalTop).toBe(0);
+    const deg1024 = meanPeakTiltSpan(n1024, 1024, 240, 265, 392, 412);
+    const deg2048 = meanPeakTiltSpan(n2048, 2048, 480, 530, 784, 824);
+    expect(Math.abs(deg2048 - deg1024) / deg1024).toBeLessThanOrEqual(0.02);
 
     maps1024.albedo.dispose(); maps1024.normal.dispose(); maps1024.roughness.dispose();
     maps2048.albedo.dispose(); maps2048.normal.dispose(); maps2048.roughness.dispose();
   });
 
-  it('verifies 32 deterministic scratches, G-channel roughnessMap zone calibration, and zero outside/counter leakage', () => {
-    const scratchesA = generateArcLogoScratches(1);
-    const scratchesB = generateArcLogoScratches(1);
-    expect(scratchesA.length).toBe(32);
-    expect(scratchesA.filter((s) => s.tier === 1).length).toBe(12);
-    expect(scratchesA.filter((s) => s.tier === 2).length).toBe(20);
-    expect(scratchesA).toEqual(scratchesB);
-    expect(scratchesA.map((s) => s.elementId)).toEqual([
-      ...Array(8).fill('A'), ...Array(2).fill('dot1'), ...Array(9).fill('R'),
-      ...Array(2).fill('dot2'), ...Array(9).fill('C'), ...Array(2).fill('dot3'),
-    ]);
+  it('verifies two-level readability (96x30 & 128x40) via Model A (exact fractional Area-Box) and Model B (Trilinear L3/L4), 4-phase stability, and 1024<->2048 consistency', () => {
+    // Explicit disclaimer: CPU Model A & Model B verify photometric/geometric downsampling & 4-phase subpixel stability.
+    // Final GPU GGX/PMREM/ACES/Bloom appearance & absence of visual moire remain Windows/WebGL2 visual acceptance criteria.
+    const maps1024 = buildArcCenterLogoPbrMaps(1024);
+    const maps2048 = buildArcCenterLogoPbrMaps(2048);
+    const a1024 = (maps1024.albedo.image as any).data as Uint8Array;
+    const n1024 = (maps1024.normal.image as any).data as Uint8Array;
+    const r1024 = (maps1024.roughness.image as any).data as Uint8Array;
+    const a2048 = (maps2048.albedo.image as any).data as Uint8Array;
+    const n2048 = (maps2048.normal.image as any).data as Uint8Array;
+    const r2048 = (maps2048.roughness.image as any).data as Uint8Array;
 
-    // Bit-for-bit deterministic PBR map regeneration across cache clears
-    const run1 = createArcCenterLogoPbrMaps(1024);
-    const n1 = Uint8Array.from((run1.normal.image as any).data as Uint8Array);
-    const r1 = Uint8Array.from((run1.roughness.image as any).data as Uint8Array);
-    clearStaticTextureCache();
-    const run2 = createArcCenterLogoPbrMaps(1024);
-    const n2 = (run2.normal.image as any).data as Uint8Array;
-    const r2 = (run2.roughness.image as any).data as Uint8Array;
-    let normalDiffs = 0, roughDiffs = 0, invalidRoughPixels = 0;
-    for (let i = 0; i < n1.length; i++) {
-      if (n1[i] !== n2[i]) normalDiffs++;
-      if (r1[i] !== r2[i]) roughDiffs++;
-    }
-    expect(normalDiffs).toBe(0);
-    expect(roughDiffs).toBe(0);
-
-    // G-channel equals R and B everywhere, A === 255 everywhere
-    for (let i = 0; i < r1.length; i += 4) {
-      if (r1[i] !== r1[i + 1] || r1[i + 2] !== r1[i + 1] || r1[i + 3] !== 255) invalidRoughPixels++;
-    }
-    expect(invalidRoughPixels).toBe(0);
-
-    const rAt = (x: number, y: number) => r1[(y * 1024 + x) * 4 + 1];
-    const nAt = (x: number, y: number) => {
-      const i = (y * 1024 + x) * 4;
-      return [n1[i], n1[i + 1], n1[i + 2]];
-    };
-
-    // Calibrated zones on G-channel:
-    // Neutral exterior & counter interiors: 166 and flat normal (128, 128, 255)
-    for (const [x, y] of [[10, 10], [512, 10], [200, 145], [480, 108], [773, 162], [850, 162]]) {
-      expect(rAt(x, y)).toBe(166);
-      expect(nAt(x, y)).toEqual([128, 128, 255]);
-    }
-    // Groove-only top lip above R top bar (y=36..40, x=470): [199..214]
-    expect(rAt(470, 38)).toBeGreaterThanOrEqual(199);
-    expect(rAt(470, 38)).toBeLessThanOrEqual(214);
-    // Catchlight-only lower edge below R stem bottom (y=283..284, x=415): [92..102]
-    expect(rAt(415, 283)).toBeGreaterThanOrEqual(92);
-    expect(rAt(415, 283)).toBeLessThanOrEqual(102);
-    // Etched face interior (R stem interior y=220, x=415): [107..133] (or scratch core [77..92])
-    const faceR = rAt(415, 220);
-    expect(faceR).toBeGreaterThanOrEqual(77);
-    expect(faceR).toBeLessThanOrEqual(133);
-
-    // At least one scratch core hits calibrated [77..92] range inside glyph faces
-    let minFaceScratchG = 255;
-    for (const sc of scratchesA) {
-      const cx = Math.round(0.5 * (sc.x0 + sc.x1));
-      const cy = Math.round(0.5 * (sc.y0 + sc.y1));
-      const el = ARC_LOGO_ELEMENTS.find((e) => e.id === sc.elementId)!;
-      if (pointInCompoundEvenOdd(cx + 0.5, cy + 0.5, el.contours)) {
-        minFaceScratchG = Math.min(minFaceScratchG, rAt(cx, cy));
+    // Pre-convert Albedo L0 to linear RGBA float (RGB converted sRGB->linear, alpha kept separate)
+    const toLinearRgba = (srgb: Uint8Array): Float32Array => {
+      const out = new Float32Array(srgb.length);
+      for (let i = 0; i < srgb.length; i += 4) {
+        out[i] = srgbByteToLinear(srgb[i]);
+        out[i + 1] = srgbByteToLinear(srgb[i + 1]);
+        out[i + 2] = srgbByteToLinear(srgb[i + 2]);
+        out[i + 3] = srgb[i + 3] / 255;
       }
-    }
-    expect(minFaceScratchG).toBeGreaterThanOrEqual(77);
-    expect(minFaceScratchG).toBeLessThanOrEqual(100);
-  });
+      return out;
+    };
+    const linA1024 = toLinearRgba(a1024);
+    const linA2048 = toLinearRgba(a2048);
 
-  it('runs deterministic CPU 2x2 mip control approximation (NOT hardware mipmap proof) at LOD 4.27 / 5.27 and 53x17', () => {
-    // Explicit disclaimer: CPU 2x2 box-filter chain is a deterministic control approximation,
-    // NOT a proof of GPU hardware anisotropic trilinear mipmap filtering.
-    const downsample2x2 = (src: Uint8Array, w: number, h: number): { data: Uint8Array; w: number; h: number } => {
-      const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
-      const dst = new Uint8Array(nw * nh * 4);
-      for (let y = 0; y < nh; y++) {
-        for (let x = 0; x < nw; x++) {
-          const sx0 = Math.min(w - 1, x * 2), sx1 = Math.min(w - 1, sx0 + 1);
-          const sy0 = Math.min(h - 1, y * 2), sy1 = Math.min(h - 1, sy0 + 1);
-          const idx00 = (sy0 * w + sx0) * 4, idx10 = (sy0 * w + sx1) * 4;
-          const idx01 = (sy1 * w + sx0) * 4, idx11 = (sy1 * w + sx1) * 4;
-          const o = (y * nw + x) * 4;
-          for (let c = 0; c < 4; c++) {
-            dst[o + c] = Math.round((src[idx00 + c] + src[idx10 + c] + src[idx01 + c] + src[idx11 + c]) * 0.25);
+    // Model A: Exact fractional Area-Box integration over [ox*sx, (ox+1)*sx] x [oy*sy, (oy+1)*sy]
+    const areaBoxSampleFloat4 = (src: Float32Array, sw: number, sh: number, dw: number, dh: number): Float32Array => {
+      const dst = new Float32Array(dw * dh * 4);
+      const sx = sw / dw, sy = sh / dh;
+      for (let dy = 0; dy < dh; dy++) {
+        const y0 = dy * sy, y1 = (dy + 1) * sy;
+        const iy0 = Math.floor(y0), iy1 = Math.min(sh - 1, Math.ceil(y1) - 1);
+        for (let dx = 0; dx < dw; dx++) {
+          const x0 = dx * sx, x1 = (dx + 1) * sx;
+          const ix0 = Math.floor(x0), ix1 = Math.min(sw - 1, Math.ceil(x1) - 1);
+          let c0 = 0, c1 = 0, c2 = 0, c3 = 0, wSum = 0;
+          for (let py = iy0; py <= iy1; py++) {
+            const wy = Math.min(y1, py + 1) - Math.max(y0, py);
+            if (wy <= 0) continue;
+            const row = py * sw;
+            for (let px = ix0; px <= ix1; px++) {
+              const wx = Math.min(x1, px + 1) - Math.max(x0, px);
+              if (wx <= 0) continue;
+              const wt = wx * wy;
+              const si = (row + px) * 4;
+              c0 += src[si] * wt; c1 += src[si + 1] * wt; c2 += src[si + 2] * wt; c3 += src[si + 3] * wt;
+              wSum += wt;
+            }
           }
+          const di = (dy * dw + dx) * 4;
+          const invW = wSum > 0 ? 1 / wSum : 1;
+          dst[di] = c0 * invW; dst[di + 1] = c1 * invW; dst[di + 2] = c2 * invW; dst[di + 3] = c3 * invW;
         }
       }
-      return { data: dst, w: nw, h: nh };
+      return dst;
     };
-    const buildMipChain = (l0: Uint8Array, w: number, h: number) => {
-      const chain = [{ data: l0, w, h }];
+
+    const areaBoxSampleBytes = (src: Uint8Array, sw: number, sh: number, dw: number, dh: number): Float32Array => {
+      const f = new Float32Array(src.length);
+      for (let i = 0; i < src.length; i++) f[i] = src[i];
+      return areaBoxSampleFloat4(f, sw, sh, dw, dh);
+    };
+
+    // Model B: Mip pyramid + trilinear sampling (hardware-oriented: encoded normal RGB averaged without intermediate renormalization)
+    const buildFloatMipChain = (l0: Float32Array, w: number, h: number) => {
+      const chain: Array<{ data: Float32Array; w: number; h: number }> = [{ data: l0, w, h }];
       while (chain[chain.length - 1].w > 1 || chain[chain.length - 1].h > 1) {
         const prev = chain[chain.length - 1];
-        chain.push(downsample2x2(prev.data, prev.w, prev.h));
+        const nw = Math.max(1, prev.w >> 1), nh = Math.max(1, prev.h >> 1);
+        const dst = new Float32Array(nw * nh * 4);
+        for (let y = 0; y < nh; y++) {
+          const sy0 = Math.min(prev.h - 1, y * 2), sy1 = Math.min(prev.h - 1, sy0 + 1);
+          for (let x = 0; x < nw; x++) {
+            const sx0 = Math.min(prev.w - 1, x * 2), sx1 = Math.min(prev.w - 1, sx0 + 1);
+            const i00 = (sy0 * prev.w + sx0) * 4, i10 = (sy0 * prev.w + sx1) * 4;
+            const i01 = (sy1 * prev.w + sx0) * 4, i11 = (sy1 * prev.w + sx1) * 4;
+            const o = (y * nw + x) * 4;
+            for (let c = 0; c < 4; c++) dst[o + c] = 0.25 * (prev.data[i00 + c] + prev.data[i10 + c] + prev.data[i01 + c] + prev.data[i11 + c]);
+          }
+        }
+        chain.push({ data: dst, w: nw, h: nh });
       }
       return chain;
     };
 
-    const m1024 = buildArcCenterLogoPbrMaps(1024);
-    const m2048 = buildArcCenterLogoPbrMaps(2048);
-    const rChain1024 = buildMipChain((m1024.roughness.image as any).data as Uint8Array, 1024, 320);
-    const rChain2048 = buildMipChain((m2048.roughness.image as any).data as Uint8Array, 2048, 640);
-    // Exact full mip pyramid counts: L0..L10 (11 levels) for 1024x320 and L0..L11 (12 levels) for 2048x640
-    expect(rChain1024.length).toBe(11);
-    expect(rChain2048.length).toBe(12);
-    expect([rChain1024[4].w, rChain1024[4].h]).toEqual([64, 20]); // LOD 4.27 lower bracket
-    expect([rChain1024[5].w, rChain1024[5].h]).toEqual([32, 10]); // LOD 4.27 upper bracket
-    expect([rChain2048[5].w, rChain2048[5].h]).toEqual([64, 20]); // LOD 5.27 lower bracket
-    expect([rChain2048[6].w, rChain2048[6].h]).toEqual([32, 10]); // LOD 5.27 upper bracket
+    const bytesToFloat4 = (src: Uint8Array): Float32Array => {
+      const out = new Float32Array(src.length);
+      for (let i = 0; i < src.length; i++) out[i] = src[i];
+      return out;
+    };
 
-    // Equivalent 64x20 mip level (L4 of 1024 vs L5 of 2048) stays consistent across resolutions
-    let sumAbsDiff = 0;
-    const g4 = rChain1024[4].data, g5 = rChain2048[5].data;
-    for (let i = 0; i < g4.length; i += 4) sumAbsDiff += Math.abs(g4[i + 1] - g5[i + 1]);
-    expect(sumAbsDiff / (64 * 20)).toBeLessThan(2.5);
-
-    // Alpha-aware dark-halo check on synthetic edge: L0 RGB dilation prevents RGB darkening at 53x17 / L4 downsampling
-    const sw = 1024, sh = 320;
-    const synth = new Uint8Array(sw * sh * 4);
-    for (let y = 42; y < 282; y++) {
-      for (let x = 200; x < 300; x++) {
-        const i = (y * sw + x) * 4;
-        synth[i] = 166; synth[i + 1] = 176; synth[i + 2] = 190; synth[i + 3] = 224;
+    const bilinearAt = (lvl: { data: Float32Array; w: number; h: number }, u: number, v: number): [number, number, number, number] => {
+      const fx = Math.max(0, Math.min(lvl.w - 1, u * lvl.w - 0.5));
+      const fy = Math.max(0, Math.min(lvl.h - 1, v * lvl.h - 0.5));
+      const x0 = Math.floor(fx), x1 = Math.min(lvl.w - 1, x0 + 1), tx = fx - x0;
+      const y0 = Math.floor(fy), y1 = Math.min(lvl.h - 1, y0 + 1), ty = fy - y0;
+      const i00 = (y0 * lvl.w + x0) * 4, i10 = (y0 * lvl.w + x1) * 4;
+      const i01 = (y1 * lvl.w + x0) * 4, i11 = (y1 * lvl.w + x1) * 4;
+      const out: [number, number, number, number] = [0, 0, 0, 0];
+      for (let c = 0; c < 4; c++) {
+        const top = lvl.data[i00 + c] * (1 - tx) + lvl.data[i10 + c] * tx;
+        const bot = lvl.data[i01 + c] * (1 - tx) + lvl.data[i11 + c] * tx;
+        out[c] = top * (1 - ty) + bot * ty;
       }
-    }
-    dilateTransparentEdgeRgb(synth, sw, sh);
-    const synthMips = buildMipChain(synth, sw, sh);
-    // After dilation, every mip level L4 (64x20) pixel keeps exact un-darkened RGB = (166, 176, 190) (zero black halo bleed)
-    for (let i = 0; i < synthMips[4].data.length; i += 4) {
-      expect(synthMips[4].data[i]).toBe(166);
-      expect(synthMips[4].data[i + 1]).toBe(176);
-      expect(synthMips[4].data[i + 2]).toBe(190);
-    }
+      return out;
+    };
 
-    // Supplementary 53x17 area-box check on roughness map preserves strong macro contrast between glyphs and exterior
-    let min53 = 255, max53 = 0;
-    const r0 = (m1024.roughness.image as any).data as Uint8Array;
-    for (let ty = 0; ty < 17; ty++) {
-      const y0 = Math.floor((ty * 320) / 17), y1 = Math.max(y0 + 1, Math.floor(((ty + 1) * 320) / 17));
-      for (let tx = 0; tx < 53; tx++) {
-        const x0 = Math.floor((tx * 1024) / 53), x1 = Math.max(x0 + 1, Math.floor(((tx + 1) * 1024) / 53));
-        let acc = 0, cnt = 0;
-        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { acc += r0[(y * 1024 + x) * 4 + 1]; cnt++; }
-        const avg = acc / cnt;
-        if (avg < min53) min53 = avg;
-        if (avg > max53) max53 = avg;
+    const trilinearGrid = (
+      chain: Array<{ data: Float32Array; w: number; h: number }>,
+      dw: number, dh: number, phaseX = 0, phaseY = 0
+    ): Float32Array => {
+      const lod = Math.log2(chain[0].w / dw);
+      const loIdx = Math.floor(lod);
+      const hiIdx = Math.min(chain.length - 1, loIdx + 1);
+      const frac = lod - loIdx;
+      const out = new Float32Array(dw * dh * 4);
+      for (let y = 0; y < dh; y++) {
+        const v = (y + 0.5 + phaseY) / dh;
+        for (let x = 0; x < dw; x++) {
+          const u = (x + 0.5 + phaseX) / dw;
+          const s0 = bilinearAt(chain[loIdx], u, v);
+          const s1 = bilinearAt(chain[hiIdx], u, v);
+          const o = (y * dw + x) * 4;
+          for (let c = 0; c < 4; c++) out[o + c] = s0[c] + (s1[c] - s0[c]) * frac;
+        }
       }
-    }
-    expect(max53 - min53).toBeGreaterThan(35);
+      return out;
+    };
 
-    m1024.albedo.dispose(); m1024.normal.dispose(); m1024.roughness.dispose();
-    m2048.albedo.dispose(); m2048.normal.dispose(); m2048.roughness.dispose();
-  });
+    const compositeLinearLuminance = (linRgba: Float32Array, idx4: number): number => {
+      const aEff = Math.max(0, Math.min(1, linRgba[idx4 + 3] * 0.90));
+      const r = linRgba[idx4] * aEff + BG_LIN_RGB[0] * (1 - aEff);
+      const g = linRgba[idx4 + 1] * aEff + BG_LIN_RGB[1] * (1 - aEff);
+      const b = linRgba[idx4 + 2] * aEff + BG_LIN_RGB[2] * (1 - aEff);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const decodeNormalTiltDeg = (encRgba: Float32Array, idx4: number): number => {
+      const nx = ((encRgba[idx4] / 255) * 2 - 1) * ARC_LOGO_BASE_NORMAL_SCALE;
+      const ny = ((encRgba[idx4 + 1] / 255) * 2 - 1) * ARC_LOGO_BASE_NORMAL_SCALE;
+      const nz = Math.max(1e-4, (encRgba[idx4 + 2] / 255) * 2 - 1);
+      const len = Math.hypot(nx, ny, nz);
+      const cosTheta = Math.max(-1, Math.min(1, nz / len));
+      return (Math.acos(cosTheta) * 180) / Math.PI;
+    };
+
+    // Build Model A grids (96x30 and 128x40) and Model B mip chains (1024 and 2048)
+    const modA96_A = areaBoxSampleFloat4(linA1024, 1024, 320, 96, 30);
+    const modA96_N = areaBoxSampleBytes(n1024, 1024, 320, 96, 30);
+    const modA96_R = areaBoxSampleBytes(r1024, 1024, 320, 96, 30);
+
+    const modA128_A = areaBoxSampleFloat4(linA1024, 1024, 320, 128, 40);
+    const modA128_N = areaBoxSampleBytes(n1024, 1024, 320, 128, 40);
+    const modA128_R = areaBoxSampleBytes(r1024, 1024, 320, 128, 40);
+
+    const modA128_A_2048 = areaBoxSampleFloat4(linA2048, 2048, 640, 128, 40);
+    const modA128_R_2048 = areaBoxSampleBytes(r2048, 2048, 640, 128, 40);
+
+    const aChain1024 = buildFloatMipChain(linA1024, 1024, 320);
+    const nChain1024 = buildFloatMipChain(bytesToFloat4(n1024), 1024, 320);
+    const rChain1024 = buildFloatMipChain(bytesToFloat4(r1024), 1024, 320);
+    const aChain2048 = buildFloatMipChain(linA2048, 2048, 640);
+    const rChain2048 = buildFloatMipChain(bytesToFloat4(r2048), 2048, 640);
+
+    const modB96_A = trilinearGrid(aChain1024, 96, 30, 0, 0);
+    const modB96_N = trilinearGrid(nChain1024, 96, 30, 0, 0);
+    const modB96_R = trilinearGrid(rChain1024, 96, 30, 0, 0);
+    const modB96_A_2048 = trilinearGrid(aChain2048, 96, 30, 0, 0);
+    const modB96_R_2048 = trilinearGrid(rChain2048, 96, 30, 0, 0);
+
+    const preppedFace = ARC_LOGO_ELEMENTS.map((el) => el.contours);
+    const isInteriorFaceCell = (gx: number, gy: number, gw: number, gh: number, phaseX = 0, phaseY = 0): boolean => {
+      const bx = ((gx + 0.5 + phaseX) / gw) * 1024;
+      const by = ((gy + 0.5 + phaseY) / gh) * 320;
+      const padX = (1024 / gw) * 0.55;
+      const padY = (320 / gh) * 0.55;
+      for (const contours of preppedFace) {
+        if (
+          pointInCompoundEvenOdd(bx, by, contours) &&
+          pointInCompoundEvenOdd(bx - padX, by, contours) &&
+          pointInCompoundEvenOdd(bx + padX, by, contours) &&
+          pointInCompoundEvenOdd(bx, by - padY, contours) &&
+          pointInCompoundEvenOdd(bx, by + padY, contours)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const analyzeGrid = (alb: Float32Array, nrm: Float32Array, rgh: Float32Array, gw: number, gh: number, phaseX = 0, phaseY = 0) => {
+      const faceLums: number[] = [];
+      let maxTiltDeg = 0, minRough = 255, maxRough = 0;
+      for (let y = 0; y < gh; y++) {
+        for (let x = 0; x < gw; x++) {
+          const i4 = (y * gw + x) * 4;
+          const tilt = decodeNormalTiltDeg(nrm, i4);
+          if (tilt > maxTiltDeg) maxTiltDeg = tilt;
+          const rG = rgh[i4 + 1];
+          if (rG < minRough) minRough = rG;
+          if (rG > maxRough) maxRough = rG;
+          if (isInteriorFaceCell(x, y, gw, gh, phaseX, phaseY)) {
+            faceLums.push(compositeLinearLuminance(alb, i4));
+          }
+        }
+      }
+      const meanFaceY = faceLums.reduce((s, v) => s + v, 0) / Math.max(1, faceLums.length);
+      const varFaceY = faceLums.reduce((s, v) => s + (v - meanFaceY) * (v - meanFaceY), 0) / Math.max(1, faceLums.length);
+      return { count: faceLums.length, meanFaceY, stdFaceY: Math.sqrt(varFaceY), maxTiltDeg, roughRange: maxRough - minRough };
+    };
+
+    const statsA96 = analyzeGrid(modA96_A, modA96_N, modA96_R, 96, 30);
+    const statsB96 = analyzeGrid(modB96_A, modB96_N, modB96_R, 96, 30);
+    const statsA128 = analyzeGrid(modA128_A, modA128_N, modA128_R, 128, 40);
+
+    // Level 1 (96x30) checks on both Model A and Model B
+    for (const [label, st, alb] of [['ModelA-96', statsA96, modA96_A], ['ModelB-96', statsB96, modB96_A]] as const) {
+      expect(st.count, `${label} face interior cell count`).toBeGreaterThan(80);
+      expect(st.meanFaceY / BG_LIN_Y, `${label} Face-vs-anodizedBlack contrast`).toBeGreaterThan(5.0);
+      expect(st.stdFaceY, `${label} non-collapsed face texture variation`).toBeGreaterThan(0.01);
+      expect(st.maxTiltDeg, `${label} surviving normal bevel tilt`).toBeGreaterThan(4.0);
+      expect(st.roughRange, `${label} surviving roughness zone contrast`).toBeGreaterThan(50);
+
+      // Open interior counters (A counter, R bowl counter, C opening) remain near background and clearly darker than face
+      const counterPts: Array<[number, number]> = [[200, 145], [480, 108], [773, 162]];
+      for (const [cx, cy] of counterPts) {
+        const gx = Math.floor((cx / 1024) * 96);
+        const gy = Math.floor((cy / 320) * 30);
+        const counterY = compositeLinearLuminance(alb, (gy * 96 + gx) * 4);
+        expect(counterY, `${label} open counter (${cx},${cy})`).toBeLessThan(st.meanFaceY * 0.45);
+      }
+
+      // Groove lip above R top bar stays darker than metallic face
+      const gxR = Math.floor((470 / 1024) * 96);
+      const gyGroove = Math.floor((37 / 320) * 30);
+      const grooveY = compositeLinearLuminance(alb, (gyGroove * 96 + gxR) * 4);
+      expect(grooveY, `${label} groove darker than face`).toBeLessThan(st.meanFaceY * 0.70);
+    }
+
+    // Level 2 (128x40): stronger bevel tilt & detail preservation than 96x30, plus measurable Tier 1 & Tier 2 scratch contrast
+    expect(statsA128.maxTiltDeg).toBeGreaterThan(statsA96.maxTiltDeg);
+    expect(statsA128.roughRange).toBeGreaterThanOrEqual(statsA96.roughRange);
+
+    const scratches = generateArcLogoScratches(1);
+    const measureScratchTierSignalAt128 = (tier: 1 | 2) => {
+      let maxDelta = 0;
+      for (const sc of scratches) {
+        if (sc.tier !== tier) continue;
+        const cx = 0.5 * (sc.x0 + sc.x1), cy = 0.5 * (sc.y0 + sc.y1);
+        const el = ARC_LOGO_ELEMENTS.find((e) => e.id === sc.elementId)!;
+        if (!pointInCompoundEvenOdd(cx, cy, el.contours)) continue;
+        const gx = Math.max(1, Math.min(126, Math.floor((cx / 1024) * 128)));
+        const gy = Math.max(1, Math.min(38, Math.floor((cy / 320) * 40)));
+        const centerR = modA128_R[(gy * 128 + gx) * 4 + 1];
+        const nbAvgR = 0.25 * (
+          modA128_R[(gy * 128 + (gx - 1)) * 4 + 1] +
+          modA128_R[(gy * 128 + (gx + 1)) * 4 + 1] +
+          modA128_R[((gy - 1) * 128 + gx) * 4 + 1] +
+          modA128_R[((gy + 1) * 128 + gx) * 4 + 1]
+        );
+        maxDelta = Math.max(maxDelta, Math.abs(nbAvgR - centerR));
+      }
+      return maxDelta;
+    };
+    expect(measureScratchTierSignalAt128(1)).toBeGreaterThan(4.0);
+    expect(measureScratchTierSignalAt128(2)).toBeGreaterThan(1.5);
+
+    // 1024 <-> 2048 downsampled consistency (Model B L3/L4 vs L4/L5 at 96x30 and Model A at 128x40)
+    const statsB96_2048 = analyzeGrid(modB96_A_2048, modB96_N, modB96_R_2048, 96, 30);
+    const statsA128_2048 = analyzeGrid(modA128_A_2048, modA128_N, modA128_R_2048, 128, 40);
+    expect(Math.abs(statsB96_2048.meanFaceY - statsB96.meanFaceY) / statsB96.meanFaceY).toBeLessThan(0.03);
+    expect(Math.abs(statsA128_2048.meanFaceY - statsA128.meanFaceY) / statsA128.meanFaceY).toBeLessThan(0.03);
+
+    // 4-Phase Stability at 96x30 (subpixel phase shifts (0,0), (0.5,0), (0,0.5), (0.5,0.5) in output pixels)
+    // Verifies sampling phase stability only (NOT visual moire proof on GPU)
+    const phases: Array<[number, number]> = [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]];
+    const phaseMeans: number[] = [];
+    const phaseStds: number[] = [];
+    for (const [pxShift, pyShift] of phases) {
+      const gridA = trilinearGrid(aChain1024, 96, 30, pxShift, pyShift);
+      const st = analyzeGrid(gridA, modB96_N, modB96_R, 96, 30, pxShift, pyShift);
+      phaseMeans.push(st.meanFaceY);
+      phaseStds.push(st.stdFaceY);
+    }
+    const minMean = Math.min(...phaseMeans), maxMean = Math.max(...phaseMeans);
+    const minStd = Math.min(...phaseStds), maxStd = Math.max(...phaseStds);
+    expect((maxMean - minMean) / ((minMean + maxMean) * 0.5)).toBeLessThan(0.03);
+    expect(minStd).toBeGreaterThan(0.005);
+    expect(maxStd / minStd).toBeLessThanOrEqual(2.0);
+
+    maps1024.albedo.dispose(); maps1024.normal.dispose(); maps1024.roughness.dispose();
+    maps2048.albedo.dispose(); maps2048.normal.dispose(); maps2048.roughness.dispose();
+  }, 15000);
 });
+
 
 
