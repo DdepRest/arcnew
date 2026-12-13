@@ -1,0 +1,146 @@
+import { describe, it, expect } from 'vitest';
+import {
+  classifyBottleneck,
+  buildBottleneckAwareOverrides,
+} from './reactor-bottleneck-classifier';
+import { GRAPHICS_PRESETS, cloneGraphicsConfig } from '../../../features/settings/logic/graphics-presets';
+import type { GpuCapabilities } from './reactor-gpu-capabilities';
+
+const MOCK_CAPS: GpuCapabilities = {
+  isWebGL2: true,
+  vendor: 'NVIDIA',
+  rendererName: 'NVIDIA GeForce RTX 5070',
+  isSoftwareGl: false,
+  maxSamples: 8,
+  supportedMsaaTiersHalfFloat: [2, 4, 8],
+  supportedMsaaTiersUnsignedByte: [2, 4, 8],
+  maxAnisotropy: 16,
+  maxTextureSize: 8192,
+  supportsHalfFloatColorBuffer: true,
+  supportsDisjointTimerQuery: true,
+  supportsShadows: true,
+};
+
+describe('reactor-bottleneck-classifier (ARC-097)', () => {
+  it('classifies gpu-bound, cpu-bound, mixed, and healthy headroom accurately with valid GPU timer', () => {
+    const gpuBound = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: 42,
+      frameIntervalP95Ms: 25,
+      cpuUpdateMs: 1.5,
+      cpuSubmitMs: 1.2,
+      gpuTimeMs: 19.8,
+      gpuSampleValid: true,
+      gpuSampleAgeMs: 120,
+      gpuTimerSupported: true,
+    });
+    expect(gpuBound.kind).toBe('gpu-bound');
+    expect(gpuBound.overBudget).toBe(true);
+    expect(gpuBound.headroomConfirmed).toBe(false);
+
+    const cpuBound = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: 45,
+      frameIntervalP95Ms: 24,
+      cpuUpdateMs: 11.5,
+      cpuSubmitMs: 4.5,
+      gpuTimeMs: 4.0,
+      gpuSampleValid: true,
+      gpuSampleAgeMs: 100,
+      gpuTimerSupported: true,
+    });
+    expect(cpuBound.kind).toBe('cpu-bound');
+    expect(cpuBound.overBudget).toBe(true);
+
+    const mixed = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: 40,
+      frameIntervalP95Ms: 26,
+      cpuUpdateMs: 9.0,
+      cpuSubmitMs: 4.5,
+      gpuTimeMs: 15.5,
+      gpuSampleValid: true,
+      gpuSampleAgeMs: 90,
+      gpuTimerSupported: true,
+    });
+    expect(mixed.kind).toBe('mixed');
+    expect(mixed.overBudget).toBe(true);
+
+    const healthy = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: 60,
+      frameIntervalP95Ms: 16.9,
+      cpuUpdateMs: 1.4,
+      cpuSubmitMs: 0.9,
+      gpuTimeMs: 4.2,
+      gpuSampleValid: true,
+      gpuSampleAgeMs: 80,
+      gpuTimerSupported: true,
+    });
+    expect(healthy.overBudget).toBe(false);
+    expect(healthy.headroomConfirmed).toBe(true);
+  });
+
+  it('rejects stale (>1000ms) or invalid GPU samples and falls back conservatively when GPU timer is absent', () => {
+    const staleGpu = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: 44,
+      frameIntervalP95Ms: 23,
+      cpuUpdateMs: 11.0,
+      cpuSubmitMs: 3.0,
+      gpuTimeMs: 22.0, // stale GPU reading must be ignored
+      gpuSampleValid: true,
+      gpuSampleAgeMs: 1500,
+      gpuTimerSupported: true,
+    });
+    expect(staleGpu.kind).toBe('cpu-bound');
+
+    const inferredGpuNoTimer = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: 40,
+      frameIntervalP95Ms: 26,
+      cpuUpdateMs: 1.8,
+      cpuSubmitMs: 1.1,
+      gpuTimeMs: null,
+      gpuSampleValid: false,
+      gpuSampleAgeMs: null,
+      gpuTimerSupported: false,
+    });
+    expect(inferredGpuNoTimer.kind).toBe('gpu-bound');
+    expect(inferredGpuNoTimer.overBudget).toBe(true);
+  });
+
+  it('builds GPU-first peripheral overrides preserving renderScale on steps 1-2 and safe CPU-only overrides without animation skips', () => {
+    const base = cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra);
+    const snapshotBefore = JSON.stringify(base);
+
+    const gpuStep1 = buildBottleneckAwareOverrides(1, 'gpu-bound', base, MOCK_CAPS);
+    expect(gpuStep1.dofEnabled).toBe(false);
+    expect(gpuStep1.volumetricRays).toBe(false);
+    expect(gpuStep1.gtaoResolutionScale).toBe(0.35);
+    expect(gpuStep1.renderScale).toBeUndefined();
+    expect(gpuStep1.msaaSamples).toBeUndefined();
+
+    const gpuStep2 = buildBottleneckAwareOverrides(2, 'gpu-bound', base, MOCK_CAPS);
+    expect(gpuStep2.gtaoResolutionScale).toBe(0.25);
+    expect(gpuStep2.renderScale).toBeUndefined();
+
+    const gpuStep3 = buildBottleneckAwareOverrides(3, 'gpu-bound', base, MOCK_CAPS);
+    expect(gpuStep3.renderScale).toBeDefined();
+    expect(gpuStep3.msaaSamples).toBeLessThan(base.msaaSamples);
+
+    for (const step of [1, 2, 3, 4]) {
+      const cpuOverrides = buildBottleneckAwareOverrides(step, 'cpu-bound', base, MOCK_CAPS);
+      expect(cpuOverrides.renderScale).toBeUndefined();
+      expect(cpuOverrides.msaaSamples).toBeUndefined();
+      expect(cpuOverrides.volumetricRays).toBe(false);
+      expect(cpuOverrides.particleDensityCap).toBeDefined();
+      expect('secondaryDetailThrottle' in (cpuOverrides as any)).toBe(false);
+      expect('animationSkip' in (cpuOverrides as any)).toBe(false);
+    }
+
+    expect(buildBottleneckAwareOverrides(0, 'gpu-bound', base, MOCK_CAPS)).toEqual({});
+    // Saved GraphicsConfig must never be mutated
+    expect(JSON.stringify(base)).toBe(snapshotBefore);
+  });
+});

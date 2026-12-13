@@ -306,7 +306,15 @@ export function createReactorParticles(
     streamActive: 0, sparksActive: 0, totalActive: 0,
   };
 
+  let lastAppliedDensity = Number.NaN;
+  let lastAppliedLegacyBudget: boolean | null = null;
+
   const applyParticleDensity = (density: number, useLegacyBudget = false): ParticleLayerActiveCounts => {
+    if (density === lastAppliedDensity && useLegacyBudget === lastAppliedLegacyBudget) {
+      return reusableActiveCounts;
+    }
+    lastAppliedDensity = density;
+    lastAppliedLegacyBudget = useLegacyBudget;
     const counts = computeParticleLayerCounts(density, useLegacyBudget, reusableActiveCounts);
     dustParticles.visible = counts.dustActive > 0;
     dustParticles.geometry.setDrawRange(0, counts.dustActive);

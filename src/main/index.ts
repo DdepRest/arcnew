@@ -1,7 +1,12 @@
-import { app, BrowserWindow, shell, protocol, ipcMain, session, powerMonitor } from 'electron';
+import { app, BrowserWindow, shell, protocol, ipcMain, session, powerMonitor, screen } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { normalizePerfConfig } from '../shared/config/perf-config';
+import {
+  attachDisplayFrequencyTracker,
+  setAppliedDisableVsyncAtStartup,
+} from './services/display-frequency.service';
 import { registerIpcHandlers } from './ipc';
 import { macroScheduler } from './services/macro-scheduler.service';
 import { dialogTrashScheduler } from './services/dialog-trash.service';
@@ -49,9 +54,8 @@ if (!gotTheLock) {
 // Initialize portable storage layout in application directory
 StorageManagerService.initPortablePaths();
 
-// Load Performance settings before appending command-line switches
-let targetFpsSetting = 'auto';
-let disableVsyncSetting = false;
+// Load Performance settings before appending command-line switches (unified v2 schema)
+let appliedDisableVsyncSetting = false;
 
 function getPerfConfigPath() {
   try {
@@ -65,18 +69,21 @@ try {
   const configPath = getPerfConfigPath();
   if (fs.existsSync(configPath)) {
     const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    // Simple migration inline for main process before IPC
-    const cfg = raw || {};
-    if (cfg.targetFps === 'unlimited') targetFpsSetting = 'auto';
-    else if (cfg.targetFps === '65') targetFpsSetting = '60';
-    else if (cfg.targetFps) targetFpsSetting = cfg.targetFps;
-    
-    if (cfg.disableVsync === true && raw.targetFps === 'unlimited') disableVsyncSetting = false;
-    else if (typeof cfg.disableVsync === 'boolean') disableVsyncSetting = cfg.disableVsync;
+    const normalized = normalizePerfConfig(raw);
+    appliedDisableVsyncSetting = normalized.config.disableVsync;
+    if (normalized.migratedFromLegacy) {
+      try {
+        fs.writeFileSync(configPath, JSON.stringify(normalized.config, null, 2), 'utf-8');
+      } catch (writeErr) {
+        console.warn('[FPS Config] Best-effort legacy v2 write-back failed:', writeErr);
+      }
+    }
   }
 } catch (e) {
   console.warn('[FPS Config] Pre-ready config load failed:', e);
 }
+
+setAppliedDisableVsyncAtStartup(appliedDisableVsyncSetting);
 
 // Optimizations for background performance
 app.commandLine.appendSwitch('disable-background-timer-throttling');
@@ -91,13 +98,10 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('com.arc.cognitive'); // Ensures proper Windows taskbar grouping and notifications
 }
 
-// Conditionally append VSync / Frame-rate management switches
-if (disableVsyncSetting) {
+// Startup-only GPU VSync flags (global max-frame-rate switch removed in ARC-097 in favor of Reactor RAF scheduler)
+if (appliedDisableVsyncSetting) {
   app.commandLine.appendSwitch('disable-frame-rate-limit');
   app.commandLine.appendSwitch('disable-gpu-vsync');
-}
-if (targetFpsSetting !== 'unlimited' && targetFpsSetting !== 'auto') {
-  app.commandLine.appendSwitch('max-frame-rate', targetFpsSetting);
 }
 
 function createWindow() {
@@ -155,6 +159,9 @@ function createWindow() {
       mainWindow.webContents.send('window:focus-changed', true);
     }
   });
+
+  // Track physical display refresh frequency via Electron Display.displayFrequency (ARC-097)
+  attachDisplayFrequencyTracker(mainWindow, screen, { registerGlobal: true });
 
   // Prevent white flash when resizing or restoring
   mainWindow.on('page-title-updated', (e) => e.preventDefault());

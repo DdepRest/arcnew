@@ -196,8 +196,16 @@ export interface PreloadSystemApi {
   savePerfConfig: (config: {
     targetFps: string;
     disableVsync: boolean;
+    schemaVersion?: number;
   }) => Promise<{ success: boolean; error?: string }>;
-  loadPerfConfig: () => Promise<{ targetFps: string; disableVsync: boolean }>;
+  loadPerfConfig: () => Promise<{
+    targetFps: string;
+    disableVsync: boolean;
+    schemaVersion?: number;
+    appliedDisableVsync?: boolean;
+  }>;
+  getDisplayFrequency?: () => Promise<number | null>;
+  onDisplayFrequencyChanged?: (callback: (hz: number | null) => void) => PreloadUnsubscribe;
   writeClipboard: (text: string) => Promise<boolean>;
   clipboard: {
     writeText: (text: string) => Promise<boolean>;

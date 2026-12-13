@@ -54,6 +54,8 @@ export interface ReactorStateDriverParams {
   postfx: ReactorPostFX;
   geometry: ReactorGeometryResult;
   getEffectiveConfig?: () => GraphicsConfig;
+  getEffectiveConfigRef?: () => Readonly<GraphicsConfig>;
+  externalTelemetryOwned?: boolean;
   onFpsSample?: (sample: { fps: number; threeUpdateTimeMs: number; nowMs: number }) => void;
   getReactorState: () => string;
   getVoiceState?: () => string;
@@ -71,7 +73,31 @@ export interface ReactorStateDriverParams {
   };
 }
 
+export interface SceneUpdateResult {
+  ok: boolean;
+  reactorTransformChanged: boolean;
+  activeParticles: number;
+}
+
 export const REACTOR_OUTER_RADIUS = 5.62;
+
+const CONDUIT_PORT_STARTS = [
+  { x: 0, y: -2.25, z: 0.22 },
+  { x: 1.948, y: 1.125, z: 0.22 },
+  { x: -1.948, y: 1.125, z: 0.22 },
+] as const;
+
+const CONDUIT_EXT_ENDS = [
+  { x: 0, y: -4.85, z: 0.35 },
+  { x: 4.200, y: 2.425, z: 0.35 },
+  { x: -4.200, y: 2.425, z: 0.35 },
+] as const;
+
+const CONDUIT_MID_POINTS = [
+  { x: 0, y: -3.55, z: 0.40 },
+  { x: 3.074, y: 1.775, z: 0.40 },
+  { x: -3.074, y: 1.775, z: 0.40 },
+] as const;
 
 export function computeReactorViewportTransform(params: {
   winW: number;
@@ -427,11 +453,37 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     });
   };
 
+  let cachedVpKey = '';
+  let cachedVpResult = { x: 0, y: 0, scale: 1 };
+  const getCachedViewportTransform = (
+    centerProp?: { x: number; y: number },
+    scaleProp?: number
+  ) => {
+    const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const winH = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const key = `${winW}:${winH}:${camera.position.z.toFixed(2)}:${camera.fov.toFixed(2)}:${camera.aspect.toFixed(4)}:${centerProp?.x ?? 'n'}:${centerProp?.y ?? 'n'}:${scaleProp ?? 'n'}`;
+    if (key !== cachedVpKey) {
+      cachedVpKey = key;
+      cachedVpResult = computeViewportTransform(centerProp, scaleProp);
+    }
+    return cachedVpResult;
+  };
+
   // Set initial position and viewport-safe scale right away
-  const initTransform = computeViewportTransform(getCoreCenter(), getCoreScale());
+  const initTransform = getCachedViewportTransform(getCoreCenter(), getCoreScale());
   geometry.reactorGroup.position.x = initTransform.x;
   geometry.reactorGroup.position.y = initTransform.y;
   geometry.reactorGroup.scale.setScalar(initTransform.scale);
+
+  let prevGroupPx = geometry.reactorGroup.position.x;
+  let prevGroupPy = geometry.reactorGroup.position.y;
+  let prevGroupPz = geometry.reactorGroup.position.z;
+  let prevGroupSx = geometry.reactorGroup.scale.x;
+  let prevGroupSy = geometry.reactorGroup.scale.y;
+  let prevGroupSz = geometry.reactorGroup.scale.z;
+  let prevGroupRx = geometry.reactorGroup.rotation.x;
+  let prevGroupRy = geometry.reactorGroup.rotation.y;
+  let prevGroupRz = geometry.reactorGroup.rotation.z;
 
   let fpsFrameCount = 0;
   let fpsTime = performance.now();
@@ -467,8 +519,28 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   };
 
   let frameErrorLogged = false;
+  const reusableSceneUpdateResult: SceneUpdateResult = {
+    ok: true,
+    reactorTransformChanged: false,
+    activeParticles: 0,
+  };
 
-  const updateFrame = (delta: number): boolean => {
+  const computeActiveParticleCount = (useLegacyParticleBudget: boolean): number => {
+    const sparkDraw = particles.sparksSystem && particles.sparksSystem.visible ? particles.sparksSystem.geometry.drawRange.count : 0;
+    const energySparkDraw = particles.energySparksSystem && particles.energySparksSystem.visible ? particles.energySparksSystem.geometry.drawRange.count : 0;
+    const dustDraw = particles.dustParticles && particles.dustParticles.visible ? particles.dustParticles.geometry.drawRange.count : 0;
+    const bokehObj = particles.bokehSystem || (particles.sparksSystem?.userData?.bokehSystem as THREE.Points | undefined);
+    const bokehDraw = bokehObj && bokehObj.visible ? bokehObj.geometry.drawRange.count : 0;
+    return particles.sparksSystem && !particles.sparksSystem.visible
+      ? 0
+      : sparkDraw > 0 && sparkDraw < 99999
+        ? sparkDraw + energySparkDraw + dustDraw + bokehDraw
+        : useLegacyParticleBudget
+          ? 88
+          : 450;
+  };
+
+  const updateScene = (delta: number): SceneUpdateResult => {
     try {
       const perfNow = performance.now();
       const elapsedTime = clock.getElapsedTime();
@@ -478,56 +550,45 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
 
     const diagFlags = getActiveDiagnosticFlags();
 
-    // 1. Dynamic Performance Scaling (FPS Regulator) — throttled update (>= 250ms)
-    fpsFrameCount++;
-    if (perfNow - fpsTime >= 250) {
-      currentFps = (fpsFrameCount * 1000) / (perfNow - fpsTime);
-      fpsFrameCount = 0;
-      fpsTime = perfNow;
+    // 1. Legacy FPS Regulator — active only when external runtime profiler does not own telemetry
+    if (!params.externalTelemetryOwned) {
+      fpsFrameCount++;
+      if (perfNow - fpsTime >= 250) {
+        currentFps = (fpsFrameCount * 1000) / (perfNow - fpsTime);
+        fpsFrameCount = 0;
+        fpsTime = perfNow;
 
-      const sparkDraw = particles.sparksSystem && particles.sparksSystem.visible ? particles.sparksSystem.geometry.drawRange.count : 0;
-      const energySparkDraw = particles.energySparksSystem && particles.energySparksSystem.visible ? particles.energySparksSystem.geometry.drawRange.count : 0;
-      const dustDraw = particles.dustParticles && particles.dustParticles.visible ? particles.dustParticles.geometry.drawRange.count : 0;
-      const bokehObj = particles.bokehSystem || (particles.sparksSystem?.userData?.bokehSystem as THREE.Points | undefined);
-      const bokehDraw = bokehObj && bokehObj.visible ? bokehObj.geometry.drawRange.count : 0;
-      const activeTotalParticles =
-        particles.sparksSystem && !particles.sparksSystem.visible
-          ? 0
-          : sparkDraw > 0 && sparkDraw < 99999
-            ? sparkDraw + energySparkDraw + dustDraw + bokehDraw
-            : diagFlags.useLegacyParticleBudget
-              ? 88
-              : 450;
+        const activeTotalParticles = computeActiveParticleCount(Boolean(diagFlags.useLegacyParticleBudget));
+        const measuredFps = Math.round(currentFps);
+        const measuredFrameTime = parseFloat((1000 / Math.max(1, currentFps)).toFixed(1));
+        const measuredThreeTime = parseFloat(lastFrameExecMs.toFixed(1));
+        const measuredDrawCalls = params.renderer?.info.render.calls || 12;
 
-      const measuredFps = Math.round(currentFps);
-      const measuredFrameTime = parseFloat((1000 / Math.max(1, currentFps)).toFixed(1));
-      const measuredThreeTime = parseFloat(lastFrameExecMs.toFixed(1));
-      const measuredDrawCalls = params.renderer?.info.render.calls || 12;
+        uiStore.updateProfilerStats({
+          fps: measuredFps,
+          frameTime: measuredFrameTime,
+          dpr: parseFloat((params.renderer?.getPixelRatio() || 1).toFixed(2)),
+          drawCalls: measuredDrawCalls,
+          particleCount: activeTotalParticles,
+          threeUpdateTime: measuredThreeTime,
+        });
 
-      uiStore.updateProfilerStats({
-        fps: measuredFps,
-        frameTime: measuredFrameTime,
-        dpr: parseFloat((params.renderer?.getPixelRatio() || 1).toFixed(2)),
-        drawCalls: measuredDrawCalls,
-        particleCount: activeTotalParticles,
-        threeUpdateTime: measuredThreeTime,
-      });
+        recordDiagnosticFrameSample({
+          fps: measuredFps,
+          frameTime: measuredFrameTime,
+          threeUpdateTime: measuredThreeTime,
+          drawCalls: measuredDrawCalls,
+          particleCount: activeTotalParticles,
+          cpuLoad: systemStore?.metrics?.cpuLoad ?? systemStore?.cpuUsage ?? uiStore.profilerStats.cpuLoad,
+          gpuLoad: systemStore?.metrics?.gpuLoad ?? uiStore.profilerStats.gpuLoad,
+        });
 
-      recordDiagnosticFrameSample({
-        fps: measuredFps,
-        frameTime: measuredFrameTime,
-        threeUpdateTime: measuredThreeTime,
-        drawCalls: measuredDrawCalls,
-        particleCount: activeTotalParticles,
-        cpuLoad: systemStore?.metrics?.cpuLoad ?? systemStore?.cpuUsage ?? uiStore.profilerStats.cpuLoad,
-        gpuLoad: systemStore?.metrics?.gpuLoad ?? uiStore.profilerStats.gpuLoad,
-      });
-
-      params.onFpsSample?.({
-        fps: currentFps,
-        threeUpdateTimeMs: measuredThreeTime,
-        nowMs: perfNow,
-      });
+        params.onFpsSample?.({
+          fps: currentFps,
+          threeUpdateTimeMs: measuredThreeTime,
+          nowMs: perfNow,
+        });
+      }
     }
 
     // 2. Compute Audio Bands & Visual Targets
@@ -548,9 +609,6 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         uData.timer = 0.35;
         uData.opacity = 0.95;
       });
-    }
-    if (lastObservedState !== state) {
-      const sig = resolveSignatureForState(state);
     }
     lastObservedVoice = voiceState;
     lastObservedState = state;
@@ -707,9 +765,11 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       );
     }
 
-    const gfx: GraphicsConfig | undefined = params.getEffectiveConfig
-      ? params.getEffectiveConfig()
-      : settingsStore.graphicsConfig;
+    const gfx: GraphicsConfig | undefined = params.getEffectiveConfigRef
+      ? (params.getEffectiveConfigRef() as GraphicsConfig)
+      : params.getEffectiveConfig
+        ? params.getEffectiveConfig()
+        : settingsStore.graphicsConfig;
     const isBloomDisabled = gfx ? !gfx.bloomEnabled : settingsStore.graphicsQuality === "Low";
     postfx.bloomPass.enabled = !isBloomDisabled;
     const bloomOffEmissiveBoost = isBloomDisabled ? 1.25 : 1.0;
@@ -935,7 +995,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     }
 
     // 4. Transform & Reactor Root Smoothing (with +10% viewport-safe responsive scaling)
-    const vpTransform = computeViewportTransform(getCoreCenter(), getCoreScale());
+    const vpTransform = getCachedViewportTransform(getCoreCenter(), getCoreScale());
     const targetX3d = vpTransform.x;
     const targetY3d = vpTransform.y;
     const scl = vpTransform.scale;
@@ -1038,27 +1098,10 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       }
 
       // Deterministic Conduit Curves & Outward Energy Flow ("Питает большой треугольник")
-      // Port start points (Vertices of Central Triangle: 270°, 30°, 150°)
-      const portStarts = [
-        { x: 0, y: -2.25, z: 0.22 },
-        { x: 1.948, y: 1.125, z: 0.22 },
-        { x: -1.948, y: 1.125, z: 0.22 },
-      ];
-      const extEnds = [
-        { x: 0, y: -4.85, z: 0.35 },
-        { x: 4.200, y: 2.425, z: 0.35 },
-        { x: -4.200, y: 2.425, z: 0.35 },
-      ];
-      const midPoints = [
-        { x: 0, y: -3.55, z: 0.40 },
-        { x: 3.074, y: 1.775, z: 0.40 },
-        { x: -3.074, y: 1.775, z: 0.40 },
-      ];
-
       conduitRunners.forEach((runner, i) => {
-        const pStart = portStarts[i % 3];
-        const pEnd = extEnds[i % 3];
-        const pMid = midPoints[i % 3];
+        const pStart = CONDUIT_PORT_STARTS[i % 3];
+        const pEnd = CONDUIT_EXT_ENDS[i % 3];
+        const pMid = CONDUIT_MID_POINTS[i % 3];
 
         const u = computeConduitRunnerProgress(
           state,
@@ -1369,7 +1412,56 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       }
     }
 
-    // 14. Render with WebGL context safety check
+    const rg = geometry.reactorGroup;
+    const EPS = 1e-4;
+    const reactorTransformChanged =
+      Math.abs(rg.position.x - prevGroupPx) > EPS ||
+      Math.abs(rg.position.y - prevGroupPy) > EPS ||
+      Math.abs(rg.position.z - prevGroupPz) > EPS ||
+      Math.abs(rg.scale.x - prevGroupSx) > EPS ||
+      Math.abs(rg.scale.y - prevGroupSy) > EPS ||
+      Math.abs(rg.scale.z - prevGroupSz) > EPS ||
+      Math.abs(rg.rotation.x - prevGroupRx) > EPS ||
+      Math.abs(rg.rotation.y - prevGroupRy) > EPS ||
+      Math.abs(rg.rotation.z - prevGroupRz) > EPS;
+    if (reactorTransformChanged) {
+      prevGroupPx = rg.position.x;
+      prevGroupPy = rg.position.y;
+      prevGroupPz = rg.position.z;
+      prevGroupSx = rg.scale.x;
+      prevGroupSy = rg.scale.y;
+      prevGroupSz = rg.scale.z;
+      prevGroupRx = rg.rotation.x;
+      prevGroupRy = rg.rotation.y;
+      prevGroupRz = rg.rotation.z;
+    }
+
+    reusableSceneUpdateResult.ok = true;
+    reusableSceneUpdateResult.reactorTransformChanged = reactorTransformChanged;
+    reusableSceneUpdateResult.activeParticles = computeActiveParticleCount(Boolean(diagFlags.useLegacyParticleBudget));
+    frameErrorLogged = false;
+    return reusableSceneUpdateResult;
+    } catch (err) {
+      if (!frameErrorLogged) {
+        frameErrorLogged = true;
+        console.warn("[A.R.C. StateDriver] Scene update error:", err);
+      }
+      reusableSceneUpdateResult.ok = false;
+      reusableSceneUpdateResult.reactorTransformChanged = false;
+      reusableSceneUpdateResult.activeParticles = 0;
+      return reusableSceneUpdateResult;
+    }
+  };
+
+  /**
+   * Backward-compatible wrapper for legacy callers & unit tests: runs CPU updateScene() + composer.render().
+   * Primary live loop in useReactor3D.ts calls updateScene() directly and owns composer.render().
+   */
+  const updateFrame = (delta: number): boolean => {
+    const perfNow = performance.now();
+    const res = updateScene(delta);
+    if (!res.ok) return false;
+    try {
       const gl = params.renderer?.getContext();
       if (gl && typeof gl.isContextLost === "function" && gl.isContextLost()) {
         return false;
@@ -1388,6 +1480,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   };
 
   return {
+    updateScene,
     updateFrame,
     triggerPulse,
   };

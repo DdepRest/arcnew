@@ -299,9 +299,13 @@ export function mergeGeometryBatch(
 ): THREE.Mesh | null {
   if (meshes.length === 0) return null;
 
+  const allIndexed = meshes.every((m) => Boolean(m.geometry.index));
   const geos: THREE.BufferGeometry[] = [];
   for (const mesh of meshes) {
-    const raw = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    const raw =
+      !allIndexed && mesh.geometry.index
+        ? mesh.geometry.toNonIndexed()
+        : mesh.geometry.clone();
     raw.applyMatrix4(mesh.matrixWorld);
 
     if (!raw.getAttribute('normal')) {

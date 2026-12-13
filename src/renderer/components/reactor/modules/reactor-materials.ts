@@ -328,13 +328,15 @@ export function createReactorMaterials(
       : THREE.LinearMipmapNearestFilter;
 
     for (const tex of [holoReticleMap, triangularReticleMap, plasmaEnergyMap]) {
-      if (!tex) continue;
+      if (!tex || (tex.anisotropy === aniso && tex.minFilter === minFilter)) continue;
       tex.anisotropy = aniso;
       tex.minFilter = minFilter;
       tex.needsUpdate = true;
     }
+    const logoAniso = Math.min(maxHwAniso, Math.max(4, aniso));
     for (const tex of [arcCenterLogoMaps.albedo, arcCenterLogoMaps.normal, arcCenterLogoMaps.roughness]) {
-      tex.anisotropy = Math.min(maxHwAniso, Math.max(4, aniso));
+      if (tex.anisotropy === logoAniso && tex.minFilter === THREE.LinearMipmapLinearFilter && tex.magFilter === THREE.LinearFilter) continue;
+      tex.anisotropy = logoAniso;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.needsUpdate = true;

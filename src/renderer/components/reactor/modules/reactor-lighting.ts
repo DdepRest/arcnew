@@ -21,6 +21,8 @@ export interface ReactorLighting {
     renderer: THREE.WebGLRenderer,
     caps?: GpuCapabilities | null
   ) => void;
+  invalidateShadowMap?: (renderer: THREE.WebGLRenderer) => void;
+  getCurrentShadowMapSize?: () => number;
   dispose: () => void;
 }
 
@@ -158,6 +160,13 @@ export function createReactorLighting(
   }
 
   let currentShadowMapSize = 0;
+  let lastShadowQuality: string | null = null;
+
+  const invalidateShadowMap = (renderer: THREE.WebGLRenderer) => {
+    if (renderer?.shadowMap && renderer.shadowMap.enabled && keyLight.castShadow) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  };
 
   const applyGraphicsConfig = (
     config: GraphicsConfig,
@@ -174,6 +183,7 @@ export function createReactorLighting(
       const safeSize = Math.min(requestedSize, caps?.maxTextureSize ?? 2048);
 
       renderer.shadowMap.enabled = true;
+      renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       keyLight.castShadow = true;
       keyLight.shadow.radius = quality === 'soft2048' ? 2.0 : 2.8;
@@ -185,8 +195,10 @@ export function createReactorLighting(
           keyLight.shadow.map = null;
         }
         keyLight.shadow.mapSize.set(safeSize, safeSize);
+        renderer.shadowMap.needsUpdate = true;
+      } else if (lastShadowQuality !== quality) {
+        renderer.shadowMap.needsUpdate = true;
       }
-      renderer.shadowMap.needsUpdate = true;
     } else {
       keyLight.castShadow = false;
       if (renderer.shadowMap.enabled) {
@@ -198,6 +210,7 @@ export function createReactorLighting(
         currentShadowMapSize = 0;
       }
     }
+    lastShadowQuality = quality;
 
     // Balance neutral studio key/fill/hemi/topSpot deterministically from STUDIO_LIGHT_PRESETS
     hemiLight.intensity = isEco
@@ -282,6 +295,8 @@ export function createReactorLighting(
     trenchLights,
     trenchRectLights,
     applyGraphicsConfig,
+    invalidateShadowMap,
+    getCurrentShadowMapSize: () => currentShadowMapSize,
     dispose,
   };
 }

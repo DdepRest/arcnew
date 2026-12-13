@@ -196,10 +196,10 @@ export function createReactorParticleFlowController(
     reusableResult.absorbedEnergy = 0.0;
 
     if (coreMotesObj) {
-      coreMotesObj.visible = ac.total > 0;
+      coreMotesObj.visible = ac.total > 0 && stageRings > 0.001;
       if (coreMotesObj.material instanceof THREE.PointsMaterial) coreMotesObj.material.color.copy(accentColor);
     }
-    if (!particles || ac.total <= 0) return reusableResult;
+    if (!particles || ac.total <= 0 || stageRings <= 0.001) return reusableResult;
 
     const { smoothTotal, smoothBass, smoothMid, smoothTreble } = envelope;
     const isListening = state === 'listening' || voiceState === 'LISTENING' || voiceState === 'TRIGGERED';

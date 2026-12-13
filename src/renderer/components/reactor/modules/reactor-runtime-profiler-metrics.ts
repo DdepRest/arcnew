@@ -1,0 +1,157 @@
+export type GpuTimingMode = 'frame' | 'pass_diagnostic';
+
+export interface TimingDistribution {
+  avg: number;
+  p95: number;
+  p99: number;
+  sampleCount: number;
+}
+
+export interface EstimatedGpuResourceMemory {
+  isEstimate: true;
+  totalBytes: number;
+  composerTargetsBytes: number;
+  gtaoTargetsBytes: number;
+  bloomChainBytes: number;
+  bokehTargetBytes: number;
+  shadowMapBytes: number;
+  environmentBytes: number;
+  texturesBytes: number;
+}
+
+export interface RuntimeProfilerSnapshot {
+  gpuTimerSupported: boolean;
+  gpuTimingMode: GpuTimingMode;
+  gpuSampleValid: boolean;
+  gpuSampleAgeMs: number | null;
+  lastGpuTimeMs: number | null;
+  achievedAppFps: number;
+  frameInterval: TimingDistribution;
+  cpuUpdate: TimingDistribution;
+  cpuSubmit: TimingDistribution;
+  gpuTime: TimingDistribution;
+  diagnosticPassTimingsMs: Record<string, number>;
+  rendererInfo: {
+    calls: number;
+    triangles: number;
+    points: number;
+    lines: number;
+    geometries: number;
+    textures: number;
+  };
+  estimatedResourceMemoryBytes: EstimatedGpuResourceMemory | null;
+}
+
+export interface EstimateMemoryParams {
+  composerWidth: number;
+  composerHeight: number;
+  composerSamples: number;
+  composerIsHalfFloat: boolean;
+  gtaoEnabled: boolean;
+  gtaoWidth: number;
+  gtaoHeight: number;
+  bloomEnabled: boolean;
+  bloomWidth: number;
+  bloomHeight: number;
+  bokehAllocated: boolean;
+  shadowEnabled: boolean;
+  shadowMapSize: number;
+  pmremQuality: 'eco' | 'standard' | 'high';
+  texturesBytes: number;
+}
+
+const RING_CAPACITY = 120;
+
+export class FloatRingBuffer {
+  private readonly data = new Float64Array(RING_CAPACITY);
+  private readonly scratch = new Float64Array(RING_CAPACITY);
+  private writeIndex = 0;
+  private count = 0;
+
+  push(value: number): void {
+    if (!Number.isFinite(value) || value < 0) return;
+    this.data[this.writeIndex] = value;
+    this.writeIndex = (this.writeIndex + 1) % RING_CAPACITY;
+    if (this.count < RING_CAPACITY) this.count++;
+  }
+
+  clear(): void {
+    this.writeIndex = 0;
+    this.count = 0;
+  }
+
+  getCount(): number {
+    return this.count;
+  }
+
+  summarize(): TimingDistribution {
+    const n = this.count;
+    if (n === 0) return { avg: 0, p95: 0, p99: 0, sampleCount: 0 };
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const v = this.data[i];
+      this.scratch[i] = v;
+      sum += v;
+    }
+    const view = this.scratch.subarray(0, n);
+    view.sort();
+    const p95Idx = Math.min(n - 1, Math.max(0, Math.ceil(n * 0.95) - 1));
+    const p99Idx = Math.min(n - 1, Math.max(0, Math.ceil(n * 0.99) - 1));
+    return {
+      avg: sum / n,
+      p95: view[p95Idx],
+      p99: view[p99Idx],
+      sampleCount: n,
+    };
+  }
+}
+
+export function estimateGpuResourceMemoryBytes(
+  params: EstimateMemoryParams
+): EstimatedGpuResourceMemory {
+  const colorBpp = params.composerIsHalfFloat ? 8 : 4;
+  const depthStencilBpp = 4;
+  const sampleMul = Math.max(1, params.composerSamples || 1);
+  const composerPixels = Math.max(0, params.composerWidth) * Math.max(0, params.composerHeight);
+  const composerTargetsBytes = composerPixels * (colorBpp + depthStencilBpp) * sampleMul * 2;
+
+  const gtaoPixels = params.gtaoEnabled
+    ? Math.max(0, params.gtaoWidth) * Math.max(0, params.gtaoHeight)
+    : 0;
+  const gtaoTargetsBytes = gtaoPixels * (4 + 8 + 4);
+
+  const bloomPixels = params.bloomEnabled
+    ? Math.max(0, params.bloomWidth) * Math.max(0, params.bloomHeight)
+    : 0;
+  const bloomChainBytes = Math.round(bloomPixels * colorBpp * 2 * 1.333);
+
+  const bokehTargetBytes = params.bokehAllocated ? composerPixels * (4 + 4) : 0;
+
+  const shadowMapBytes =
+    params.shadowEnabled && params.shadowMapSize > 0
+      ? params.shadowMapSize * params.shadowMapSize * 4
+      : 0;
+
+  const pmremFace = params.pmremQuality === 'high' ? 256 : params.pmremQuality === 'standard' ? 128 : 64;
+  const environmentBytes = pmremFace * pmremFace * 6 * 8;
+  const texturesBytes = Math.max(0, Math.round(params.texturesBytes || 0));
+
+  return {
+    isEstimate: true,
+    totalBytes:
+      composerTargetsBytes +
+      gtaoTargetsBytes +
+      bloomChainBytes +
+      bokehTargetBytes +
+      shadowMapBytes +
+      environmentBytes +
+      texturesBytes,
+    composerTargetsBytes,
+    gtaoTargetsBytes,
+    bloomChainBytes,
+    bokehTargetBytes,
+    shadowMapBytes,
+    environmentBytes,
+    texturesBytes,
+  };
+}

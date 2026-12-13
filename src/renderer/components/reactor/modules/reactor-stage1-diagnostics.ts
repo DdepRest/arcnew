@@ -3,6 +3,7 @@ import type { ReactorMaterials } from './reactor-materials';
 import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ReactorTextureRegistry } from './reactor-texture-registry';
+import type { ReactorRuntimeProfiler } from './reactor-runtime-profiler';
 import {
   createStage1IsolationHelper,
   type Stage1DiagnosticMode,
@@ -20,50 +21,31 @@ export const DEFAULT_REACTOR_CAMERA = {
 };
 
 export interface Stage1DiagnosticsDeps {
-  scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
-  renderer: THREE.WebGLRenderer;
-  materials: ReactorMaterials;
-  lighting: ReactorLighting;
-  postfx: ReactorPostFX;
-  textureRegistry: ReactorTextureRegistry;
+  scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer;
+  materials: ReactorMaterials; lighting: ReactorLighting; postfx: ReactorPostFX;
+  textureRegistry: ReactorTextureRegistry; profiler?: ReactorRuntimeProfiler | null;
   onRenderLeaseChange?: (active: boolean) => void;
 }
 
 export interface Stage1DiagnosticsController {
-  applyPostUpdateAndRender: () => boolean;
-  isRenderLeaseActive: () => boolean;
-  acquireValidationRenderGate: () => () => void;
-  releaseValidationRenderGate: () => void;
+  applyPreRenderOverrides: () => boolean; applyPostUpdateAndRender: () => boolean;
+  isRenderLeaseActive: () => boolean; acquireValidationRenderGate: () => () => void; releaseValidationRenderGate: () => void;
   getOverrideSnapshot: () => Stage1ManualOverrideSnapshot;
   enterValidationSession: () => Stage1ManualOverrideSnapshot;
   applyValidationStageMode: (mode: Stage1DiagnosticMode, grayscale: boolean) => void;
   captureValidationSnapshot: () => Stage1CapturedFrameSnapshot;
   exitValidationSession: (snapshot: Stage1ManualOverrideSnapshot) => Stage1RestorationResult;
-  isValidationIsolationActive: () => boolean;
-  isLazyIsolationHelperAllocated: () => boolean;
+  isValidationIsolationActive: () => boolean; isLazyIsolationHelperAllocated: () => boolean;
   setViewPreset: (preset: Stage1ViewPreset) => Stage1ViewPreset;
   setBloomOverride: (enabled: boolean | null) => boolean | null;
-  setNeutralStudioMode: (
-    enabled: boolean,
-    showSwatches?: boolean
-  ) => { neutralStudioEnabled: boolean; swatchesVisible: boolean };
-  setDiagnosticMode: (mode: Stage1DiagnosticMode) => Stage1DiagnosticMode;
-  getDiagnosticMode: () => Stage1DiagnosticMode;
+  setNeutralStudioMode: (enabled: boolean, showSwatches?: boolean) => { neutralStudioEnabled: boolean; swatchesVisible: boolean };
+  setDiagnosticMode: (mode: Stage1DiagnosticMode) => Stage1DiagnosticMode; getDiagnosticMode: () => Stage1DiagnosticMode;
   setNeutralOnlyLightingMode: (enabled: boolean) => boolean;
-  setGrayscaleMode: (enabled: boolean) => boolean;
-  isGrayscaleMode: () => boolean;
-  getSceneStats: () => Stage1SceneStats;
-  resetOverrides: () => void;
-  dispose: () => void;
+  setGrayscaleMode: (enabled: boolean) => boolean; isGrayscaleMode: () => boolean;
+  getSceneStats: () => Stage1SceneStats; resetOverrides: () => void; dispose: () => void;
 }
 
-const VALID_DIAGNOSTIC_MODES = new Set<Stage1DiagnosticMode>([
-  'production',
-  'neutral-combined',
-  'neutral-direct-only',
-  'pmrem-only',
-]);
+const VALID_DIAGNOSTIC_MODES = new Set<Stage1DiagnosticMode>(['production', 'neutral-combined', 'neutral-direct-only', 'pmrem-only']);
 
 export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1DiagnosticsController {
   const { scene, camera, renderer, materials, lighting, postfx, textureRegistry } = deps;
@@ -114,7 +96,12 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     camera.updateProjectionMatrix();
   };
 
-  const applyPostUpdateAndRender = (): boolean => {
+  const renderIsolated = () => {
+    if (deps.profiler) deps.profiler.runIsolatedMeasurement(() => postfx.composer.render());
+    else postfx.composer.render();
+  };
+
+  const applyPreRenderOverrides = (): boolean => {
     if (!hasActiveOverride()) {
       diagRenderErrorLogged = false;
       return true;
@@ -122,19 +109,33 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     try {
       const gl = renderer && typeof renderer.getContext === 'function' ? renderer.getContext() : null;
       if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) return false;
-
       applyCameraPreset();
       if (neutralStudioEnabled) getOrCreateHelper().applyLegacyStudio(swatchesVisible);
       else if (activeDiagnosticMode !== 'production') getOrCreateHelper().applyIsolation(activeDiagnosticMode);
-
       if (bloomOverride !== null) {
         postfx.bloomPass.enabled = bloomOverride;
         if (!bloomOverride) postfx.bloomPass.strength = 0;
       }
       if (grayscaleEnabled) getOrCreateHelper().applyGrayscale();
-
-      postfx.composer.render();
       diagRenderErrorLogged = false;
+      return true;
+    } catch (err) {
+      if (!diagRenderErrorLogged) {
+        diagRenderErrorLogged = true;
+        console.warn('[A.R.C. Stage1Diagnostics] Diagnostic override apply failed:', err);
+      }
+      return false;
+    }
+  };
+
+  const applyPostUpdateAndRender = (): boolean => {
+    if (!hasActiveOverride()) {
+      diagRenderErrorLogged = false;
+      return true;
+    }
+    if (!applyPreRenderOverrides()) return false;
+    try {
+      renderIsolated();
       return true;
     } catch (err) {
       if (!diagRenderErrorLogged) {
@@ -146,7 +147,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   };
 
   const getSceneStats = (): Stage1SceneStats =>
-    collectStage1SceneStats({ scene, camera, renderer, materials, lighting, postfx, textureRegistry });
+    collectStage1SceneStats({ scene, camera, renderer, materials, lighting, postfx, textureRegistry, profiler: deps.profiler });
 
   const applyDiagnosticModeInternal = (mode: Stage1DiagnosticMode, renderImmediately: boolean): Stage1DiagnosticMode => {
     const nextMode: Stage1DiagnosticMode = VALID_DIAGNOSTIC_MODES.has(mode) ? mode : 'production';
@@ -163,7 +164,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     else disposeHelperIfIdle();
     if (renderImmediately) {
       if (hasActiveOverride()) applyPostUpdateAndRender();
-      else postfx.composer.render();
+      else renderIsolated();
     }
     return activeDiagnosticMode;
   };
@@ -191,7 +192,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       disposeHelperIfIdle();
       if (renderImmediately) {
         if (hasActiveOverride()) applyPostUpdateAndRender();
-        else postfx.composer.render();
+        else renderIsolated();
       }
     }
     return grayscaleEnabled;
@@ -237,7 +238,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       helper?.restoreLegacyStudio();
       disposeHelperIfIdle();
       if (hasActiveOverride()) applyPostUpdateAndRender();
-      else postfx.composer.render();
+      else renderIsolated();
     }
     return { neutralStudioEnabled, swatchesVisible };
   };
@@ -255,7 +256,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     helper?.restoreGrayscale();
     disposeHelperIfIdle();
     applyCameraPreset();
-    postfx.composer.render();
+    renderIsolated();
   };
 
   const getOverrideSnapshot = (): Stage1ManualOverrideSnapshot => ({
@@ -295,7 +296,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       errors.push(`Category 4 (Manual Overrides): ${e?.message || String(e)}`);
     }
 
-    try { postfx.composer.render(); } catch (e: any) { errors.push(`Category 6 (Final Render): ${e?.message || String(e)}`); }
+    try { renderIsolated(); } catch (e: any) { errors.push(`Category 6 (Final Render): ${e?.message || String(e)}`); }
     return { ok: errors.length === 0, errors };
   };
 
@@ -328,7 +329,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
 
   const captureValidationSnapshot = (): Stage1CapturedFrameSnapshot =>
     captureStage1FrameSnapshot(
-      { scene, camera, renderer, materials, lighting, postfx, textureRegistry },
+      { scene, camera, renderer, materials, lighting, postfx, textureRegistry, profiler: deps.profiler },
       { diagnosticMode: activeDiagnosticMode, grayscaleEnabled }
     );
 
@@ -351,6 +352,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   };
 
   const controller: Stage1DiagnosticsController = {
+    applyPreRenderOverrides,
     applyPostUpdateAndRender,
     isRenderLeaseActive: () => activeRenderGateTokens.size > 0,
     acquireValidationRenderGate,

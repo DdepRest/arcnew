@@ -12,38 +12,21 @@ import * as path from 'path';
 import { getAllowedRoots, isPathAllowed } from '../services/files.service';
 import { modulesCapabilityService } from '../services/modules-capability.service';
 import type { ModulesStatusRequestOptions } from '../../shared/config/modules-capability.registry';
+import {
+  normalizePerfConfig,
+  serializePerfConfig,
+  type PerfConfig,
+  type PerfConfigLoadPayload,
+} from '../../shared/config/perf-config';
+import {
+  getAppliedDisableVsyncAtStartup,
+  readCurrentMainWindowDisplayFrequency,
+} from '../services/display-frequency.service';
 
-export interface PerfConfig {
-  targetFps: string;
-  disableVsync: boolean;
-}
+export type { PerfConfig, PerfConfigLoadPayload };
 
 export function migratePerfConfig(raw: unknown): PerfConfig {
-  const cfg = (raw ?? {}) as Record<string, any>;
-  
-  // Set defaults
-  const result: PerfConfig = {
-    targetFps: 'auto',
-    disableVsync: false
-  };
-
-  // Force-migrate старый unlimited -> auto, 65 -> 60
-  if (cfg.targetFps === 'unlimited') {
-    result.targetFps = 'auto';
-  } else if (cfg.targetFps === '65') {
-    result.targetFps = '60';
-  } else if (cfg.targetFps) {
-    result.targetFps = cfg.targetFps;
-  }
-
-  // Force-migrate disableVsync: true -> false
-  if (cfg.disableVsync === true) {
-    result.disableVsync = false;
-  } else if (typeof cfg.disableVsync === 'boolean') {
-    result.disableVsync = cfg.disableVsync;
-  }
-
-  return result;
+  return normalizePerfConfig(raw).config;
 }
 
 export function registerSystemIpc() {
@@ -337,12 +320,20 @@ export function registerSystemIpc() {
   ipcMain.handle('system:save-perf-config', async (_event, config) => {
     try {
       const configPath = getPerfConfigPath();
-      fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+      const serialized = serializePerfConfig({
+        targetFps: config?.targetFps,
+        disableVsync: config?.disableVsync,
+      });
+      fs.writeFileSync(configPath, JSON.stringify(serialized, null, 2), 'utf-8');
       return { success: true };
     } catch (err) {
       console.error('[FPS Config] Error saving perf config:', err);
       return { success: false, error: String(err) };
     }
+  });
+
+  ipcMain.handle('system:get-display-frequency', async () => {
+    return readCurrentMainWindowDisplayFrequency();
   });
 
   const handleWriteClipboard = async (_event: any, text: string) => {
@@ -361,16 +352,23 @@ export function registerSystemIpc() {
   ipcMain.handle('system:write-clipboard', handleWriteClipboard);
   ipcMain.handle('clipboard:writeText', handleWriteClipboard);
 
-  ipcMain.handle('system:load-perf-config', async () => {
+  ipcMain.handle('system:load-perf-config', async (): Promise<PerfConfigLoadPayload> => {
+    const appliedDisableVsync = getAppliedDisableVsyncAtStartup();
     try {
       const configPath = getPerfConfigPath();
       if (fs.existsSync(configPath)) {
         const fileContent = fs.readFileSync(configPath, 'utf-8');
-        return migratePerfConfig(JSON.parse(fileContent));
+        const normalized = normalizePerfConfig(JSON.parse(fileContent));
+        if (normalized.migratedFromLegacy) {
+          try {
+            fs.writeFileSync(configPath, JSON.stringify(normalized.config, null, 2), 'utf-8');
+          } catch {}
+        }
+        return { ...normalized.config, appliedDisableVsync };
       }
     } catch (err) {
       console.error('[FPS Config] Error loading perf config:', err);
     }
-    return migratePerfConfig(null);
+    return { ...normalizePerfConfig(null).config, appliedDisableVsync };
   });
 }

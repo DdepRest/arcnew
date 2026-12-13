@@ -15,15 +15,17 @@ export type BenchmarkedPresetId = GraphicsPreset;
 
 export interface StageMeasurement {
   stage: 1 | 2 | 3 | 4; name: string; configSummary: string; avgFps: number; minFps: number;
-  frameTimeMs: number; p95FrameTimeMs: number; threeUpdateTimeMs: number; drawCalls: number;
-  particleCount: number; cpuPercent: number; gpuPercent: number; samplesCount: number;
+  frameTimeMs: number; p95FrameTimeMs: number; p99FrameTimeMs?: number; threeUpdateTimeMs: number;
+  cpuUpdateMs?: number; cpuSubmitMs?: number; gpuTimeMs?: number | null;
+  drawCalls: number; particleCount: number; cpuPercent: number; gpuPercent: number; samplesCount: number;
   twoDLinesEnabled: boolean; perimeterPointLightsVisible: boolean; particleTierMode: 'legacy-88' | '3tier-204';
 }
 
 export interface PresetMeasurement {
   preset: BenchmarkedPresetId; labelRu: string; configSummary: string; avgFps: number; minFps: number;
-  frameTimeMs: number; p95FrameTimeMs: number; threeUpdateTimeMs: number; drawCalls: number;
-  particleCount: number; cpuPercent: number; gpuPercent: number; samplesCount: number;
+  frameTimeMs: number; p95FrameTimeMs: number; p99FrameTimeMs?: number; threeUpdateTimeMs: number;
+  cpuUpdateMs?: number; cpuSubmitMs?: number; gpuTimeMs?: number | null;
+  drawCalls: number; particleCount: number; cpuPercent: number; gpuPercent: number; samplesCount: number;
 }
 
 export interface DiagnosticSweepReport {
@@ -51,16 +53,13 @@ const optimalPerimeterLights = ref(false);
 
 interface RawSample {
   fps: number; frameTime: number; threeUpdateTime: number; drawCalls: number; particleCount: number; cpu: number; gpu: number;
+  cpuUpdateMs?: number; cpuSubmitMs?: number; gpuTimeMs?: number | null; frameTimeP95?: number; frameTimeP99?: number;
 }
 
 export interface RawBottleneckFrameSample {
-  fps: number;
-  frameTime: number;
-  threeUpdateTime: number;
-  drawCalls: number;
-  particleCount: number;
-  cpuLoad: number | null;
-  gpuLoad: number | null;
+  fps: number; frameTime: number; threeUpdateTime: number; drawCalls: number; particleCount: number;
+  cpuLoad: number | null; gpuLoad: number | null;
+  cpuUpdateMs?: number; cpuSubmitMs?: number; gpuTimeMs?: number | null; frameTimeP95?: number; frameTimeP99?: number;
 }
 
 const rawSampleListeners = new Set<(sample: RawBottleneckFrameSample) => void>();
@@ -166,44 +165,54 @@ function summarizeBuffer(buf: RawSample[]) {
   const minFps = Math.round(Math.min(...buf.map((x) => x.fps)));
   const frameTimeMs = Number((buf.reduce((a, b) => a + b.frameTime, 0) / n).toFixed(1));
   const sortedMs = [...buf.map((x) => x.frameTime)].sort((a, b) => a - b);
-  const p95FrameTimeMs = Number(sortedMs[Math.min(sortedMs.length - 1, Math.floor(sortedMs.length * 0.95))].toFixed(1));
+  const p95Raw = buf[buf.length - 1].frameTimeP95 ?? sortedMs[Math.min(sortedMs.length - 1, Math.floor(sortedMs.length * 0.95))];
+  const p99Raw = buf[buf.length - 1].frameTimeP99 ?? sortedMs[Math.min(sortedMs.length - 1, Math.floor(sortedMs.length * 0.99))];
+  const p95FrameTimeMs = Number(p95Raw.toFixed(1));
+  const p99FrameTimeMs = Number(p99Raw.toFixed(1));
   const threeUpdateTimeMs = Number((buf.reduce((a, b) => a + b.threeUpdateTime, 0) / n).toFixed(1));
+  const cpuUpdVals = buf.map((x) => x.cpuUpdateMs).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const cpuSubVals = buf.map((x) => x.cpuSubmitMs).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const gpuVals = buf.map((x) => x.gpuTimeMs).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const cpuUpdateMs = cpuUpdVals.length > 0 ? Number((cpuUpdVals.reduce((a, b) => a + b, 0) / cpuUpdVals.length).toFixed(2)) : undefined;
+  const cpuSubmitMs = cpuSubVals.length > 0 ? Number((cpuSubVals.reduce((a, b) => a + b, 0) / cpuSubVals.length).toFixed(2)) : undefined;
+  const gpuTimeMs = gpuVals.length > 0 ? Number((gpuVals.reduce((a, b) => a + b, 0) / gpuVals.length).toFixed(2)) : null;
   const drawCalls = Math.round(buf[buf.length - 1].drawCalls);
   const particleCount = Math.round(buf[buf.length - 1].particleCount);
   const cpuPercent = Math.round(buf.reduce((a, b) => a + b.cpu, 0) / n);
   const gpuPercent = Math.round(buf.reduce((a, b) => a + b.gpu, 0) / n);
-  return { avgFps, minFps, frameTimeMs, p95FrameTimeMs, threeUpdateTimeMs, drawCalls, particleCount, cpuPercent, gpuPercent, samplesCount: n };
+  return { avgFps, minFps, frameTimeMs, p95FrameTimeMs, p99FrameTimeMs, threeUpdateTimeMs, cpuUpdateMs, cpuSubmitMs, gpuTimeMs, drawCalls, particleCount, cpuPercent, gpuPercent, samplesCount: n };
 }
 
-function finalizeStageBuffer(stageId: 1 | 2 | 3 | 4) {
+function finalizeStageBuffer(stageId: 1 | 2 | 3 | 4, shouldPersist = false) {
   const buf = stageSampleBuffers[stageId];
   if (!buf || buf.length === 0) return;
   stagesState.value = { ...stagesState.value, [stageId]: { ...stagesState.value[stageId], ...summarizeBuffer(buf) } };
   lastUpdatedIso.value = new Date().toISOString();
-  persistReport();
+  if (shouldPersist) persistReport();
 }
 
-function finalizePresetBuffer(presetId: BenchmarkedPresetId) {
+function finalizePresetBuffer(presetId: BenchmarkedPresetId, shouldPersist = false) {
   const buf = presetSampleBuffers[presetId];
   if (!buf || buf.length === 0) return;
   const summary = summarizeBuffer(buf);
   presetsState.value = { ...presetsState.value, [presetId]: { ...presetsState.value[presetId], ...summary } };
   lastUpdatedIso.value = new Date().toISOString();
-  persistReport();
+  if (shouldPersist) persistReport();
 }
 
 export function recordDiagnosticFrameSample(sample: {
-  fps: number; frameTime: number; threeUpdateTime: number; drawCalls: number; particleCount: number; cpuLoad?: number; gpuLoad?: number;
+  fps: number; frameTime: number; threeUpdateTime: number; drawCalls: number; particleCount: number;
+  cpuLoad?: number; gpuLoad?: number; cpuUpdateMs?: number; cpuSubmitMs?: number;
+  gpuTimeMs?: number | null; frameTimeP95?: number; frameTimeP99?: number;
 }) {
   if (rawSampleListeners.size > 0) {
     const rawTap: RawBottleneckFrameSample = {
-      fps: sample.fps,
-      frameTime: sample.frameTime,
-      threeUpdateTime: sample.threeUpdateTime,
-      drawCalls: sample.drawCalls,
-      particleCount: sample.particleCount,
+      fps: sample.fps, frameTime: sample.frameTime, threeUpdateTime: sample.threeUpdateTime,
+      drawCalls: sample.drawCalls, particleCount: sample.particleCount,
       cpuLoad: typeof sample.cpuLoad === 'number' && Number.isFinite(sample.cpuLoad) ? sample.cpuLoad : null,
       gpuLoad: typeof sample.gpuLoad === 'number' && Number.isFinite(sample.gpuLoad) ? sample.gpuLoad : null,
+      cpuUpdateMs: sample.cpuUpdateMs, cpuSubmitMs: sample.cpuSubmitMs, gpuTimeMs: sample.gpuTimeMs,
+      frameTimeP95: sample.frameTimeP95, frameTimeP99: sample.frameTimeP99,
     };
     for (const listener of [...rawSampleListeners]) {
       try { listener(rawTap); } catch {}
@@ -213,12 +222,14 @@ export function recordDiagnosticFrameSample(sample: {
   const raw: RawSample = {
     fps: sample.fps, frameTime: sample.frameTime, threeUpdateTime: sample.threeUpdateTime,
     drawCalls: sample.drawCalls, particleCount: sample.particleCount, cpu: sample.cpuLoad ?? 10, gpu: sample.gpuLoad ?? 18,
+    cpuUpdateMs: sample.cpuUpdateMs, cpuSubmitMs: sample.cpuSubmitMs, gpuTimeMs: sample.gpuTimeMs,
+    frameTimeP95: sample.frameTimeP95, frameTimeP99: sample.frameTimeP99,
   };
   if (sweepCurrentPreset.value && performance.now() - presetEnteredAt >= 750) {
     const pBuf = presetSampleBuffers[sweepCurrentPreset.value];
     pBuf.push(raw);
     if (pBuf.length > 40) pBuf.shift();
-    finalizePresetBuffer(sweepCurrentPreset.value);
+    finalizePresetBuffer(sweepCurrentPreset.value, false);
     return;
   }
   const mode = activeStage.value;
@@ -226,7 +237,7 @@ export function recordDiagnosticFrameSample(sample: {
   const buf = stageSampleBuffers[mode];
   buf.push(raw);
   if (buf.length > 40) buf.shift();
-  finalizeStageBuffer(mode);
+  finalizeStageBuffer(mode, false);
 }
 
 export function getActiveBottleneckStage(): DiagnosticStageMode {
@@ -234,7 +245,7 @@ export function getActiveBottleneckStage(): DiagnosticStageMode {
 }
 
 export function setBottleneckStageInternal(stage: DiagnosticStageMode): void {
-  if (activeStage.value !== 'auto' && activeStage.value !== stage) finalizeStageBuffer(activeStage.value);
+  if (activeStage.value !== 'auto' && activeStage.value !== stage) finalizeStageBuffer(activeStage.value, true);
   activeStage.value = stage;
   stageEnteredAt = performance.now();
   if (stage !== 'auto') stageSampleBuffers[stage] = [];
@@ -291,6 +302,7 @@ export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
     sweepRemainingSec.value = Math.max(0, Math.ceil((totalMs - elapsed) / 1000));
   }, 200);
 
+  persistReport();
   try {
     for (const presetId of presetOrder) {
       sweepCurrentPreset.value = presetId;
@@ -298,7 +310,7 @@ export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
       settingsStore.applyGraphicsPreset(presetId);
       presetEnteredAt = performance.now();
       await new Promise((resolve) => setTimeout(resolve, stepMs));
-      finalizePresetBuffer(presetId);
+      finalizePresetBuffer(presetId, true);
     }
   } finally {
     window.clearInterval(timerId);
@@ -337,12 +349,13 @@ export async function runDiagnosticSweep(): Promise<DiagnosticSweepReport> {
     sweepRemainingSec.value = Math.max(0, Math.ceil((totalDurationMs - elapsed) / 1000));
   }, 200);
 
+  persistReport();
   try {
     for (const st of stageOrder) {
       sweepCurrentStage.value = st;
       setBottleneckStageInternal(st);
       await new Promise((resolve) => setTimeout(resolve, stageDurationMs));
-      finalizeStageBuffer(st);
+      finalizeStageBuffer(st, true);
     }
   } finally {
     window.clearInterval(timerId);

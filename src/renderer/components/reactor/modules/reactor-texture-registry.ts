@@ -689,7 +689,7 @@ export class ReactorTextureRegistry {
       const sets = [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper];
       for (const s of sets) {
         for (const tex of [s.albedo, s.normal, s.roughness, s.ao]) {
-          if (tex) {
+          if (tex && (tex.anisotropy !== anisotropy || tex.minFilter !== minFilter)) {
             tex.anisotropy = anisotropy;
             tex.minFilter = minFilter;
             tex.needsUpdate = true;
@@ -697,13 +697,34 @@ export class ReactorTextureRegistry {
         }
       }
       for (const extraTex of [bundle.gunmetalRoughness, bundle.heatTintedRoughness]) {
-        if (extraTex) {
+        if (extraTex && (extraTex.anisotropy !== anisotropy || extraTex.minFilter !== minFilter)) {
           extraTex.anisotropy = anisotropy;
           extraTex.minFilter = minFilter;
           extraTex.needsUpdate = true;
         }
       }
     });
+  }
+
+  public getEstimatedTextureMemoryBytes(): number {
+    // Honest estimate: RGBA8 with mipmap chain (~1.333x base level)
+    let bytes = 0;
+    const addTex = (tex?: THREE.CanvasTexture | null) => {
+      const img = tex?.image as { width?: number; height?: number } | undefined;
+      if (!img?.width || !img?.height) return;
+      bytes += Math.round(img.width * img.height * 4 * 1.333);
+    };
+    this.cache.forEach((bundle) => {
+      for (const s of [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper]) {
+        addTex(s.albedo);
+        addTex(s.normal);
+        addTex(s.roughness);
+        addTex(s.ao);
+      }
+      addTex(bundle.gunmetalRoughness);
+      addTex(bundle.heatTintedRoughness);
+    });
+    return bytes;
   }
 
   public getActiveTier(): PbrTextureTier {

@@ -4,6 +4,7 @@ import type { ReactorMaterials } from './reactor-materials';
 import type { Stage1DiagnosticMode } from './reactor-neutral-only-diagnostic';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ReactorTextureRegistry } from './reactor-texture-registry';
+import type { ReactorRuntimeProfiler } from './reactor-runtime-profiler';
 import type {
   Stage1CapturedFrameSnapshot,
   Stage1LightCounts,
@@ -19,6 +20,7 @@ export interface SnapshotCollectorDeps {
   lighting: ReactorLighting;
   postfx: ReactorPostFX;
   textureRegistry: ReactorTextureRegistry;
+  profiler?: ReactorRuntimeProfiler | null;
 }
 
 import { isValidReportPngDataUri } from '../../../../shared/diagnostics/unified-gpu-report-validator';
@@ -59,47 +61,55 @@ export function collectStage1SceneStats(deps: SnapshotCollectorDeps): Stage1Scen
   let composerTotalCalls = 0;
   let composerTotalTriangles = 0;
 
-  try {
-    if (hasInfo) {
-      renderer.info.autoReset = false;
-      if (typeof renderer.info.reset === 'function') renderer.info.reset();
-    }
-    if (renderer && typeof renderer.render === 'function') {
-      try {
-        if (typeof renderer.setRenderTarget === 'function') {
-          renderer.setRenderTarget(postfx.composer.renderTarget1 ?? null);
+  const runMeasure = () => {
+    try {
+      if (hasInfo) {
+        renderer.info.autoReset = false;
+        if (typeof renderer.info.reset === 'function') renderer.info.reset();
+      }
+      if (renderer && typeof renderer.render === 'function') {
+        try {
+          if (typeof renderer.setRenderTarget === 'function') {
+            renderer.setRenderTarget(postfx.composer.renderTarget1 ?? null);
+          }
+          renderer.render(scene, camera);
+          if (hasInfo) {
+            sceneCalls = renderer.info.render.calls;
+            sceneTriangles = renderer.info.render.triangles;
+            scenePoints = renderer.info.render.points;
+            sceneLines = renderer.info.render.lines;
+          }
+        } finally {
+          if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(prevTarget);
         }
-        renderer.render(scene, camera);
-        if (hasInfo) {
-          sceneCalls = renderer.info.render.calls;
-          sceneTriangles = renderer.info.render.triangles;
-          scenePoints = renderer.info.render.points;
-          sceneLines = renderer.info.render.lines;
-        }
-      } finally {
-        if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(prevTarget);
+      }
+      if (hasInfo && typeof renderer.info.reset === 'function') renderer.info.reset();
+      postfx.composer.render();
+      if (hasInfo) {
+        composerTotalCalls = renderer.info.render.calls;
+        composerTotalTriangles = renderer.info.render.triangles;
+      }
+    } finally {
+      if (renderer && typeof renderer.setRenderTarget === 'function') {
+        try {
+          renderer.setRenderTarget(prevTarget);
+        } catch {}
+      }
+      if (hasInfo && prevCounters) {
+        renderer.info.autoReset = prevAutoReset;
+        renderer.info.render.calls = prevCounters.calls;
+        renderer.info.render.triangles = prevCounters.triangles;
+        renderer.info.render.points = prevCounters.points;
+        renderer.info.render.lines = prevCounters.lines;
+        renderer.info.render.frame = prevCounters.frame;
       }
     }
-    if (hasInfo && typeof renderer.info.reset === 'function') renderer.info.reset();
-    postfx.composer.render();
-    if (hasInfo) {
-      composerTotalCalls = renderer.info.render.calls;
-      composerTotalTriangles = renderer.info.render.triangles;
-    }
-  } finally {
-    if (renderer && typeof renderer.setRenderTarget === 'function') {
-      try {
-        renderer.setRenderTarget(prevTarget);
-      } catch {}
-    }
-    if (hasInfo && prevCounters) {
-      renderer.info.autoReset = prevAutoReset;
-      renderer.info.render.calls = prevCounters.calls;
-      renderer.info.render.triangles = prevCounters.triangles;
-      renderer.info.render.points = prevCounters.points;
-      renderer.info.render.lines = prevCounters.lines;
-      renderer.info.render.frame = prevCounters.frame;
-    }
+  };
+
+  if (deps.profiler) {
+    deps.profiler.runIsolatedMeasurement(runMeasure);
+  } else {
+    runMeasure();
   }
 
   let totalMeshes = 0;

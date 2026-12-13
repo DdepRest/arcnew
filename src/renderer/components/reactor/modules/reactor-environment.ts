@@ -109,6 +109,9 @@ export function createReactorStudioEnvironment(
       disposeEnvScene(studioScene);
       targetCache.set(quality, rt);
     }
+    if (currentQuality === quality && scene.environment === rt.texture) {
+      return rt.texture;
+    }
     currentQuality = quality;
     scene.environment = rt.texture;
     return rt.texture;

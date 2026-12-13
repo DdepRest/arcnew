@@ -1,0 +1,89 @@
+import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
+import type { GpuCapabilities } from './reactor-gpu-capabilities';
+import type { ReactorTextureRegistry } from './reactor-texture-registry';
+import type { GpuTimingMode } from './reactor-runtime-profiler';
+import type { IntentionalThrottleReason } from './reactor-frame-scheduler';
+import type { BottleneckClass } from './reactor-bottleneck-classifier';
+
+export type { IntentionalThrottleReason };
+
+export interface AdaptiveFrameSampleInput {
+  fps: number;
+  threeUpdateTimeMs: number;
+  nowMs: number;
+  autoAdjustGraphics: boolean;
+  isDiagnosticActive: boolean;
+  isHighComputeLoad: boolean;
+  isEcoIdleThrottled: boolean;
+  expectedTargetFps: number;
+  intentionalThrottleReason: IntentionalThrottleReason;
+  cpuUpdateMs?: number;
+  cpuSubmitMs?: number;
+  gpuTimeMs?: number | null;
+  gpuSampleValid?: boolean;
+  gpuSampleAgeMs?: number | null;
+  gpuTimerSupported?: boolean;
+  frameIntervalP95Ms?: number;
+  gpuTimingMode?: GpuTimingMode;
+}
+
+export interface AdaptiveRuntimeOverrides {
+  renderScale?: number | null;
+  bloomResolutionScale?: GraphicsConfig['bloomResolutionScale'] | null;
+  gtaoResolutionScale?: number | null;
+  shadowQuality?: GraphicsConfig['shadowQuality'] | null;
+  aoMode?: GraphicsConfig['aoMode'] | null;
+  disableAo?: boolean;
+  msaaSamples?: GraphicsConfig['msaaSamples'] | null;
+  fxaaEnabled?: boolean | null;
+  dofEnabled?: boolean | null;
+  volumetricRays?: boolean | null;
+  disableVolumetricRays?: boolean;
+  dynamicPointLights?: GraphicsConfig['dynamicPointLights'] | null;
+  disableExtraLights?: boolean;
+  particleDensityCap?: GraphicsConfig['particleDensity'] | null;
+}
+
+export interface QualityManagerStateSnapshot {
+  baseConfig: GraphicsConfig;
+  showcaseOverrideActive: boolean;
+  transientDiagnosticConfig: GraphicsConfig | null;
+  currentStep: number;
+  adaptiveOverrides: AdaptiveRuntimeOverrides;
+  lowFpsStreak: number;
+  highFpsStreak: number;
+  activeReason: string | null;
+  remainingWarmupMs: number;
+  remainingCooldownMs: number;
+}
+
+export interface GraphicsQualityManager {
+  readonly capabilities: GpuCapabilities;
+  readonly textureRegistry: ReactorTextureRegistry;
+  applyBaseConfig: (rawConfig: GraphicsConfig) => void;
+  setShowcaseOverride: (active: boolean) => void;
+  setTransientDiagnosticConfig: (config: GraphicsConfig | null) => void;
+  getTransientDiagnosticConfig: () => GraphicsConfig | null;
+  getQualityManagerSnapshot: () => QualityManagerStateSnapshot;
+  restoreQualityManagerSnapshot: (snapshot: QualityManagerStateSnapshot) => void;
+  setAdaptiveOverrides: (overrides: AdaptiveRuntimeOverrides) => void;
+  getAdaptiveOverrides: () => AdaptiveRuntimeOverrides;
+  getEffectiveConfig: () => GraphicsConfig;
+  getEffectiveConfigRef: () => Readonly<GraphicsConfig>;
+  getConfigVersion: () => number;
+  getEffectiveRenderScale: () => number;
+  getDegradationStep: () => number;
+  getBottleneckState: () => {
+    kind: BottleneckClass;
+    confidence: number;
+    headroomConfirmed: boolean;
+  };
+  evaluateAdaptiveFrameSample: (sample: AdaptiveFrameSampleInput) => {
+    changed: boolean;
+    step: number;
+    activeReason: string | null;
+    bottleneck: BottleneckClass;
+    headroomConfirmed: boolean;
+  };
+  dispose: () => void;
+}

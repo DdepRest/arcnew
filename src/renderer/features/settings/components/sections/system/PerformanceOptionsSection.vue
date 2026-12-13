@@ -89,10 +89,18 @@
           <SettingsRow
             id="system.perf.vsync"
             label="Отключить вертикальную синхронизацию (VSync)"
-            description="Может устранить микрофризы на некоторых мониторах с переменной частотой."
-            data-search="отключить вертикальную синхронизацию vsync вертикальная синхронизация микрофризы"
+            :description="vsyncDescription"
+            data-search="отключить вертикальную синхронизацию vsync вертикальная синхронизация микрофризы перезапуск"
           >
-            <ArcToggle v-model="store.disableVsync" />
+            <div class="flex items-center gap-3">
+              <span
+                v-if="store.vsyncRestartRequired"
+                class="text-[11px] font-mono text-[var(--status-warn)]"
+              >
+                Требуется перезапуск
+              </span>
+              <ArcToggle v-model="store.disableVsync" />
+            </div>
           </SettingsRow>
         </SettingsBlock>
       </SettingsGroup>
@@ -118,11 +126,21 @@ const presetOrder = GRAPHICS_PRESET_ORDER;
 const presetMeta = GRAPHICS_PRESET_META;
 
 const activePresetLabel = computed(() => presetMeta[store.graphicsPreset]?.titleRu || presetMeta.Balanced.titleRu);
+const vsyncDescription = computed(() =>
+  store.vsyncRestartRequired
+    ? 'Изменение VSync применяется только при запуске приложения — требуется перезапуск.'
+    : 'Может устранить микрофризы на некоторых мониторах с переменной частотой.'
+);
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
-  { label: 'Целевой FPS', value: store.targetFps === 'auto' ? 'Авто (60)' : `${store.targetFps} FPS`, tone: 'accent', detail: 'Лимит планировщика RAF' },
+  { label: 'Целевой FPS', value: store.targetFps === 'auto' ? 'Авто' : store.targetFps === 'unlimited' ? 'Без лимита' : `${store.targetFps} FPS`, tone: 'accent', detail: 'Лимит планировщика RAF' },
   { label: 'Шаблон графики', value: activePresetLabel.value, tone: 'default', detail: 'Активный профиль 3D' },
-  { label: 'Синхронизация VSync', value: store.disableVsync ? 'Отключена' : 'Включена', tone: store.disableVsync ? 'warn' : 'default', detail: 'Кадровый буфер GPU' },
+  {
+    label: 'Синхронизация VSync',
+    value: store.disableVsync ? 'Отключена' : 'Включена',
+    tone: store.vsyncRestartRequired || store.disableVsync ? 'warn' : 'default',
+    detail: store.vsyncRestartRequired ? 'Требуется перезапуск' : 'Кадровый буфер GPU'
+  },
   { label: 'Оверлей телеметрии', value: store.showTechnicalHUD ? 'Видим' : 'Скрыт', tone: store.showTechnicalHUD ? 'default' : 'off', detail: 'Прибор ЯДРО в доке' },
 ]);
 </script>

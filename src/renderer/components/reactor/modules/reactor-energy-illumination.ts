@@ -321,11 +321,17 @@ export function createReactorEnergyIlluminationController(params: {
 
     // 5. Single-Owner Bloom Parameter Mapping & Dynamic Strength Modulation (ARC-067)
     if (gfx && typeof gfx.bloomThreshold === 'number') {
-      postfx.bloomPass.threshold = mapBloomThreshold(gfx.bloomThreshold);
+      const nextThreshold = mapBloomThreshold(gfx.bloomThreshold);
+      if (postfx.bloomPass.threshold !== nextThreshold) {
+        postfx.bloomPass.threshold = nextThreshold;
+      }
     }
 
     if (gfx && typeof gfx.bloomRadius === 'number') {
-      postfx.bloomPass.radius = mapBloomRadius(gfx.bloomRadius);
+      const nextRadius = mapBloomRadius(gfx.bloomRadius);
+      if (postfx.bloomPass.radius !== nextRadius) {
+        postfx.bloomPass.radius = nextRadius;
+      }
     }
 
     const baseStrength = mapBaseBloomStrength(gfx ? gfx.bloomStrength : 100);

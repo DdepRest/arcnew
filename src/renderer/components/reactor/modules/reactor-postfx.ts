@@ -24,30 +24,30 @@ import {
 } from './reactor-postfx-shaders';
 
 export interface ReactorPostFxAntialiasingState {
-  renderTarget1Samples: number;
-  renderTarget2Samples: number;
-  renderTarget1TextureType: number;
-  renderTarget2TextureType: number;
-  fxaaPassEnabled: boolean;
+  renderTarget1Samples: number; renderTarget2Samples: number;
+  renderTarget1TextureType: number; renderTarget2TextureType: number; fxaaPassEnabled: boolean;
+}
+
+export interface ReactorPostFxMemoryInfo {
+  composerWidth: number; composerHeight: number; composerSamples: number; composerIsHalfFloat: boolean;
+  gtaoEnabled: boolean; gtaoWidth: number; gtaoHeight: number;
+  bloomEnabled: boolean; bloomWidth: number; bloomHeight: number; bokehAllocated: boolean;
 }
 
 export interface ReactorPostFX {
-  composer: EffectComposer;
-  bloomPass: UnrealBloomPass;
-  colorGradePass?: ShaderPass;
-  gtaoPass: GTAOPass | null;
-  bokehPass: BokehPass | null;
+  composer: EffectComposer; bloomPass: UnrealBloomPass; colorGradePass?: ShaderPass;
+  gtaoPass: GTAOPass | null; readonly bokehPass: BokehPass | null;
   applyGraphicsConfig: (config: GraphicsConfig, caps?: GpuCapabilities | null) => void;
   setAdaptiveRenderScale: (scale: number | null) => void;
   setAdaptiveOverrides: (overrides: {
-    renderScale?: number | null;
-    disableAo?: boolean;
-    bloomResolutionScale?: number | null;
+    renderScale?: number | null; disableAo?: boolean;
+    bloomResolutionScale?: number | null; gtaoResolutionScale?: number | null;
   }) => void;
+  setHeadroomConfirmed?: (confirmed: boolean) => void;
   updateSize: (width: number, height: number) => void;
-  getEffectiveDpr: () => number;
-  getEffectiveRenderScale: () => number;
+  getEffectiveDpr: () => number; getEffectiveRenderScale: () => number;
   getAntialiasingState?: () => ReactorPostFxAntialiasingState;
+  getMemoryTargetInfo?: () => ReactorPostFxMemoryInfo;
   dispose: () => void;
 }
 
@@ -68,6 +68,8 @@ export function createReactorPostFX(
   let adaptiveRenderScale: number | null = null;
   let adaptiveDisableAo = false;
   let adaptiveBloomScale: number | null = null;
+  let adaptiveGtaoScale: number | null = null;
+  let headroomConfirmed = false;
   let effectiveDpr = 1.0;
 
   const resolveBufferType = (cfg: GraphicsConfig, caps: GpuCapabilities): THREE.TextureDataType => {
@@ -77,22 +79,25 @@ export function createReactorPostFX(
     return THREE.UnsignedByteType;
   };
 
-  const resolveSamples = (cfg: GraphicsConfig, caps: GpuCapabilities): number => {
-    return resolveSupportedMsaaForFormat(cfg.msaaSamples, cfg.colorBufferPrecision, caps);
-  };
+  const resolveSamples = (cfg: GraphicsConfig, caps: GpuCapabilities): number =>
+    resolveSupportedMsaaForFormat(cfg.msaaSamples, cfg.colorBufferPrecision, caps);
 
   const computeEffectiveDpr = (cfg: GraphicsConfig, caps: GpuCapabilities): number => {
     const winDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const baseDpr = cfg.targetDpr === 'auto' ? resolveAutoDprCap(winDpr, caps, false) : cfg.targetDpr;
+    const baseDpr = cfg.targetDpr === 'auto' ? resolveAutoDprCap(winDpr, caps, headroomConfirmed) : cfg.targetDpr;
     const scale = adaptiveRenderScale !== null ? adaptiveRenderScale : cfg.renderScale;
-    const combined = baseDpr * scale;
     const maxCap = caps.isSoftwareGl ? 1.0 : 1.5;
-    return Math.max(0.65, Math.min(maxCap, combined));
+    return Math.max(0.65, Math.min(maxCap, baseDpr * scale));
   };
 
   const computeBloomScale = (cfg: GraphicsConfig): number => {
-    if (adaptiveBloomScale !== null) return adaptiveBloomScale;
+    if (adaptiveBloomScale !== null) return Math.max(0.25, Math.min(1.0, adaptiveBloomScale));
     return Math.max(0.25, Math.min(1.0, cfg.bloomResolutionScale || 0.5));
+  };
+
+  const computeGtaoScale = (): number => {
+    if (adaptiveGtaoScale !== null) return Math.max(0.25, Math.min(0.5, adaptiveGtaoScale));
+    return 0.5;
   };
 
   effectiveDpr = computeEffectiveDpr(activeConfig, activeCaps);
@@ -107,10 +112,7 @@ export function createReactorPostFX(
   const initialRt = new THREE.WebGLRenderTarget(
     Math.max(1, Math.round(currentWidth * effectiveDpr)),
     Math.max(1, Math.round(currentHeight * effectiveDpr)),
-    {
-      type: initialBufferType,
-      samples: initialSamples,
-    }
+    { type: initialBufferType, samples: initialSamples }
   );
 
   const composer = new EffectComposer(renderer, initialRt);
@@ -125,12 +127,13 @@ export function createReactorPostFX(
   renderPass.clearAlpha = 0;
   composer.addPass(renderPass);
 
-  // 2. GTAOPass (50% resolution, hardware HalfFloat GPUs only)
+  // 2. GTAOPass (half-res or adaptive scale, hardware HalfFloat GPUs only)
   let gtaoPass: GTAOPass | null = null;
   if (activeCaps.supportsHalfFloatColorBuffer && !activeCaps.isSoftwareGl) {
     try {
-      const aoW = Math.max(1, Math.round(currentWidth * effectiveDpr * 0.5));
-      const aoH = Math.max(1, Math.round(currentHeight * effectiveDpr * 0.5));
+      const gScale = computeGtaoScale();
+      const aoW = Math.max(1, Math.round(currentWidth * effectiveDpr * gScale));
+      const aoH = Math.max(1, Math.round(currentHeight * effectiveDpr * gScale));
       gtaoPass = new GTAOPass(scene, camera, aoW, aoH);
       gtaoPass.output = GTAOPass.OUTPUT.Default;
       const initGtao = resolveGtaoPassSettings(activeConfig.aoMode === 'gtao');
@@ -145,21 +148,9 @@ export function createReactorPostFX(
     }
   }
 
-  // 3. Optional BokehPass (STRICTLY disabled in Eco/Balanced/Cinematic; enabled only in Showcase)
+  // 3. Lazy BokehPass (allocated ONLY when dofEnabled is true on hardware WebGL2, zero memory when disabled)
   let bokehPass: BokehPass | null = null;
-  if (!activeCaps.isSoftwareGl) {
-    try {
-      bokehPass = new BokehPass(scene, camera, {
-        focus: 41.2,
-        aperture: 0.00012,
-        maxblur: 0.003,
-      });
-      bokehPass.enabled = false;
-      composer.addPass(bokehPass);
-    } catch {
-      bokehPass = null;
-    }
-  }
+  let bokehFailed = false;
 
   // 4. Calibrated UnrealBloomPass (honors actual config strength/radius/threshold/scale)
   const initBloomScale = computeBloomScale(activeConfig);
@@ -184,14 +175,35 @@ export function createReactorPostFX(
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
 
-  // 7. Conditional FXAA Pass (placed AFTER OutputPass in sRGB space; suppressed when hardware MSAA >= 4x)
+  // 7. Conditional FXAA Pass (placed AFTER OutputPass in sRGB space; honors resolveEffectiveFxaa)
   const fxaaPass = new ShaderPass(FXAAShader);
   fxaaPass.enabled = resolveEffectiveFxaa(activeConfig.fxaaEnabled, initialSamples);
   composer.addPass(fxaaPass);
 
-  let currentBufferType: THREE.TextureDataType = initialBufferType;
+  const ensureBokehPass = (): BokehPass | null => {
+    if (bokehPass || bokehFailed || activeCaps.isSoftwareGl) return bokehPass;
+    try {
+      const created = new BokehPass(scene, camera, { focus: 41.2, aperture: 0.00012, maxblur: 0.003 });
+      created.enabled = false;
+      const bloomIdx = composer.passes.indexOf(bloomPass);
+      if (bloomIdx >= 0) composer.passes.splice(bloomIdx, 0, created);
+      else composer.addPass(created);
+      bokehPass = created;
+    } catch {
+      bokehFailed = true;
+      bokehPass = null;
+    }
+    return bokehPass;
+  };
 
-  const syncPassResolutions = (dpr: number) => {
+  let lastLayoutKey = '';
+  let lastGtaoModeKey = '';
+  let lastBloomW = Math.max(1, Math.round(currentWidth * effectiveDpr * initBloomScale));
+  let lastBloomH = Math.max(1, Math.round(currentHeight * effectiveDpr * initBloomScale));
+  let lastGtaoW = Math.max(1, Math.round(currentWidth * effectiveDpr * 0.5));
+  let lastGtaoH = Math.max(1, Math.round(currentHeight * effectiveDpr * 0.5));
+
+  const syncPassResolutions = (dpr: number, bScale: number, gScale: number) => {
     const effW = Math.max(1, Math.round(currentWidth * dpr));
     const effH = Math.max(1, Math.round(currentHeight * dpr));
 
@@ -199,55 +211,60 @@ export function createReactorPostFX(
       fxaaPass.material.uniforms.resolution.value.set(1 / effW, 1 / effH);
     }
 
-    const bScale = computeBloomScale(activeConfig);
-    bloomPass.setSize(
-      Math.max(1, Math.round(effW * bScale)),
-      Math.max(1, Math.round(effH * bScale))
-    );
+    lastBloomW = Math.max(1, Math.round(effW * bScale));
+    lastBloomH = Math.max(1, Math.round(effH * bScale));
+    bloomPass.setSize(lastBloomW, lastBloomH);
 
     if (gtaoPass) {
-      // Strictly 50% resolution for GTAO
-      gtaoPass.setSize(
-        Math.max(1, Math.round(effW * 0.5)),
-        Math.max(1, Math.round(effH * 0.5))
-      );
+      lastGtaoW = Math.max(1, Math.round(effW * gScale));
+      lastGtaoH = Math.max(1, Math.round(effH * gScale));
+      gtaoPass.setSize(lastGtaoW, lastGtaoH);
     }
   };
 
-  const syncTargetsAndPasses = () => {
+  const syncTargetsAndPasses = (forceResize = false) => {
     const targetSamples = resolveSamples(activeConfig, activeCaps);
     const targetType = resolveBufferType(activeConfig, activeCaps);
     effectiveDpr = computeEffectiveDpr(activeConfig, activeCaps);
+    const bScale = computeBloomScale(activeConfig);
+    const gScale = computeGtaoScale();
 
     const rt1 = composer.renderTarget1;
     const rt2 = composer.renderTarget2;
+    let targetRebuilt = false;
 
     if (rt1 && (rt1.samples !== targetSamples || rt1.texture.type !== targetType)) {
       rt1.samples = targetSamples;
       rt1.texture.type = targetType;
       rt1.dispose();
+      targetRebuilt = true;
     }
     if (rt2 && (rt2.samples !== targetSamples || rt2.texture.type !== targetType)) {
       rt2.samples = targetSamples;
       rt2.texture.type = targetType;
       rt2.dispose();
+      targetRebuilt = true;
     }
-    currentBufferType = targetType;
 
-    // Configure passes
     if (gtaoPass) {
       const aoActive = !adaptiveDisableAo && !activeCaps.isSoftwareGl && activeConfig.aoMode !== 'off';
       gtaoPass.enabled = aoActive;
-      if (aoActive) {
+      const gtaoKey = aoActive ? activeConfig.aoMode : 'off';
+      if (aoActive && gtaoKey !== lastGtaoModeKey) {
         const gtaoSettings = resolveGtaoPassSettings(activeConfig.aoMode === 'gtao');
         gtaoPass.blendIntensity = gtaoSettings.blendIntensity;
         gtaoPass.updateGtaoMaterial(gtaoSettings.gtaoMaterial);
         gtaoPass.updatePdMaterial({ ...GTAO_DENOISE_CONFIG });
       }
+      lastGtaoModeKey = gtaoKey;
     }
 
-    if (bokehPass) {
-      bokehPass.enabled = Boolean(activeConfig.dofEnabled) && !activeCaps.isSoftwareGl;
+    const wantBokeh = Boolean(activeConfig.dofEnabled) && !activeCaps.isSoftwareGl;
+    if (wantBokeh) {
+      const bp = ensureBokehPass();
+      if (bp) bp.enabled = true;
+    } else if (bokehPass) {
+      bokehPass.enabled = false;
     }
 
     bloomPass.enabled = activeConfig.bloomEnabled;
@@ -266,16 +283,18 @@ export function createReactorPostFX(
 
     fxaaPass.enabled = resolveEffectiveFxaa(activeConfig.fxaaEnabled, targetSamples);
 
-    renderer.setPixelRatio(effectiveDpr);
-    composer.setPixelRatio(effectiveDpr);
-    renderer.setSize(currentWidth, currentHeight, false);
-    composer.setSize(currentWidth, currentHeight);
-
-    // Override pass resolutions AFTER composer.setSize() so GTAO stays 50% and Bloom respects bloomResolutionScale
-    syncPassResolutions(effectiveDpr);
+    const layoutKey = `${currentWidth}x${currentHeight}@${effectiveDpr.toFixed(4)}:${targetSamples}:${targetType}:${bScale.toFixed(3)}:${gScale.toFixed(3)}:${bokehPass ? 1 : 0}`;
+    if (forceResize || targetRebuilt || layoutKey !== lastLayoutKey) {
+      lastLayoutKey = layoutKey;
+      renderer.setPixelRatio(effectiveDpr);
+      composer.setPixelRatio(effectiveDpr);
+      renderer.setSize(currentWidth, currentHeight, false);
+      composer.setSize(currentWidth, currentHeight);
+      syncPassResolutions(effectiveDpr, bScale, gScale);
+    }
   };
 
-  syncTargetsAndPasses();
+  syncTargetsAndPasses(true);
 
   const applyGraphicsConfig = (config: GraphicsConfig, caps?: GpuCapabilities | null) => {
     activeConfig = config;
@@ -293,6 +312,7 @@ export function createReactorPostFX(
     renderScale?: number | null;
     disableAo?: boolean;
     bloomResolutionScale?: number | null;
+    gtaoResolutionScale?: number | null;
   }) => {
     let changed = false;
     if (overrides.renderScale !== undefined && overrides.renderScale !== adaptiveRenderScale) {
@@ -307,17 +327,28 @@ export function createReactorPostFX(
       adaptiveBloomScale = overrides.bloomResolutionScale;
       changed = true;
     }
-    if (changed) {
-      syncTargetsAndPasses();
+    if (overrides.gtaoResolutionScale !== undefined && overrides.gtaoResolutionScale !== adaptiveGtaoScale) {
+      adaptiveGtaoScale = overrides.gtaoResolutionScale;
+      changed = true;
     }
+    if (changed) syncTargetsAndPasses();
+  };
+
+  const setHeadroomConfirmed = (confirmed: boolean) => {
+    if (headroomConfirmed === confirmed) return;
+    headroomConfirmed = confirmed;
+    if (activeConfig.targetDpr === 'auto') syncTargetsAndPasses();
   };
 
   const updateSize = (w: number, h: number) => {
-    currentWidth = Math.max(1, w);
-    currentHeight = Math.max(1, h);
+    const nextW = Math.max(1, w);
+    const nextH = Math.max(1, h);
+    if (nextW === currentWidth && nextH === currentHeight) return;
+    currentWidth = nextW;
+    currentHeight = nextH;
     camera.aspect = currentWidth / currentHeight;
     camera.updateProjectionMatrix();
-    syncTargetsAndPasses();
+    syncTargetsAndPasses(true);
   };
 
   const dispose = () => {
@@ -328,19 +359,12 @@ export function createReactorPostFX(
     try { colorGradePass.dispose(); } catch {}
     try { outputPass.dispose(); } catch {}
     try { fxaaPass.dispose(); } catch {}
-    void currentBufferType;
   };
 
   return {
-    composer,
-    bloomPass,
-    colorGradePass,
-    gtaoPass,
-    bokehPass,
-    applyGraphicsConfig,
-    setAdaptiveRenderScale,
-    setAdaptiveOverrides,
-    updateSize,
+    composer, bloomPass, colorGradePass, gtaoPass,
+    get bokehPass() { return bokehPass; },
+    applyGraphicsConfig, setAdaptiveRenderScale, setAdaptiveOverrides, setHeadroomConfirmed, updateSize,
     getEffectiveDpr: () => effectiveDpr,
     getEffectiveRenderScale: () => (adaptiveRenderScale !== null ? adaptiveRenderScale : activeConfig.renderScale),
     getAntialiasingState: () => ({
@@ -349,6 +373,15 @@ export function createReactorPostFX(
       renderTarget1TextureType: Number(composer.renderTarget1?.texture?.type ?? THREE.UnsignedByteType),
       renderTarget2TextureType: Number(composer.renderTarget2?.texture?.type ?? THREE.UnsignedByteType),
       fxaaPassEnabled: Boolean(fxaaPass?.enabled),
+    }),
+    getMemoryTargetInfo: () => ({
+      composerWidth: Math.max(1, Math.round(currentWidth * effectiveDpr)),
+      composerHeight: Math.max(1, Math.round(currentHeight * effectiveDpr)),
+      composerSamples: Number(composer.renderTarget1?.samples ?? 0),
+      composerIsHalfFloat: composer.renderTarget1?.texture?.type === THREE.HalfFloatType,
+      gtaoEnabled: Boolean(gtaoPass?.enabled), gtaoWidth: lastGtaoW, gtaoHeight: lastGtaoH,
+      bloomEnabled: Boolean(bloomPass.enabled), bloomWidth: lastBloomW, bloomHeight: lastBloomH,
+      bokehAllocated: bokehPass !== null,
     }),
     dispose,
   };

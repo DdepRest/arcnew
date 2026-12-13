@@ -88,7 +88,19 @@ export const useUIStore = defineStore('ui', {
       ramLoad: 34,
       gpuLoad: 22,
       threeUpdateTime: 2.1,
-      vueRenderTime: 1.4
+      vueRenderTime: 1.4,
+      cpuUpdateMs: 0 as number | undefined,
+      cpuSubmitMs: 0 as number | undefined,
+      gpuTimeMs: null as number | null,
+      gpuSampleValid: false as boolean,
+      frameTimeP95: 16.6 as number | undefined,
+      frameTimeP99: 16.6 as number | undefined,
+      bottleneckClass: 'unknown' as 'gpu-bound' | 'cpu-bound' | 'mixed' | 'unknown',
+      displayRefreshHz: null as number | null,
+      displayRefreshStatus: 'unknown' as 'known' | 'unknown',
+      observedRafHz: null as number | null,
+      effectiveTargetFps: null as number | null,
+      estimatedResourceMemoryMb: null as number | null,
     }
   }),
   actions: {

@@ -48,9 +48,15 @@ export function createSystemPreloadApi(
       ipcRenderer.on('ui:timer-action', subscription);
       return () => ipcRenderer.removeListener('ui:timer-action', subscription);
     },
-    savePerfConfig: (config: { targetFps: string; disableVsync: boolean }) =>
+    savePerfConfig: (config: { targetFps: string; disableVsync: boolean; schemaVersion?: number }) =>
       ipcRenderer.invoke('system:save-perf-config', config),
     loadPerfConfig: () => ipcRenderer.invoke('system:load-perf-config'),
+    getDisplayFrequency: () => ipcRenderer.invoke('system:get-display-frequency'),
+    onDisplayFrequencyChanged: (callback: (hz: number | null) => void) => {
+      const subscription = (_event: unknown, hz: number | null) => callback(hz);
+      ipcRenderer.on('window:display-frequency-changed', subscription);
+      return () => ipcRenderer.removeListener('window:display-frequency-changed', subscription);
+    },
     writeClipboard: (text: string) => ipcRenderer.invoke('system:write-clipboard', text),
     clipboard: {
       writeText: (text: string) => ipcRenderer.invoke('system:write-clipboard', text)

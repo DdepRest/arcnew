@@ -1,0 +1,252 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  createReactorRuntimeProfiler,
+  estimateGpuResourceMemoryBytes,
+} from './reactor-runtime-profiler';
+
+function createMockWebGL2Renderer(options?: {
+  hasExtension?: boolean;
+  disjoint?: boolean;
+  resultAvailable?: boolean;
+  resultNs?: number;
+}) {
+  const ext = options?.hasExtension === false
+    ? null
+    : { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
+
+  let openQueries = 0;
+  let maxConcurrentOpen = 0;
+  let querySeq = 0;
+  const finish = vi.fn();
+  const state = {
+    disjoint: options?.disjoint ?? false,
+    resultAvailable: options?.resultAvailable ?? true,
+    resultNs: options?.resultNs ?? 4_200_000,
+    createdQueries: 0,
+    deletedQueries: 0,
+  };
+
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 0x8867,
+    QUERY_RESULT: 0x8866,
+    getExtension: vi.fn((name: string) => (name === 'EXT_disjoint_timer_query_webgl2' ? ext : null)),
+    createQuery: vi.fn(() => {
+      state.createdQueries++;
+      return { id: ++querySeq };
+    }),
+    beginQuery: vi.fn(() => {
+      openQueries++;
+      if (openQueries > maxConcurrentOpen) maxConcurrentOpen = openQueries;
+      if (openQueries > 1) throw new Error('Nested TIME_ELAPSED_EXT query is invalid in WebGL2');
+    }),
+    endQuery: vi.fn(() => {
+      openQueries = Math.max(0, openQueries - 1);
+    }),
+    deleteQuery: vi.fn(() => {
+      state.deletedQueries++;
+    }),
+    getParameter: vi.fn((p: number) => (ext && p === ext.GPU_DISJOINT_EXT ? state.disjoint : 0)),
+    getQueryParameter: vi.fn((_q: any, p: number) => {
+      if (p === 0x8867) return state.resultAvailable;
+      if (p === 0x8866) return state.resultNs;
+      return 0;
+    }),
+    finish,
+  };
+
+  const renderer: any = {
+    capabilities: { isWebGL2: true },
+    getContext: () => gl,
+    info: {
+      autoReset: true,
+      render: { calls: 0, triangles: 0, points: 0, lines: 0, frame: 0 },
+      memory: { geometries: 12, textures: 5 },
+      reset: vi.fn(function (this: any) {
+        this.render.calls = 0;
+        this.render.triangles = 0;
+        this.render.points = 0;
+        this.render.lines = 0;
+      }),
+    },
+  };
+
+  return {
+    renderer,
+    gl,
+    state,
+    getMaxConcurrentOpen: () => maxConcurrentOpen,
+  };
+}
+
+describe('reactor-runtime-profiler (ARC-097)', () => {
+  it('enforces bounded query pool (<= 6), non-blocking polling, and never calls gl.finish()', () => {
+    const mock = createMockWebGL2Renderer({ resultAvailable: false });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+    expect(profiler.gpuTimerSupported).toBe(true);
+    expect(mock.renderer.info.autoReset).toBe(false);
+
+    // Issue 10 frames while GPU never reports QUERY_RESULT_AVAILABLE
+    for (let i = 0; i < 10; i++) {
+      const t = 1000 + i * 16;
+      profiler.beginMeasuredFrame(t);
+      profiler.beginFrameGpuQuery(t);
+      profiler.endFrameGpuQuery();
+      profiler.endMeasuredFrame(t, 1.2, 0.8);
+    }
+
+    expect(mock.state.createdQueries).toBe(6);
+    expect(mock.gl.finish).not.toHaveBeenCalled();
+    expect(profiler.getSnapshot(1200).gpuSampleValid).toBe(false);
+
+    // Once results become available, pool drains and produces valid ms
+    mock.state.resultAvailable = true;
+    mock.state.resultNs = 5_500_000;
+    profiler.pollGpuQueries(1250);
+    const snap = profiler.getSnapshot(1250);
+    expect(snap.gpuSampleValid).toBe(true);
+    expect(snap.lastGpuTimeMs).toBeCloseTo(5.5, 2);
+    expect(mock.state.deletedQueries).toBe(6);
+  });
+
+  it('discards queries on GPU_DISJOINT_EXT and context loss/restore', () => {
+    const mock = createMockWebGL2Renderer({ resultAvailable: false });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+
+    profiler.beginMeasuredFrame(100);
+    profiler.beginFrameGpuQuery(100);
+    profiler.endFrameGpuQuery();
+    profiler.endMeasuredFrame(100, 1.0, 0.5);
+
+    mock.state.disjoint = true;
+    profiler.pollGpuQueries(116);
+    expect(profiler.getSnapshot(116).gpuSampleValid).toBe(false);
+    expect(mock.state.deletedQueries).toBe(1);
+
+    // Context loss discards & blocks queries until restore
+    mock.state.disjoint = false;
+    profiler.handleContextLost();
+    profiler.beginFrameGpuQuery(132);
+    expect(mock.state.createdQueries).toBe(1);
+
+    profiler.handleContextRestored();
+    mock.state.resultAvailable = true;
+    profiler.beginFrameGpuQuery(148);
+    profiler.endFrameGpuQuery();
+    profiler.pollGpuQueries(164);
+    expect(profiler.getSnapshot(164).gpuSampleValid).toBe(true);
+  });
+
+  it('enforces mutually exclusive frame vs pass_diagnostic modes with zero nested TIME_ELAPSED_EXT queries', () => {
+    const mock = createMockWebGL2Renderer({ resultAvailable: true, resultNs: 2_000_000 });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+
+    profiler.beginMeasuredFrame(100);
+    profiler.beginFrameGpuQuery(100);
+    profiler.endFrameGpuQuery();
+    profiler.endMeasuredFrame(100, 1.0, 0.5);
+    expect(profiler.getSnapshot(100).gpuSampleValid).toBe(true);
+
+    // Switch to pass_diagnostic -> frame GPU telemetry invalidated
+    profiler.setGpuTimingMode('pass_diagnostic');
+    expect(profiler.getSnapshot(116).gpuSampleValid).toBe(false);
+    expect(profiler.getSnapshot(116).lastGpuTimeMs).toBeNull();
+
+    // Frame query API must be a no-op in pass_diagnostic mode
+    profiler.beginFrameGpuQuery(116);
+    const passA = { enabled: true, needsSwap: true, renderToScreen: false, constructor: { name: 'RenderPass' }, render: vi.fn() };
+    const passB = { enabled: true, needsSwap: false, renderToScreen: false, constructor: { name: 'BloomPass' }, render: vi.fn() };
+    const composer: any = {
+      passes: [passA, passB],
+      renderToScreen: true,
+      readBuffer: {},
+      writeBuffer: {},
+      swapBuffers: vi.fn(),
+    };
+
+    profiler.renderComposerWithPassDiagnostics(composer, mock.renderer, 116);
+    expect(mock.getMaxConcurrentOpen()).toBe(1);
+    const diagSnap = profiler.getSnapshot(116);
+    expect(diagSnap.gpuSampleValid).toBe(false);
+    expect(diagSnap.diagnosticPassTimingsMs.RenderPass).toBeCloseTo(2.0, 2);
+    expect(diagSnap.diagnosticPassTimingsMs.BloomPass).toBeCloseTo(2.0, 2);
+
+    // Return to frame mode resumes cleanly
+    profiler.setGpuTimingMode('frame');
+    profiler.beginFrameGpuQuery(132);
+    profiler.endFrameGpuQuery();
+    profiler.pollGpuQueries(148);
+    expect(profiler.getSnapshot(148).gpuSampleValid).toBe(true);
+  });
+
+  it('computes p95/p99, excludes >500ms gaps, and isolates renderer.info in runIsolatedMeasurement', () => {
+    const mock = createMockWebGL2Renderer({ hasExtension: false });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+
+    let t = 1000;
+    for (let i = 0; i < 20; i++) {
+      profiler.beginMeasuredFrame(t);
+      mock.renderer.info.render.calls = 15;
+      profiler.endMeasuredFrame(t, 1.5, 0.9);
+      t += i === 18 ? 40 : 16;
+    }
+    // Inject >500ms pause gap -> must be ignored in frameInterval stats
+    t += 900;
+    profiler.beginMeasuredFrame(t);
+    profiler.endMeasuredFrame(t, 1.5, 0.9);
+
+    const snap = profiler.getSnapshot(t);
+    expect(snap.frameInterval.p95).toBeGreaterThanOrEqual(16);
+    expect(snap.frameInterval.p99).toBeGreaterThanOrEqual(39);
+    expect(snap.frameInterval.p99).toBeLessThan(100);
+
+    // runIsolatedMeasurement must save and restore renderer.info counters
+    mock.renderer.info.render.calls = 18;
+    profiler.runIsolatedMeasurement(() => {
+      mock.renderer.info.render.calls = 999;
+    });
+    expect(mock.renderer.info.render.calls).toBe(18);
+  });
+
+  it('estimates GPU resource memory with bokehAllocated = false contributing 0 bytes', () => {
+    const withoutBokeh = estimateGpuResourceMemoryBytes({
+      composerWidth: 1920,
+      composerHeight: 1080,
+      composerSamples: 4,
+      composerIsHalfFloat: true,
+      gtaoEnabled: true,
+      gtaoWidth: 960,
+      gtaoHeight: 540,
+      bloomEnabled: true,
+      bloomWidth: 960,
+      bloomHeight: 540,
+      bokehAllocated: false,
+      shadowEnabled: true,
+      shadowMapSize: 1024,
+      pmremQuality: 'high',
+      texturesBytes: 4 * 1024 * 1024,
+    });
+    expect(withoutBokeh.isEstimate).toBe(true);
+    expect(withoutBokeh.bokehTargetBytes).toBe(0);
+    expect(withoutBokeh.totalBytes).toBeGreaterThan(0);
+
+    const withBokeh = estimateGpuResourceMemoryBytes({
+      composerWidth: 1920,
+      composerHeight: 1080,
+      composerSamples: 4,
+      composerIsHalfFloat: true,
+      gtaoEnabled: true,
+      gtaoWidth: 960,
+      gtaoHeight: 540,
+      bloomEnabled: true,
+      bloomWidth: 960,
+      bloomHeight: 540,
+      bokehAllocated: true,
+      shadowEnabled: true,
+      shadowMapSize: 1024,
+      pmremQuality: 'high',
+      texturesBytes: 4 * 1024 * 1024,
+    });
+    expect(withBokeh.bokehTargetBytes).toBeGreaterThan(0);
+    expect(withBokeh.totalBytes).toBeGreaterThan(withoutBokeh.totalBytes);
+  });
+});

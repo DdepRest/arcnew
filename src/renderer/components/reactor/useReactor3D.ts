@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { useUIStore } from "../../stores/ui.store";
 import { useSettingsStore } from "../../features/settings/stores/settings.store";
 import { useEcoStore } from "../../stores/eco.store";
+import { usePerformanceStore } from "../../stores/performance.store";
 import { useSystemStore } from "../../stores/system.store";
 import { getVoiceState } from "../../composables/useVoice";
 import { audioManager } from "../../composables/useAudioManager";
@@ -15,7 +16,7 @@ import { createReactorLighting, type ReactorLighting } from "./modules/reactor-l
 import { createReactorParticles, type ReactorParticles } from "./modules/reactor-particles";
 import { createReactorPostFX, type ReactorPostFX } from "./modules/reactor-postfx";
 import { buildReactorGeometry, type ReactorGeometryResult } from "./modules/reactor-geometry";
-import { createReactorStateDriver } from "./modules/reactor-state-driver";
+import { createReactorStateDriver, type SceneUpdateResult } from "./modules/reactor-state-driver";
 import {
   detectGpuCapabilities,
   sanitizeConfigForCapabilities,
@@ -24,11 +25,24 @@ import { ReactorTextureRegistry } from "./modules/reactor-texture-registry";
 import {
   createGraphicsQualityManager,
   type GraphicsQualityManager,
-  type IntentionalThrottleReason,
 } from "./modules/reactor-quality-manager";
 import { resolveEffectiveFxaa } from "./modules/reactor-postfx-shaders";
+import {
+  createReactorRuntimeProfiler,
+  estimateGpuResourceMemoryBytes,
+  type ReactorRuntimeProfiler,
+} from "./modules/reactor-runtime-profiler";
+import {
+  createDisplayRefreshSource,
+  createFramePacer,
+  resolveReactorSchedule,
+  type ReactorScheduleDecision,
+} from "./modules/reactor-frame-scheduler";
 import { getDiagnosticLockOwner } from "../../features/settings/logic/diagnostic-execution-lock";
-import { getActiveDiagnosticFlags } from "../../features/settings/composables/useRenderBottleneckDiag";
+import {
+  getActiveDiagnosticFlags,
+  recordDiagnosticFrameSample,
+} from "../../features/settings/composables/useRenderBottleneckDiag";
 import {
   attachStage1Diagnostics,
   DEFAULT_REACTOR_CAMERA,
@@ -73,10 +87,17 @@ export function useReactor3D(
   const uiStore = useUIStore();
   const settingsStore = useSettingsStore();
   const systemStore = useSystemStore();
+  const performanceStore = usePerformanceStore();
 
   const isWebglContextLost = ref(false);
 
   let audioPollInterval: number | null = null;
+  let hybridScheduleTimer: ReturnType<typeof setTimeout> | null = null;
+  let nextTickWasTimerThrottled = false;
+
+  const displayRefreshSource = createDisplayRefreshSource();
+  const framePacer = createFramePacer();
+  let cleanupDisplayFreqListener: (() => void) | null = null;
 
   // Multi-band FFT Frequency Targets
   let bassTarget = 0;
@@ -107,12 +128,17 @@ export function useReactor3D(
   let geometry: ReactorGeometryResult | null = null;
   let textureRegistry: ReactorTextureRegistry | null = null;
   let qualityManager: GraphicsQualityManager | null = null;
+  let runtimeProfiler: ReactorRuntimeProfiler | null = null;
   let stage1Diagnostics: Stage1DiagnosticsController | null = null;
   let unregisterValidationCapturePort: (() => void) | null = null;
   let unregisterGpuAuditBridge: (() => void) | null = null;
   let cleanupDevDebugBridge: (() => void) | null = null;
   let devBridgeInitGeneration = 0;
-  let stateDriver: { updateFrame: (delta: number) => boolean; triggerPulse: () => void } | null = null;
+  let stateDriver: {
+    updateScene: (delta: number) => SceneUpdateResult;
+    updateFrame: (delta: number) => boolean;
+    triggerPulse: () => void;
+  } | null = null;
 
   const clock = new THREE.Clock();
 
@@ -120,7 +146,7 @@ export function useReactor3D(
   // Audio Polling (FFT Multi-Band Decomposition)
   // ==========================================
   const startAudioPolling = () => {
-    if (audioPollInterval) return;
+    if (audioPollInterval || !settingsStore.isAudioReactive || !isPageVisible) return;
 
     audioPollInterval = window.setInterval(() => {
       if (!settingsStore.isAudioReactive) {
@@ -194,10 +220,10 @@ export function useReactor3D(
     if (materials) applyThemeToMaterials(theme, materials);
   }, { immediate: true });
 
-  const syncAdaptiveTelemetry = (activeReason?: string | null) => {
+  const syncAdaptiveTelemetry = (activeReason?: string | null, schedule?: ReactorScheduleDecision) => {
     if (!qualityManager) return;
     const caps = qualityManager.capabilities;
-    const effCfg = qualityManager.getEffectiveConfig();
+    const effCfg = qualityManager.getEffectiveConfigRef();
     const useHalfFloatList =
       effCfg.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer;
     const supportedTiers = useHalfFloatList
@@ -205,12 +231,16 @@ export function useReactor3D(
       : (caps.supportedMsaaTiersUnsignedByte ?? []);
     const formatMaxMsaa =
       supportedTiers.length > 0 ? supportedTiers[supportedTiers.length - 1] : 0;
+    const profSnap = runtimeProfiler?.getSnapshot();
+    const displayState = displayRefreshSource.getCurrent();
+    const rafCadence = displayRefreshSource.getObservedRafCadence();
+    const bottleneck = qualityManager.getBottleneckState();
 
     settingsStore.updateAdaptiveRuntimeState({
       capabilitiesReady: true,
       gpuName: caps.rendererName,
       isSoftwareGl: caps.isSoftwareGl,
-      gpuTimerSupported: caps.supportsDisjointTimerQuery,
+      gpuTimerSupported: profSnap ? profSnap.gpuTimerSupported : caps.supportsDisjointTimerQuery,
       maxMsaaSamples: formatMaxMsaa,
       supportedMsaaTiers: [...supportedTiers],
       maxAnisotropy: caps.maxAnisotropy,
@@ -220,6 +250,22 @@ export function useReactor3D(
       effectiveRenderScale: effCfg.renderScale,
       effectiveMsaaSamples: effCfg.msaaSamples,
       effectiveFxaaEnabled: resolveEffectiveFxaa(effCfg.fxaaEnabled, effCfg.msaaSamples),
+      bottleneckClass: bottleneck.kind,
+      headroomConfirmed: bottleneck.headroomConfirmed,
+      displayRefreshStatus: displayState.status,
+      displayRefreshHz: displayState.hz,
+      displayRefreshSource: displayState.source,
+      observedRafHz: rafCadence.hz,
+      effectiveTargetFps: schedule ? schedule.effectiveFps : null,
+      intentionalThrottleReason: schedule ? schedule.intentionalThrottleReason : 'none',
+      gpuFrameTimeMs: profSnap?.gpuSampleValid ? (profSnap.lastGpuTimeMs ?? null) : null,
+      gpuTimeMs: profSnap?.lastGpuTimeMs ?? null,
+      gpuSampleValid: profSnap?.gpuSampleValid ?? false,
+      cpuUpdateMs: profSnap ? Number(profSnap.cpuUpdate.avg.toFixed(2)) : 0,
+      cpuSubmitMs: profSnap ? Number(profSnap.cpuSubmit.avg.toFixed(2)) : 0,
+      frameIntervalP95Ms: profSnap ? Number(profSnap.frameInterval.p95.toFixed(2)) : 0,
+      frameIntervalP99Ms: profSnap ? Number(profSnap.frameInterval.p99.toFixed(2)) : 0,
+      estimatedResourceMemoryBytes: profSnap?.estimatedResourceMemoryBytes?.totalBytes ?? null,
       ...(activeReason !== undefined ? { activeReason } : {}),
     });
   };
@@ -246,6 +292,22 @@ export function useReactor3D(
 
   const ecoStore = useEcoStore();
 
+  watch(() => settingsStore.isAudioReactive, (enabled) => {
+    if (enabled && isPageVisible) startAudioPolling();
+    else stopAudioPolling();
+  });
+
+  const cancelScheduledFrame = () => {
+    if (hybridScheduleTimer !== null) {
+      clearTimeout(hybridScheduleTimer);
+      hybridScheduleTimer = null;
+    }
+    if (animationFrameId !== null) {
+      cancelAnimationFrame(animationFrameId);
+      animationFrameId = null;
+    }
+  };
+
   const shouldRenderReactor = () => {
     const docHidden = typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
     const hasDiagnosticLease = Boolean(stage1Diagnostics?.isRenderLeaseActive());
@@ -253,23 +315,63 @@ export function useReactor3D(
     return !docHidden && tabAllowsRender && ecoStore.currentEcoState !== 'hidden' && !ecoStore.isHidden && !isWebglContextLost.value;
   };
 
+  const getCurrentSchedule = (): ReactorScheduleDecision => {
+    const isDiagnosticActive =
+      getDiagnosticLockOwner() !== null ||
+      getActiveDiagnosticFlags().overrideActive === true ||
+      Boolean(stage1Diagnostics?.isRenderLeaseActive());
+    const policy = performanceStore.policy;
+    return resolveReactorSchedule({
+      isHidden: !shouldRenderReactor(),
+      isContextLost: isWebglContextLost.value,
+      isDiagnosticActive,
+      policyMode: policy.mode,
+      policyTargetFps: policy.targetFps,
+      isOperatorOverride: performanceStore.isOperatorOverride,
+      isEcoIdleThrottled: ecoStore.currentEcoState === 'idle',
+      isHighComputeLoad: Boolean(uiStore.isHighComputeLoad),
+      userTargetFps: settingsStore.targetFps,
+      appliedDisableVsync: Boolean(settingsStore.appliedDisableVsync),
+      displayRefreshState: displayRefreshSource.getCurrent(),
+    });
+  };
+
+  const scheduleNextFrame = (schedule: ReactorScheduleDecision, delayMs: number) => {
+    if (schedule.paused) {
+      cancelScheduledFrame();
+      return;
+    }
+    if (schedule.shouldUseTimerHybrid && delayMs > 4) {
+      nextTickWasTimerThrottled = true;
+      const sleepMs = Math.max(4, Math.floor(delayMs - 2));
+      hybridScheduleTimer = setTimeout(() => {
+        hybridScheduleTimer = null;
+        if (shouldRenderReactor() && stateDriver) {
+          animationFrameId = requestAnimationFrame(animate);
+        }
+      }, sleepMs);
+    } else {
+      nextTickWasTimerThrottled = false;
+      animationFrameId = requestAnimationFrame(animate);
+    }
+  };
+
   // Page Visibility, Focus & UI state: Stop animation loop on hidden state or minimized window, resume immediately on return
   const handleVisibilityChange = () => {
     isPageVisible = shouldRenderReactor();
     if (isPageVisible) {
-      clock.getDelta(); // reset delta step
-      lastFrameTime = performance.now();
+      clock.getDelta();
+      framePacer.reset(performance.now());
+      displayRefreshSource.resetObservedRaf();
       startAudioPolling();
       if (renderer) renderer.setAnimationLoop(null);
-      if (animationFrameId === null && renderer && stateDriver) {
+      if (animationFrameId === null && hybridScheduleTimer === null && renderer && stateDriver) {
+        nextTickWasTimerThrottled = false;
         animationFrameId = requestAnimationFrame(animate);
       }
     } else {
       stopAudioPolling();
-      if (animationFrameId !== null) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-      }
+      cancelScheduledFrame();
       if (renderer) {
         renderer.setAnimationLoop(null);
       }
@@ -279,6 +381,7 @@ export function useReactor3D(
     document.addEventListener("visibilitychange", handleVisibilityChange);
   }
   if (typeof window !== "undefined") {
+    window.addEventListener("blur", handleVisibilityChange);
     window.addEventListener("focus", handleVisibilityChange);
   }
   watch(() => uiStore.activeTab, () => {
@@ -295,10 +398,7 @@ export function useReactor3D(
   watch(isWebglContextLost, (lost) => {
     if (lost) {
       stopAudioPolling();
-      if (animationFrameId !== null) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-      }
+      cancelScheduledFrame();
       if (renderer) {
         renderer.setAnimationLoop(null);
       }
@@ -308,60 +408,160 @@ export function useReactor3D(
   });
 
   // ==========================================
-  // Main Animation Loop
+  // Main Animation Loop (Single Owner of composer.render())
   // ==========================================
-  let lastFrameTime = 0;
+  let lastTelemetryPublishMs = 0;
 
-  const animate = (time: number = 0) => {
-    if (!shouldRenderReactor() || !stateDriver) {
-      if (animationFrameId !== null) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-      }
+  const animate = (time: number = performance.now()) => {
+    animationFrameId = null;
+    const nowMs = Number.isFinite(time) && time > 0 ? time : performance.now();
+    const wasTimerThrottled = nextTickWasTimerThrottled;
+    nextTickWasTimerThrottled = false;
+
+    const schedule = getCurrentSchedule();
+    if (schedule.paused || !stateDriver || !renderer || !postfx) {
+      cancelScheduledFrame();
       return;
     }
 
-    animationFrameId = requestAnimationFrame(animate);
+    displayRefreshSource.recordRafTimestamp(nowMs, wasTimerThrottled);
 
-    let minInterval = 0;
-    if (uiStore.isHighComputeLoad) {
-      minInterval = 1000 / 20; // Cap to 20 FPS under high compute load (downloads/LLM generation)
-    } else if (ecoStore.currentEcoState === 'idle') {
-      minInterval = 1000 / 15;
-    } else {
-      minInterval = 0; // Target 60 FPS in active state
+    const pace = framePacer.shouldRenderFrame(nowMs, schedule);
+    scheduleNextFrame(schedule, pace.nextTimerDelayMs);
+    if (!pace.shouldRender) return;
+
+    const delta = pace.deltaSec;
+    runtimeProfiler?.beginMeasuredFrame(nowMs);
+
+    const tUpdateStart = performance.now();
+    const sceneRes = stateDriver.updateScene(delta);
+    const cpuUpdateMs = performance.now() - tUpdateStart;
+    if (!sceneRes.ok) return;
+
+    const diagPreOk = stage1Diagnostics ? stage1Diagnostics.applyPreRenderOverrides() : true;
+    if (!diagPreOk) return;
+
+    if (sceneRes.reactorTransformChanged) {
+      lighting?.invalidateShadowMap?.(renderer);
     }
 
-    if (settingsStore.targetFps && settingsStore.targetFps !== 'unlimited' && settingsStore.targetFps !== 'auto') {
-      const parsed = parseInt(settingsStore.targetFps, 10);
-      if (!isNaN(parsed) && parsed > 0) {
-        minInterval = Math.max(minInterval, 1000 / parsed);
-      }
-    }
-
-    if (minInterval > 0) {
-      const elapsed = time - lastFrameTime;
-      if (elapsed < minInterval - 0.5) {
-        return;
-      }
-      lastFrameTime = time - (elapsed % minInterval);
-    } else {
-      lastFrameTime = time;
-    }
-
-    const delta = Math.min(0.1, clock.getDelta());
-    const frameRendered = stateDriver !== null && stateDriver.updateFrame(delta) === true;
-    if (!frameRendered) {
+    const gl = renderer.getContext();
+    if (gl && typeof gl.isContextLost === "function" && gl.isContextLost()) {
       return;
     }
-    const diagRendered = stage1Diagnostics
-      ? stage1Diagnostics.applyPostUpdateAndRender() === true
-      : true;
-    if (diagRendered) {
-      recordReactorCompletedFrame();
-      if (import.meta.env?.DEV && typeof window !== "undefined") {
-        (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
+
+    const tSubmitStart = performance.now();
+    try {
+      if (runtimeProfiler && runtimeProfiler.getGpuTimingMode() === 'pass_diagnostic') {
+        runtimeProfiler.renderComposerWithPassDiagnostics(postfx.composer, renderer, nowMs);
+      } else {
+        runtimeProfiler?.beginFrameGpuQuery(nowMs);
+        postfx.composer.render();
+        runtimeProfiler?.endFrameGpuQuery();
       }
+    } catch (err) {
+      console.warn("[Reactor3D] Primary composer.render() failed:", err);
+      return;
+    }
+    const cpuSubmitMs = performance.now() - tSubmitStart;
+    runtimeProfiler?.endMeasuredFrame(nowMs, cpuUpdateMs, cpuSubmitMs);
+
+    recordReactorCompletedFrame();
+    if (import.meta.env?.DEV && typeof window !== "undefined") {
+      (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
+    }
+
+    if (nowMs - lastTelemetryPublishMs >= 250) {
+      lastTelemetryPublishMs = nowMs;
+      const effCfg = qualityManager?.getEffectiveConfigRef() ?? settingsStore.graphicsConfig;
+      const memTarget = postfx.getMemoryTargetInfo?.();
+      if (runtimeProfiler && memTarget) {
+        runtimeProfiler.setEstimatedResourceMemory(
+          estimateGpuResourceMemoryBytes({
+            ...memTarget,
+            shadowEnabled: renderer.shadowMap.enabled,
+            shadowMapSize: lighting?.getCurrentShadowMapSize?.() ?? 0,
+            pmremQuality: effCfg.pmremQuality,
+            texturesBytes: textureRegistry?.getEstimatedTextureMemoryBytes() ?? 0,
+          })
+        );
+      }
+
+      const snap = runtimeProfiler?.getSnapshot(nowMs);
+      const measuredFps = snap ? Math.round(snap.achievedAppFps) : 60;
+      const measuredFrameTime = snap && snap.frameInterval.avg > 0
+        ? parseFloat(snap.frameInterval.avg.toFixed(1))
+        : 16.6;
+      const measuredThreeTime = snap
+        ? parseFloat((snap.cpuUpdate.avg + snap.cpuSubmit.avg).toFixed(1))
+        : 2.0;
+      const measuredDrawCalls = snap?.rendererInfo.calls ?? renderer.info?.render?.calls ?? 12;
+      const displayState = displayRefreshSource.getCurrent();
+      const rafCadence = displayRefreshSource.getObservedRafCadence();
+
+      if (qualityManager && snap) {
+        const res = qualityManager.evaluateAdaptiveFrameSample({
+          fps: snap.achievedAppFps,
+          threeUpdateTimeMs: measuredThreeTime,
+          nowMs,
+          autoAdjustGraphics: Boolean(settingsStore.autoAdjustGraphics),
+          isDiagnosticActive: schedule.intentionalThrottleReason === 'diagnostic',
+          isHighComputeLoad: Boolean(uiStore.isHighComputeLoad),
+          isEcoIdleThrottled: ecoStore.currentEcoState === 'idle',
+          expectedTargetFps: schedule.budgetTargetFps,
+          intentionalThrottleReason: schedule.intentionalThrottleReason,
+          cpuUpdateMs: snap.cpuUpdate.avg,
+          cpuSubmitMs: snap.cpuSubmit.avg,
+          gpuTimeMs: snap.lastGpuTimeMs,
+          gpuSampleValid: snap.gpuSampleValid,
+          gpuSampleAgeMs: snap.gpuSampleAgeMs,
+          gpuTimerSupported: snap.gpuTimerSupported,
+          frameIntervalP95Ms: snap.frameInterval.p95,
+          gpuTimingMode: snap.gpuTimingMode,
+        });
+        syncAdaptiveTelemetry(res.changed ? res.activeReason : undefined, schedule);
+      }
+
+      const bottleneck = qualityManager?.getBottleneckState();
+      const estMb = snap?.estimatedResourceMemoryBytes
+        ? Number((snap.estimatedResourceMemoryBytes.totalBytes / (1024 * 1024)).toFixed(1))
+        : null;
+
+      uiStore.updateProfilerStats({
+        fps: measuredFps,
+        frameTime: measuredFrameTime,
+        dpr: parseFloat((renderer.getPixelRatio() || 1).toFixed(2)),
+        drawCalls: measuredDrawCalls,
+        particleCount: sceneRes.activeParticles,
+        threeUpdateTime: measuredThreeTime,
+        cpuUpdateMs: snap ? parseFloat(snap.cpuUpdate.avg.toFixed(2)) : undefined,
+        cpuSubmitMs: snap ? parseFloat(snap.cpuSubmit.avg.toFixed(2)) : undefined,
+        gpuTimeMs: snap?.gpuSampleValid ? parseFloat((snap.lastGpuTimeMs ?? 0).toFixed(2)) : null,
+        gpuSampleValid: snap?.gpuSampleValid ?? false,
+        frameTimeP95: snap ? parseFloat(snap.frameInterval.p95.toFixed(1)) : undefined,
+        frameTimeP99: snap ? parseFloat(snap.frameInterval.p99.toFixed(1)) : undefined,
+        bottleneckClass: bottleneck?.kind ?? 'unknown',
+        displayRefreshHz: displayState.hz,
+        displayRefreshStatus: displayState.status,
+        observedRafHz: rafCadence.hz,
+        effectiveTargetFps: schedule.effectiveFps,
+        estimatedResourceMemoryMb: estMb,
+      });
+
+      recordDiagnosticFrameSample({
+        fps: measuredFps,
+        frameTime: measuredFrameTime,
+        threeUpdateTime: measuredThreeTime,
+        drawCalls: measuredDrawCalls,
+        particleCount: sceneRes.activeParticles,
+        cpuLoad: systemStore?.metrics?.cpuLoad ?? uiStore.profilerStats.cpuLoad,
+        gpuLoad: systemStore?.metrics?.gpuLoad ?? uiStore.profilerStats.gpuLoad,
+        cpuUpdateMs: snap?.cpuUpdate.avg,
+        cpuSubmitMs: snap?.cpuSubmit.avg,
+        gpuTimeMs: snap?.gpuSampleValid ? snap.lastGpuTimeMs : null,
+        frameTimeP95: snap?.frameInterval.p95,
+        frameTimeP99: snap?.frameInterval.p99,
+      });
     }
   };
 
@@ -369,10 +569,7 @@ export function useReactor3D(
   // Three.js Cleanup
   // ==========================================
   const cleanUpThree = () => {
-    if (animationFrameId !== null) {
-      cancelAnimationFrame(animationFrameId);
-      animationFrameId = null;
-    }
+    cancelScheduledFrame();
     if (resizeObserver) {
       resizeObserver.disconnect();
       resizeObserver = null;
@@ -390,6 +587,9 @@ export function useReactor3D(
 
     unregisterGpuAuditBridge?.();
     unregisterGpuAuditBridge = null;
+
+    runtimeProfiler?.dispose();
+    runtimeProfiler = null;
 
     // Single-owner disposal order:
     // 1. QualityManager (Studio PMREM scene.environment)
@@ -579,6 +779,12 @@ export function useReactor3D(
         geometries: renderer?.info?.memory?.geometries ?? 0,
         textures: renderer?.info?.memory?.textures ?? 0,
       }),
+      getRuntimeProfilerSnapshot: () => (runtimeProfiler ? runtimeProfiler.getSnapshot() : null),
+      getDisplayRefreshState: () => displayRefreshSource.getCurrent(),
+      getObservedRafCadence: () => displayRefreshSource.getObservedRafCadence(),
+      setGpuTimingMode: (mode) => {
+        runtimeProfiler?.setGpuTimingMode(mode);
+      },
     };
 
     unregisterGpuAuditBridge = registerReactorGpuAuditBridge(gpuAuditBridge);
@@ -594,16 +800,15 @@ export function useReactor3D(
       event.preventDefault();
       console.warn("[Reactor3D] WebGL context lost handled with preventDefault.");
       isWebglContextLost.value = true;
+      runtimeProfiler?.handleContextLost();
       cancelAllPendingReactorFrameWaiters("WebGL context lost");
       settingsStore.requestShowcaseStop({ forceSystemStop: true });
-      if (animationFrameId !== null) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-      }
+      cancelScheduledFrame();
     };
     onContextRestored = () => {
       console.log("[Reactor3D] WebGL context restored.");
       isWebglContextLost.value = false;
+      runtimeProfiler?.handleContextRestored();
       clearStaticTextureCache();
       clearThemeTextureCache();
       initThree();
@@ -681,6 +886,8 @@ export function useReactor3D(
       qualityManager.setShowcaseOverride(true);
     }
 
+    runtimeProfiler = createReactorRuntimeProfiler(renderer);
+
     syncAdaptiveTelemetry(null);
 
     stateDriver = createReactorStateDriver({
@@ -693,58 +900,8 @@ export function useReactor3D(
       postfx,
       geometry,
       getEffectiveConfig: () => qualityManager?.getEffectiveConfig() ?? settingsStore.graphicsConfig,
-      onFpsSample: ({ fps, threeUpdateTimeMs, nowMs }) => {
-        if (!qualityManager) return;
-        const isHighComputeLoad = Boolean(uiStore.isHighComputeLoad);
-        const isEcoIdleThrottled = ecoStore.currentEcoState === 'idle';
-        let expectedTargetFps = 60;
-        let intentionalThrottleReason: IntentionalThrottleReason = 'none';
-
-        if (isHighComputeLoad) {
-          expectedTargetFps = 20;
-          intentionalThrottleReason = 'high_compute_load';
-        } else if (isEcoIdleThrottled) {
-          expectedTargetFps = 15;
-          intentionalThrottleReason = 'eco_idle';
-        }
-
-        if (
-          settingsStore.targetFps &&
-          settingsStore.targetFps !== 'unlimited' &&
-          settingsStore.targetFps !== 'auto'
-        ) {
-          const parsed = parseInt(settingsStore.targetFps, 10);
-          if (!Number.isNaN(parsed) && parsed > 0) {
-            if (parsed < expectedTargetFps) {
-              expectedTargetFps = parsed;
-            }
-            if (parsed < 58 && intentionalThrottleReason === 'none') {
-              intentionalThrottleReason = 'user_target_fps_sub60';
-            }
-          }
-        }
-
-        const isDiagnosticActive =
-          getDiagnosticLockOwner() !== null ||
-          getActiveDiagnosticFlags().overrideActive === true ||
-          Boolean(stage1Diagnostics?.isRenderLeaseActive());
-
-        const res = qualityManager.evaluateAdaptiveFrameSample({
-          fps,
-          threeUpdateTimeMs,
-          nowMs,
-          autoAdjustGraphics: Boolean(settingsStore.autoAdjustGraphics),
-          isDiagnosticActive,
-          isHighComputeLoad,
-          isEcoIdleThrottled,
-          expectedTargetFps,
-          intentionalThrottleReason,
-        });
-
-        if (res.changed) {
-          syncAdaptiveTelemetry(res.activeReason);
-        }
-      },
+      getEffectiveConfigRef: () => qualityManager?.getEffectiveConfigRef() ?? settingsStore.graphicsConfig,
+      externalTelemetryOwned: true,
       getReactorState: () => props.state || uiStore.reactorState,
       getVoiceState: () => getVoiceState(),
       getIntensity: () => props.intensity,
@@ -770,6 +927,7 @@ export function useReactor3D(
       lighting,
       postfx,
       textureRegistry,
+      profiler: runtimeProfiler,
       onRenderLeaseChange: () => handleVisibilityChange(),
     });
 
@@ -867,7 +1025,26 @@ export function useReactor3D(
     }, 2000);
   };
 
+  const initNativeDisplayRefresh = () => {
+    const api = typeof window !== "undefined" ? (window as any).api : undefined;
+    if (!api) return;
+    if (typeof api.getDisplayFrequency === "function") {
+      void Promise.resolve(api.getDisplayFrequency())
+        .then((hz: number | null) => {
+          displayRefreshSource.setNativeRefreshHz(hz, 'electron_display');
+        })
+        .catch(() => {});
+    }
+    if (typeof api.onDisplayFrequencyChanged === "function") {
+      cleanupDisplayFreqListener?.();
+      cleanupDisplayFreqListener = api.onDisplayFrequencyChanged((hz: number | null) => {
+        displayRefreshSource.setNativeRefreshHz(hz, 'electron_display');
+      });
+    }
+  };
+
   onMounted(() => {
+    initNativeDisplayRefresh();
     handleVisibilityChange();
     initThree();
     startAudioPolling();
@@ -879,6 +1056,8 @@ export function useReactor3D(
       clearInterval(watchdogInterval);
       watchdogInterval = null;
     }
+    cleanupDisplayFreqListener?.();
+    cleanupDisplayFreqListener = null;
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", handleVisibilityChange);
     if (typeof window !== "undefined") {
       window.removeEventListener("blur", handleVisibilityChange);
@@ -894,7 +1073,7 @@ export function useReactor3D(
 
   if (typeof globalThis !== 'undefined') {
     (globalThis as any).__isWebglContextLost = isWebglContextLost;
-    (globalThis as any).__isReactorRafActive = () => animationFrameId !== null;
+    (globalThis as any).__isReactorRafActive = () => animationFrameId !== null || hybridScheduleTimer !== null;
   }
 
   return {

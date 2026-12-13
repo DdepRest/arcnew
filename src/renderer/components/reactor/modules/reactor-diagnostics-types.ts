@@ -4,6 +4,8 @@ import type { AdaptiveRuntimeOverrides, QualityManagerStateSnapshot } from './re
 import type { Stage1DiagnosticMode } from './reactor-neutral-only-diagnostic';
 import type { PbrTextureTier } from './reactor-texture-registry';
 import type { ReactorPostFxAntialiasingState } from './reactor-postfx';
+import type { GpuTimingMode, RuntimeProfilerSnapshot } from './reactor-runtime-profiler';
+import type { DisplayRefreshState, ObservedRafCadence } from './reactor-frame-scheduler';
 
 export type { Stage1DiagnosticMode };
 export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'materials';
@@ -188,6 +190,10 @@ export interface ReactorGpuAuditBridge {
     geometries: number;
     textures: number;
   };
+  getRuntimeProfilerSnapshot?: () => RuntimeProfilerSnapshot | null;
+  getDisplayRefreshState?: () => DisplayRefreshState | null;
+  getObservedRafCadence?: () => ObservedRafCadence | null;
+  setGpuTimingMode?: (mode: GpuTimingMode) => void;
 }
 
 export interface NormalizedAdaptiveOverrides {

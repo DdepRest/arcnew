@@ -1,5 +1,10 @@
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, readonly } from 'vue';
 import type { TabName } from '../../../../shared/types/ui';
+import {
+  normalizePerfConfig,
+  serializePerfConfig,
+  type PerfTargetFps,
+} from '../../../../shared/config/perf-config';
 import { useUIStore } from '../../../stores/ui.store';
 import { getDiagnosticLockOwner } from '../logic/diagnostic-execution-lock';
 import {
@@ -34,6 +39,23 @@ export interface AdaptiveRuntimeState {
   gpuName: string;
   isSoftwareGl: boolean;
   activeReason: string | null;
+  bottleneckClass?: 'gpu-bound' | 'cpu-bound' | 'mixed' | 'unknown';
+  headroomConfirmed?: boolean;
+  displayRefreshStatus?: 'known' | 'unknown';
+  displayRefreshHz?: number | null;
+  displayRefreshSource?: 'electron_display' | 'native_platform' | 'unknown';
+  observedRafHz?: number | null;
+  effectiveTargetFps?: number | null;
+  intentionalThrottleReason?:
+    | 'none' | 'hidden' | 'diagnostic' | 'policy_override'
+    | 'high_compute_load' | 'game_mode' | 'eco_idle' | 'background_policy' | 'user_target_fps_sub60';
+  gpuTimeMs?: number | null;
+  gpuSampleValid?: boolean;
+  cpuUpdateMs?: number;
+  cpuSubmitMs?: number;
+  frameIntervalP95Ms?: number;
+  frameIntervalP99Ms?: number;
+  estimatedResourceMemoryBytes?: number | null;
 }
 
 export interface DiagnosticStoreRestorationPayload {
@@ -73,8 +95,11 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
   const showFpsOverlay = ref(false);
   const fpsGraphInterval = ref<1 | 2 | 5>(1);
   const logFpsToConsole = ref(false);
-  const targetFps = ref<'auto' | '30' | '60' | '120' | '144' | 'unlimited'>('auto');
+  const targetFps = ref<PerfTargetFps>('auto');
   const disableVsync = ref(false);
+  const appliedDisableVsyncInternal = ref(false);
+  const appliedDisableVsync = readonly(appliedDisableVsyncInternal);
+  const vsyncRestartRequired = computed(() => disableVsync.value !== appliedDisableVsyncInternal.value);
   const renderScale = ref<GraphicsRenderScale>(1.0);
 
   const initialGfx = loadAndMigrateGraphicsStorage();
@@ -112,6 +137,21 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
     gpuName: 'Определение GPU...',
     isSoftwareGl: false,
     activeReason: null,
+    bottleneckClass: 'unknown',
+    headroomConfirmed: false,
+    displayRefreshStatus: 'unknown',
+    displayRefreshHz: null,
+    displayRefreshSource: 'unknown',
+    observedRafHz: null,
+    effectiveTargetFps: null,
+    intentionalThrottleReason: 'none',
+    gpuTimeMs: null,
+    gpuSampleValid: false,
+    cpuUpdateMs: 0,
+    cpuSubmitMs: 0,
+    frameIntervalP95Ms: 0,
+    frameIntervalP99Ms: 0,
+    estimatedResourceMemoryBytes: null,
   });
 
   let isSyncingGraphics = false;
@@ -282,25 +322,40 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
     { flush: 'sync' }
   );
 
-  watch([targetFps, disableVsync], () => {
-    const api = typeof window !== 'undefined' ? (window as any).api : null;
-    if (api && typeof api.savePerfConfig === 'function') {
-      api.savePerfConfig({ targetFps: targetFps.value, disableVsync: disableVsync.value })
-        .catch((e: any) => console.error('[Store] Failed to save performance config:', e));
-    }
-  }, { deep: true });
+  let isHydratingPerfConfig = false;
+  let hasUserModifiedPerfConfig = false;
+
+  watch(
+    [targetFps, disableVsync],
+    () => {
+      if (isHydratingPerfConfig) return;
+      hasUserModifiedPerfConfig = true;
+      const api = typeof window !== 'undefined' ? (window as any).api : null;
+      if (api && typeof api.savePerfConfig === 'function') {
+        api.savePerfConfig(serializePerfConfig({ targetFps: targetFps.value, disableVsync: disableVsync.value }))
+          .catch((e: any) => console.error('[Store] Failed to save performance config:', e));
+      }
+    },
+    { flush: 'sync' }
+  );
 
   if (typeof window !== 'undefined' && (window as any).api && typeof (window as any).api.loadPerfConfig === 'function') {
     (window as any).api.loadPerfConfig().then((config: any) => {
       if (!config) return;
-      const migratedVsync = typeof localStorage !== 'undefined' && localStorage.getItem('arc_perf_vsync_v4_migrated') === 'true';
-      if (!migratedVsync && (config.targetFps === '65' || config.targetFps === '60')) {
-        targetFps.value = 'auto';
-        if (typeof localStorage !== 'undefined') localStorage.setItem('arc_perf_vsync_v4_migrated', 'true');
-      } else if (config.targetFps) {
-        targetFps.value = config.targetFps === '65' ? 'auto' : config.targetFps;
+      const normalized = normalizePerfConfig(config);
+      appliedDisableVsyncInternal.value =
+        typeof config.appliedDisableVsync === 'boolean'
+          ? config.appliedDisableVsync
+          : normalized.config.disableVsync;
+      if (!hasUserModifiedPerfConfig) {
+        isHydratingPerfConfig = true;
+        try {
+          targetFps.value = normalized.config.targetFps;
+          disableVsync.value = normalized.config.disableVsync;
+        } finally {
+          isHydratingPerfConfig = false;
+        }
       }
-      if (typeof config.disableVsync === 'boolean') disableVsync.value = config.disableVsync;
     }).catch((e: any) => console.error('[Store] Failed to load initial performance config:', e));
   }
 
@@ -312,6 +367,8 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
     logFpsToConsole,
     targetFps,
     disableVsync,
+    appliedDisableVsync,
+    vsyncRestartRequired,
     renderScale,
     graphicsPreset,
     graphicsConfig,
