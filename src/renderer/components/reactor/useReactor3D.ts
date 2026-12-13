@@ -441,8 +441,8 @@ export function useReactor3D(
     const diagPreOk = stage1Diagnostics ? stage1Diagnostics.applyPreRenderOverrides() : true;
     if (!diagPreOk) return;
 
-    if (sceneRes.reactorTransformChanged) {
-      lighting?.invalidateShadowMap?.(renderer);
+    if (sceneRes.reactorTransformChanged && lighting?.isManualShadowCachingEnabled?.()) {
+      lighting.invalidateShadowMap?.(renderer);
     }
 
     const gl = renderer.getContext();

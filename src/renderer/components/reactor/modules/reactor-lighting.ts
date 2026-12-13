@@ -22,6 +22,8 @@ export interface ReactorLighting {
     caps?: GpuCapabilities | null
   ) => void;
   invalidateShadowMap?: (renderer: THREE.WebGLRenderer) => void;
+  setManualShadowCaching?: (enabled: boolean, renderer?: THREE.WebGLRenderer) => void;
+  isManualShadowCachingEnabled?: () => boolean;
   getCurrentShadowMapSize?: () => number;
   dispose: () => void;
 }
@@ -161,10 +163,22 @@ export function createReactorLighting(
 
   let currentShadowMapSize = 0;
   let lastShadowQuality: string | null = null;
+  // Manual shadow map caching stays OFF by default until hardware profiling confirms benefit and zero visual artifacts.
+  let manualShadowCachingEnabled = false;
 
   const invalidateShadowMap = (renderer: THREE.WebGLRenderer) => {
     if (renderer?.shadowMap && renderer.shadowMap.enabled && keyLight.castShadow) {
       renderer.shadowMap.needsUpdate = true;
+    }
+  };
+
+  const setManualShadowCaching = (enabled: boolean, renderer?: THREE.WebGLRenderer) => {
+    manualShadowCachingEnabled = Boolean(enabled);
+    if (renderer?.shadowMap && renderer.shadowMap.enabled && keyLight.castShadow) {
+      renderer.shadowMap.autoUpdate = !manualShadowCachingEnabled;
+      if (manualShadowCachingEnabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
     }
   };
 
@@ -183,7 +197,7 @@ export function createReactorLighting(
       const safeSize = Math.min(requestedSize, caps?.maxTextureSize ?? 2048);
 
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.autoUpdate = !manualShadowCachingEnabled;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       keyLight.castShadow = true;
       keyLight.shadow.radius = quality === 'soft2048' ? 2.0 : 2.8;
@@ -196,7 +210,7 @@ export function createReactorLighting(
         }
         keyLight.shadow.mapSize.set(safeSize, safeSize);
         renderer.shadowMap.needsUpdate = true;
-      } else if (lastShadowQuality !== quality) {
+      } else if (manualShadowCachingEnabled && lastShadowQuality !== quality) {
         renderer.shadowMap.needsUpdate = true;
       }
     } else {
@@ -296,6 +310,8 @@ export function createReactorLighting(
     trenchRectLights,
     applyGraphicsConfig,
     invalidateShadowMap,
+    setManualShadowCaching,
+    isManualShadowCachingEnabled: () => manualShadowCachingEnabled,
     getCurrentShadowMapSize: () => currentShadowMapSize,
     dispose,
   };

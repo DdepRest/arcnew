@@ -80,9 +80,9 @@ export function teardownVoiceAudioNodes(): void {
 export async function startMicCapturePipeline(): Promise<void> {
   const settingsStore = useSettingsStore();
   const uiStore = useUIStore();
-  teardownVoiceAudioNodes();
 
   try {
+    teardownVoiceAudioNodes();
     stopCountdownTimer();
     clearMonologueTimeout();
 
@@ -108,6 +108,7 @@ export async function startMicCapturePipeline(): Promise<void> {
     if (!voiceRuntime.audioContext || voiceRuntime.audioContext.state === 'closed') {
       voiceRuntime.audioContext = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE });
     }
+    if (!voiceRuntime.audioContext) throw new Error('AudioContext failed to initialize');
     if (voiceRuntime.audioContext.state === 'suspended') {
       try { await voiceRuntime.audioContext.resume(); } catch (resumeErr) { console.warn('Voice: AudioContext resume failed:', resumeErr); }
     }
