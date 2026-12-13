@@ -155,3 +155,39 @@ export function estimateGpuResourceMemoryBytes(
     texturesBytes,
   };
 }
+
+export function resolveComposerPassLabels(
+  passes: ReadonlyArray<object | null | undefined>
+): string[] {
+  const baseNames = passes.map((pass, idx) => {
+    const rawName = pass && 'name' in pass ? (pass as { name?: unknown }).name : undefined;
+    const customName = typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim() : null;
+    const ctorName = pass?.constructor?.name;
+    return customName || ctorName || `Pass_${idx}`;
+  });
+  const counts = new Map<string, number>();
+  for (const name of baseNames) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return baseNames.map((name, idx) => ((counts.get(name) ?? 0) > 1 ? `${name}#${idx}` : name));
+}
+
+export function selectDiagnosticTimedPasses(
+  enabledIndices: ReadonlyArray<number>,
+  availableSlots: number,
+  cursor: number
+): { timedIndices: Set<number>; nextCursor: number } {
+  const timedIndices = new Set<number>();
+  const count = enabledIndices.length;
+  if (count === 0) return { timedIndices, nextCursor: 0 };
+  const safeCursor = ((cursor % count) + count) % count;
+  const pickCount = Math.min(Math.max(0, availableSlots), count);
+  for (let k = 0; k < pickCount; k++) {
+    timedIndices.add(enabledIndices[(safeCursor + k) % count]);
+  }
+  return {
+    timedIndices,
+    nextCursor: (safeCursor + pickCount) % count,
+  };
+}
+

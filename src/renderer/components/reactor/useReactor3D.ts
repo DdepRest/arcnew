@@ -453,11 +453,14 @@ export function useReactor3D(
     const tSubmitStart = performance.now();
     try {
       if (runtimeProfiler && runtimeProfiler.getGpuTimingMode() === 'pass_diagnostic') {
-        runtimeProfiler.renderComposerWithPassDiagnostics(postfx.composer, renderer, nowMs);
+        runtimeProfiler.renderComposerWithPassDiagnostics(postfx.composer, renderer, nowMs, delta);
       } else {
         runtimeProfiler?.beginFrameGpuQuery(nowMs);
-        postfx.composer.render();
-        runtimeProfiler?.endFrameGpuQuery();
+        try {
+          postfx.composer.render();
+        } finally {
+          runtimeProfiler?.endFrameGpuQuery();
+        }
       }
     } catch (err) {
       console.warn("[Reactor3D] Primary composer.render() failed:", err);

@@ -249,4 +249,105 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
     expect(withBokeh.bokehTargetBytes).toBeGreaterThan(0);
     expect(withBokeh.totalBytes).toBeGreaterThan(withoutBokeh.totalBytes);
   });
+
+  it('recovers GPU frame timer cleanly when composer.render() throws inside try/finally', () => {
+    const mock = createMockWebGL2Renderer({ resultAvailable: true, resultNs: 3_100_000 });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+
+    // Simulate useReactor3D render block throwing on frame 1
+    expect(() => {
+      profiler.beginFrameGpuQuery(100);
+      try {
+        throw new Error('Simulated WebGL draw error');
+      } finally {
+        profiler.endFrameGpuQuery();
+      }
+    }).toThrow('Simulated WebGL draw error');
+
+    expect(mock.gl.beginQuery).toHaveBeenCalledTimes(1);
+    expect(mock.gl.endQuery).toHaveBeenCalledTimes(1);
+
+    // Subsequent frame must open and resolve a valid GPU sample without leaking activeQueryOpen
+    profiler.beginFrameGpuQuery(116);
+    profiler.endFrameGpuQuery();
+    profiler.pollGpuQueries(132);
+
+    expect(mock.gl.beginQuery).toHaveBeenCalledTimes(2);
+    expect(mock.gl.endQuery).toHaveBeenCalledTimes(2);
+    expect(mock.getMaxConcurrentOpen()).toBe(1);
+    const snap = profiler.getSnapshot(132);
+    expect(snap.gpuSampleValid).toBe(true);
+    expect(snap.lastGpuTimeMs).toBeCloseTo(3.1, 2);
+  });
+
+  it('measures all 7 enabled passes across diagnostic windows with <= 6 in-flight queries, real deltaSec, and disambiguated ShaderPass labels', () => {
+    const mock = createMockWebGL2Renderer({ resultAvailable: false, resultNs: 1_500_000 });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+    profiler.setGpuTimingMode('pass_diagnostic');
+
+    const observedRenderToScreen: boolean[] = [];
+    const observedDeltas: number[] = [];
+    const makePass = (ctorName: string, needsSwap: boolean) => ({
+      enabled: true,
+      needsSwap,
+      renderToScreen: false,
+      constructor: { name: ctorName },
+      render: vi.fn(function (this: any, _r: any, _wb: any, _rb: any, dt: number) {
+        observedRenderToScreen.push(this.renderToScreen);
+        observedDeltas.push(dt);
+      }),
+    });
+
+    const passes = [
+      makePass('RenderPass', true),
+      makePass('GTAOPass', false),
+      makePass('BokehPass', true),
+      makePass('UnrealBloomPass', true),
+      makePass('ShaderPass', true), // ColorGradingVignetteShader
+      makePass('OutputPass', true),
+      makePass('ShaderPass', false), // FXAAShader (7th pass)
+    ];
+
+    const composer: any = {
+      passes,
+      renderToScreen: true,
+      readBuffer: {},
+      writeBuffer: {},
+      swapBuffers: vi.fn(),
+    };
+
+    // Frame 1: queries stay in-flight (async GPU). Pool must cap at 6 while all 7 passes still render.
+    profiler.renderComposerWithPassDiagnostics(composer, mock.renderer, 100, 0.025);
+    expect(mock.state.createdQueries).toBe(6);
+    expect(mock.getMaxConcurrentOpen()).toBe(1);
+    expect(composer.swapBuffers).toHaveBeenCalledTimes(5);
+    expect(observedRenderToScreen).toEqual([false, false, false, false, false, false, true]);
+    expect(observedDeltas).toEqual([0.025, 0.025, 0.025, 0.025, 0.025, 0.025, 0.025]);
+
+    // Frame 2 while still pending: 0 new queries issued, pool never exceeds 6
+    profiler.renderComposerWithPassDiagnostics(composer, mock.renderer, 125, 0.025);
+    expect(mock.state.createdQueries).toBe(6);
+
+    // Frame 3: GPU results become available -> Frame 1 queries (passes 0..5) drain, cursor starts at pass 6 (7th pass)
+    mock.state.resultAvailable = true;
+    mock.state.resultNs = 1_250_000;
+    profiler.renderComposerWithPassDiagnostics(composer, mock.renderer, 150, 0.033);
+    profiler.pollGpuQueries(166);
+
+    const timings = profiler.getSnapshot(166).diagnosticPassTimingsMs;
+    expect(Object.keys(timings).sort()).toEqual([
+      'BokehPass',
+      'GTAOPass',
+      'OutputPass',
+      'RenderPass',
+      'ShaderPass#4',
+      'ShaderPass#6',
+      'UnrealBloomPass',
+    ]);
+    for (const key of Object.keys(timings)) {
+      expect(timings[key]).toBeCloseTo(1.25, 2);
+    }
+    expect(mock.getMaxConcurrentOpen()).toBe(1);
+  });
 });
+

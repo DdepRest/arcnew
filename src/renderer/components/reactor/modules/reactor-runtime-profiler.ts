@@ -3,6 +3,8 @@ import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectCom
 import {
   FloatRingBuffer,
   estimateGpuResourceMemoryBytes,
+  resolveComposerPassLabels,
+  selectDiagnosticTimedPasses,
   type EstimateMemoryParams,
   type EstimatedGpuResourceMemory,
   type GpuTimingMode,
@@ -17,18 +19,10 @@ export {
   type GpuTimingMode,
   type RuntimeProfilerSnapshot,
   type TimingDistribution,
-};
+} from './reactor-runtime-profiler-metrics';
 
-interface DisjointTimerExt {
-  TIME_ELAPSED_EXT: number;
-  GPU_DISJOINT_EXT: number;
-}
-
-interface InFlightQuery {
-  query: WebGLQuery;
-  issuedAtMs: number;
-  label: string | null;
-}
+interface DisjointTimerExt { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number; }
+interface InFlightQuery { query: WebGLQuery; issuedAtMs: number; label: string | null; }
 
 const MAX_IN_FLIGHT_QUERIES = 6;
 const MAX_VALID_FRAME_INTERVAL_MS = 500;
@@ -41,7 +35,7 @@ export interface ReactorRuntimeProfiler {
   beginMeasuredFrame: (nowMs: number) => void;
   beginFrameGpuQuery: (nowMs: number) => void;
   endFrameGpuQuery: () => void;
-  renderComposerWithPassDiagnostics: (composer: EffectComposer, renderer: THREE.WebGLRenderer, nowMs: number) => void;
+  renderComposerWithPassDiagnostics: (composer: EffectComposer, renderer: THREE.WebGLRenderer, nowMs: number, deltaSec?: number) => void;
   endMeasuredFrame: (nowMs: number, cpuUpdateMs: number, cpuSubmitMs: number) => void;
   pollGpuQueries: (nowMs: number) => void;
   runIsolatedMeasurement: <T>(fn: () => T) => T;
@@ -76,6 +70,7 @@ export function createReactorRuntimeProfiler(renderer: THREE.WebGLRenderer): Rea
   let lastGpuSampleAtMs: number | null = null;
   let gpuSampleValid = false;
   let diagnosticPassTimingsMs: Record<string, number> = {};
+  let passDiagCursor = 0;
   let estimatedMemory: EstimatedGpuResourceMemory | null = null;
 
   const lastRendererInfo = { calls: 0, triangles: 0, points: 0, lines: 0, geometries: 0, textures: 0 };
@@ -199,10 +194,12 @@ export function createReactorRuntimeProfiler(renderer: THREE.WebGLRenderer): Rea
     gpuTimingMode = mode;
     if (mode === 'pass_diagnostic') {
       diagnosticPassTimingsMs = {};
+      passDiagCursor = 0;
       lastGpuTimeMs = null;
       lastGpuSampleAtMs = null;
       gpuSampleValid = false;
     } else {
+      passDiagCursor = 0;
       gpuSampleValid = false;
     }
   };
@@ -235,33 +232,40 @@ export function createReactorRuntimeProfiler(renderer: THREE.WebGLRenderer): Rea
   const renderComposerWithPassDiagnostics = (
     composer: EffectComposer,
     targetRenderer: THREE.WebGLRenderer,
-    nowMs: number
+    nowMs: number,
+    deltaSec = 1 / 60
   ) => {
     pollGpuQueries(nowMs);
     const passes = composer.passes || [];
-    let lastEnabledIdx = -1;
-    for (let i = passes.length - 1; i >= 0; i--) {
-      if (passes[i]?.enabled) {
-        lastEnabledIdx = i;
-        break;
-      }
+    const enabledIndices: number[] = [];
+    for (let i = 0; i < passes.length; i++) {
+      if (passes[i]?.enabled) enabledIndices.push(i);
     }
+    const lastEnabledIdx = enabledIndices.length > 0 ? enabledIndices[enabledIndices.length - 1] : -1;
+    const labels = resolveComposerPassLabels(passes);
+    const selection = gpuTimingMode === 'pass_diagnostic'
+      ? selectDiagnosticTimedPasses(enabledIndices, MAX_IN_FLIGHT_QUERIES - inFlight.length, passDiagCursor)
+      : { timedIndices: new Set<number>(), nextCursor: passDiagCursor };
+    passDiagCursor = selection.nextCursor;
+    const safeDelta = Number.isFinite(deltaSec) && deltaSec > 0 ? deltaSec : 1 / 60;
+    let maskActive = false;
+
     for (let i = 0; i < passes.length; i++) {
       const pass = passes[i];
       if (!pass || !pass.enabled) continue;
       const prevRenderToScreen = pass.renderToScreen;
       pass.renderToScreen = composer.renderToScreen && i === lastEnabledIdx;
-      const label = pass.constructor?.name || `Pass_${i}`;
-      const started = gpuTimingMode === 'pass_diagnostic' && beginQueryInternal(nowMs, label);
+      const started = selection.timedIndices.has(i) && beginQueryInternal(nowMs, labels[i]);
       try {
-        pass.render(targetRenderer, composer.writeBuffer, composer.readBuffer, 0.016, false);
+        pass.render(targetRenderer, composer.writeBuffer, composer.readBuffer, safeDelta, maskActive);
       } finally {
         if (started) endQueryInternal();
         pass.renderToScreen = prevRenderToScreen;
       }
-      if (pass.needsSwap) {
-        composer.swapBuffers();
-      }
+      if (pass.needsSwap) composer.swapBuffers();
+      const ctorName = pass.constructor?.name;
+      if (ctorName === 'MaskPass') maskActive = true;
+      else if (ctorName === 'ClearMaskPass') maskActive = false;
     }
     pollGpuQueries(nowMs);
   };
@@ -283,29 +287,17 @@ export function createReactorRuntimeProfiler(renderer: THREE.WebGLRenderer): Rea
   };
 
   const runIsolatedMeasurement = <T>(fn: () => T): T => {
-    const hasInfo = Boolean(renderer?.info?.render);
-    const prevAutoReset = hasInfo ? renderer.info.autoReset : true;
-    const prev = hasInfo
-      ? {
-          calls: renderer.info.render.calls,
-          triangles: renderer.info.render.triangles,
-          points: renderer.info.render.points,
-          lines: renderer.info.render.lines,
-          frame: renderer.info.render.frame,
-        }
-      : null;
+    const r = renderer?.info?.render;
+    const prevAutoReset = r ? renderer.info.autoReset : true;
+    const prev = r ? { calls: r.calls, triangles: r.triangles, points: r.points, lines: r.lines, frame: r.frame } : null;
     isolatedDepth++;
     try {
       return fn();
     } finally {
       isolatedDepth = Math.max(0, isolatedDepth - 1);
-      if (hasInfo && prev) {
+      if (r && prev) {
         renderer.info.autoReset = prevAutoReset;
-        renderer.info.render.calls = prev.calls;
-        renderer.info.render.triangles = prev.triangles;
-        renderer.info.render.points = prev.points;
-        renderer.info.render.lines = prev.lines;
-        renderer.info.render.frame = prev.frame;
+        Object.assign(r, prev);
       }
     }
   };
@@ -349,6 +341,7 @@ export function createReactorRuntimeProfiler(renderer: THREE.WebGLRenderer): Rea
     lastGpuSampleAtMs = null;
     gpuSampleValid = false;
     diagnosticPassTimingsMs = {};
+    passDiagCursor = 0;
   };
 
   return {

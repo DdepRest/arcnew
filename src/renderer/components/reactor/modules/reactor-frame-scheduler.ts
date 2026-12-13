@@ -56,7 +56,7 @@ export interface ReactorScheduleDecision {
   schedulerTargetFps: number | null;
   /** Effective FPS cap after composing policy/eco/compute/user/display caps; null if completely uncapped. */
   effectiveFps: number | null;
-  /** Target FPS used for adaptive frame-budget evaluation (falls back to known displayHz or 60 when uncapped). */
+  /** Target FPS used for adaptive frame-budget evaluation (uses minNonNull(60, activeCap, displayCap) ?? 60 in unlimited mode). */
   budgetTargetFps: number;
   displayCap: number | null;
   shouldUseTimerHybrid: boolean;
@@ -160,9 +160,10 @@ export function createDisplayRefreshSource(): DisplayRefreshSource {
 }
 
 export function parseUserTargetFpsCap(targetFps: PerfTargetFps | string): number | null {
-  if (targetFps === 'auto' || targetFps === 'unlimited') return null;
+  if (targetFps === 'unlimited') return null;
+  if (targetFps === 'auto') return 60;
   const parsed = Number(targetFps);
-  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  if (!Number.isFinite(parsed) || parsed <= 0) return 60;
   return parsed;
 }
 
@@ -202,7 +203,10 @@ export function resolveReactorSchedule(input: ScheduleResolutionInput): ReactorS
   if (input.isDiagnosticActive) {
     const schedulerTargetFps = userCap;
     const effectiveFps = minNonNull(userCap, displayCap);
-    const budgetTargetFps = effectiveFps ?? input.displayRefreshState.hz ?? 60;
+    const budgetTargetFps =
+      userCap === null
+        ? (minNonNull(60, displayCap) ?? 60)
+        : (effectiveFps ?? 60);
     const bypassPacerForVsync =
       schedulerTargetFps === null ||
       (displayCap !== null && schedulerTargetFps >= displayCap * 0.96);
@@ -219,9 +223,11 @@ export function resolveReactorSchedule(input: ScheduleResolutionInput): ReactorS
   }
 
   // PerformanceStore remains sole owner of PerformancePolicy.
-  // ACTIVE mode leaves headroom to userCap / displayCap; non-ACTIVE modes enforce their policy targetFps.
+  // Automatic ACTIVE mode leaves headroom to userCap / displayCap;
+  // explicit operator override (including ACTIVE = 60) and non-ACTIVE modes enforce policyTargetFps.
+  const hasValidPolicyFps = Number.isFinite(input.policyTargetFps) && input.policyTargetFps > 0;
   const policyFps =
-    input.policyMode !== 'ACTIVE' && Number.isFinite(input.policyTargetFps) && input.policyTargetFps > 0
+    hasValidPolicyFps && (input.isOperatorOverride || input.policyMode !== 'ACTIVE')
       ? input.policyTargetFps
       : null;
 
@@ -229,16 +235,16 @@ export function resolveReactorSchedule(input: ScheduleResolutionInput): ReactorS
   const ecoFps = !input.isOperatorOverride && input.isEcoIdleThrottled ? 15 : null;
   const computeLoadFps = !input.isOperatorOverride && input.isHighComputeLoad ? 20 : null;
 
-  const schedulerTargetFps = minNonNull(policyFps, ecoFps, computeLoadFps, userCap);
-  const effectiveFps = minNonNull(policyFps, ecoFps, computeLoadFps, userCap, displayCap);
+  const activeCap = minNonNull(policyFps, ecoFps, computeLoadFps);
+  const schedulerTargetFps = minNonNull(activeCap, userCap);
+  const effectiveFps = minNonNull(activeCap, userCap, displayCap);
   const budgetTargetFps =
-    effectiveFps ??
-    (input.displayRefreshState.status === 'known' && input.displayRefreshState.hz !== null
-      ? input.displayRefreshState.hz
-      : 60);
+    userCap === null
+      ? (minNonNull(60, activeCap, displayCap) ?? 60)
+      : (effectiveFps ?? 60);
 
   let intentionalThrottleReason: IntentionalThrottleReason = 'none';
-  if (input.isOperatorOverride && policyFps !== null) {
+  if (input.isOperatorOverride && policyFps !== null && policyFps < 58) {
     intentionalThrottleReason = 'policy_override';
   } else if (computeLoadFps !== null && (effectiveFps === null || computeLoadFps <= effectiveFps)) {
     intentionalThrottleReason = 'high_compute_load';
@@ -246,7 +252,7 @@ export function resolveReactorSchedule(input: ScheduleResolutionInput): ReactorS
     intentionalThrottleReason = 'game_mode';
   } else if (ecoFps !== null && (effectiveFps === null || ecoFps <= effectiveFps)) {
     intentionalThrottleReason = 'eco_idle';
-  } else if (policyFps !== null) {
+  } else if (policyFps !== null && policyFps < 58) {
     intentionalThrottleReason = 'background_policy';
   } else if (userCap !== null && userCap < 58) {
     intentionalThrottleReason = 'user_target_fps_sub60';
@@ -341,8 +347,9 @@ export function createFramePacer(): FramePacer {
       return { shouldRender: false, deltaSec: 0, nextTimerDelayMs: remaining };
     }
 
-    // Carry fractional phase error forward, clamped to half a frame interval
-    accumulatorMs = Math.min(targetIntervalMs * 0.5, accumulatorMs % targetIntervalMs);
+    // Carry exact fractional phase error in [0, targetIntervalMs); drop phase debt on multi-frame stalls.
+    const remainderMs = Math.max(0, accumulatorMs - targetIntervalMs);
+    accumulatorMs = callbackDtMs > targetIntervalMs * 2 ? 0 : remainderMs % targetIntervalMs;
     const renderDtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderedMs) / 1000));
     lastRenderedMs = nowMs;
     const nextTimerDelayMs = Math.max(1, targetIntervalMs - accumulatorMs);

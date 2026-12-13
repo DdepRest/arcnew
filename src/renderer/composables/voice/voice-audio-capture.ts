@@ -19,11 +19,6 @@ import { getEffectiveSttProvider, processWhisperAudioChunk } from './voice-whisp
 export { getEffectiveSttProvider } from './voice-whisper-chunk';
 
 const SILENCE_DURATION_MS = 300;
-let captureSessionGeneration = 0;
-
-function isAudioContextClosed(ctx: AudioContext): boolean {
-  return ctx.state === 'closed';
-}
 
 const CAPTURE_WORKLET_CODE = `
 class AudioCaptureProcessor extends AudioWorkletProcessor {
@@ -57,7 +52,6 @@ registerProcessor('audio-capture-processor', AudioCaptureProcessor);
 `;
 
 export function teardownVoiceAudioNodes(): void {
-  captureSessionGeneration += 1;
   if (voiceRuntime.workletNode) {
     try {
       if ('port' in voiceRuntime.workletNode && voiceRuntime.workletNode.port) {
@@ -87,8 +81,6 @@ export async function startMicCapturePipeline(): Promise<void> {
   const settingsStore = useSettingsStore();
   const uiStore = useUIStore();
   teardownVoiceAudioNodes();
-  const sessionGen = captureSessionGeneration;
-  const isSessionStale = (): boolean => sessionGen !== captureSessionGeneration;
 
   try {
     stopCountdownTimer();
@@ -102,48 +94,35 @@ export async function startMicCapturePipeline(): Promise<void> {
       sampleRate: VOICE_SAMPLE_RATE,
     };
 
-    let acquiredStream: MediaStream;
     try {
-      acquiredStream = await navigator.mediaDevices.getUserMedia({
+      voiceRuntime.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: settingsStore.sttSelectedMic
           ? { deviceId: { exact: settingsStore.sttSelectedMic }, ...baseAudioConstraints }
           : baseAudioConstraints,
       });
     } catch (micErr) {
-      if (isSessionStale()) return;
       console.warn('Voice: Selected mic failed, falling back to default mic:', micErr);
-      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
+      voiceRuntime.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
     }
-
-    if (isSessionStale()) {
-      try { acquiredStream.getTracks().forEach((t: MediaStreamTrack) => t.stop()); } catch (_) {}
-      return;
-    }
-    voiceRuntime.mediaStream = acquiredStream;
 
     if (!voiceRuntime.audioContext || voiceRuntime.audioContext.state === 'closed') {
       voiceRuntime.audioContext = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE });
     }
-    const audioContext = voiceRuntime.audioContext;
-    if (audioContext.state === 'suspended') {
-      try { await audioContext.resume(); } catch (resumeErr) { console.warn('Voice: AudioContext resume failed:', resumeErr); }
-    }
-    if (isSessionStale() || voiceRuntime.audioContext !== audioContext || isAudioContextClosed(audioContext)) {
-      return;
+    if (voiceRuntime.audioContext.state === 'suspended') {
+      try { await voiceRuntime.audioContext.resume(); } catch (resumeErr) { console.warn('Voice: AudioContext resume failed:', resumeErr); }
     }
 
-    const source = audioContext.createMediaStreamSource(acquiredStream);
-    const gainNode = audioContext.createGain();
-    voiceRuntime.gainNode = gainNode;
-    gainNode.gain.value = 0;
-    gainNode.connect(audioContext.destination);
+    const source = voiceRuntime.audioContext.createMediaStreamSource(voiceRuntime.mediaStream);
+    voiceRuntime.gainNode = voiceRuntime.audioContext.createGain();
+    voiceRuntime.gainNode.gain.value = 0;
+    voiceRuntime.gainNode.connect(voiceRuntime.audioContext.destination);
 
-    const analyser = audioContext.createAnalyser();
+    const analyser = voiceRuntime.audioContext.createAnalyser();
     analyser.fftSize = 256;
     source.connect(analyser);
-    analyser.connect(gainNode);
-    (window as any).sysAudioCtx = audioContext;
-    audioManager.registerSttResources(acquiredStream, audioContext, analyser);
+    analyser.connect(voiceRuntime.gainNode);
+    (window as any).sysAudioCtx = voiceRuntime.audioContext;
+    audioManager.registerSttResources(voiceRuntime.mediaStream, voiceRuntime.audioContext, analyser);
 
     let preSpeechBuffer: Float32Array[] = [];
     let electronAudioBuffer: Float32Array[] = [];
@@ -281,56 +260,33 @@ export async function startMicCapturePipeline(): Promise<void> {
       }
     };
 
-    const isPipelineInactive = (): boolean =>
-      isSessionStale() ||
-      voiceRuntime.audioContext !== audioContext ||
-      isAudioContextClosed(audioContext) ||
-      voiceRuntime.gainNode !== gainNode;
-
     try {
       let workletLoaded = false;
-      if (audioContext.audioWorklet) {
+      if (voiceRuntime.audioContext.audioWorklet) {
         try {
           let blob: Blob | null = new Blob([CAPTURE_WORKLET_CODE], { type: 'application/javascript' });
           const blobUrl = URL.createObjectURL(blob);
-          try { await audioContext.audioWorklet.addModule(blobUrl); } finally { URL.revokeObjectURL(blobUrl); blob = null; }
-          if (isPipelineInactive()) {
-            return;
-          }
-          voiceRuntime.workletNode = new AudioWorkletNode(audioContext, 'audio-capture-processor');
+          try { await voiceRuntime.audioContext.audioWorklet.addModule(blobUrl); } finally { URL.revokeObjectURL(blobUrl); blob = null; }
+          voiceRuntime.workletNode = new AudioWorkletNode(voiceRuntime.audioContext, 'audio-capture-processor');
           voiceRuntime.workletNode.port.onmessage = (event: MessageEvent) => handleAudioChunk(event.data);
           source.connect(voiceRuntime.workletNode);
-          voiceRuntime.workletNode.connect(gainNode);
+          voiceRuntime.workletNode.connect(voiceRuntime.gainNode);
           workletLoaded = true;
           logger.info('Voice: STT AudioWorkletNode successfully registered and active.');
         } catch (workletErr) {
-          if (isPipelineInactive()) {
-            return;
-          }
           console.warn('Voice: AudioWorklet load failed, falling back to ScriptProcessor:', workletErr);
         }
       }
       if (!workletLoaded) {
-        if (isPipelineInactive()) {
-          return;
-        }
-        if (typeof audioContext.createScriptProcessor !== 'function') {
-          throw new Error('AudioContext does not support AudioWorklet or ScriptProcessor');
-        }
-        const scriptProcessor = audioContext.createScriptProcessor(1024, 1, 1);
+        const scriptProcessor = voiceRuntime.audioContext.createScriptProcessor(1024, 1, 1);
         scriptProcessor.onaudioprocess = (e) => handleAudioChunk(new Float32Array(e.inputBuffer.getChannelData(0)));
         source.connect(scriptProcessor);
-        scriptProcessor.connect(gainNode);
+        scriptProcessor.connect(voiceRuntime.gainNode);
         voiceRuntime.workletNode = scriptProcessor;
         logger.info('Voice: STT ScriptProcessor fallback successfully registered and active.');
       }
     } catch (err) {
-      if (isSessionStale()) return;
       console.error('Voice: Failed to initialize audio processing node.', err);
-    }
-
-    if (isPipelineInactive()) {
-      return;
     }
 
     logger.info('Voice: STT Listening started.');
@@ -338,7 +294,6 @@ export async function startMicCapturePipeline(): Promise<void> {
     uiStore.setListening(true);
     uiStore.setReactorState('listening');
   } catch (e: any) {
-    if (isSessionStale()) return;
     console.warn('Voice: Microphone access failed or denied:', e?.message || e);
     isListening.value = false;
     uiStore.setListening(false);

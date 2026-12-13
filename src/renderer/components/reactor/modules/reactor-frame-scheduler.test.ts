@@ -72,7 +72,102 @@ describe('reactor-frame-scheduler (ARC-097)', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it('decouples appliedDisableVsync from displayRefreshState and composes PerformanceStore/eco/compute/user caps', () => {
+  it('resolves AUTO as 60 FPS across 60/120/144/240 Hz displays and keeps UNLIMITED uncapped', () => {
+    for (const hz of [60, 120, 144, 240]) {
+      const displayRefreshState: DisplayRefreshState = {
+        status: 'known',
+        hz,
+        source: 'electron_display',
+        updatedAtMs: 100,
+      };
+      const autoSched = resolveReactorSchedule(makeInput({
+        userTargetFps: 'auto',
+        displayRefreshState,
+        appliedDisableVsync: false,
+      }));
+      expect(autoSched.displayCap).toBe(hz);
+      expect(autoSched.schedulerTargetFps).toBe(60);
+      expect(autoSched.effectiveFps).toBe(60);
+      expect(autoSched.budgetTargetFps).toBe(60);
+      expect(autoSched.bypassPacerForVsync).toBe(hz === 60);
+      expect(autoSched.shouldUseTimerHybrid).toBe(false);
+    }
+
+    // Verify AUTO actively paces to ~60 FPS on 144 Hz and 240 Hz displays
+    for (const hz of [144, 240]) {
+      const pacer = createFramePacer();
+      const autoSched = resolveReactorSchedule(makeInput({
+        userTargetFps: 'auto',
+        displayRefreshState: { status: 'known', hz, source: 'electron_display', updatedAtMs: 0 },
+      }));
+      let rendered = 0;
+      const stepMs = 1000 / hz;
+      for (let i = 0; i <= hz; i++) {
+        if (pacer.shouldRenderFrame(1000 + i * stepMs, autoSched).shouldRender) rendered++;
+      }
+      expect(rendered).toBeGreaterThanOrEqual(59);
+      expect(rendered).toBeLessThanOrEqual(62);
+    }
+
+    // UNLIMITED with VSync ON vs VSync OFF vs unknown Hz
+    const known144: DisplayRefreshState = {
+      status: 'known',
+      hz: 144,
+      source: 'electron_display',
+      updatedAtMs: 100,
+    };
+    const unlimitedVsyncOn = resolveReactorSchedule(makeInput({
+      displayRefreshState: known144,
+      appliedDisableVsync: false,
+      userTargetFps: 'unlimited',
+    }));
+    expect(unlimitedVsyncOn.displayCap).toBe(144);
+    expect(unlimitedVsyncOn.schedulerTargetFps).toBeNull();
+    expect(unlimitedVsyncOn.effectiveFps).toBe(144);
+    expect(unlimitedVsyncOn.budgetTargetFps).toBe(60);
+    expect(unlimitedVsyncOn.bypassPacerForVsync).toBe(true);
+
+    const unlimitedVsyncOff = resolveReactorSchedule(makeInput({
+      displayRefreshState: known144,
+      appliedDisableVsync: true,
+      userTargetFps: 'unlimited',
+    }));
+    expect(unlimitedVsyncOff.displayCap).toBeNull();
+    expect(unlimitedVsyncOff.schedulerTargetFps).toBeNull();
+    expect(unlimitedVsyncOff.effectiveFps).toBeNull();
+    expect(unlimitedVsyncOff.budgetTargetFps).toBe(60);
+
+    const unlimitedUnknownHz = resolveReactorSchedule(makeInput({
+      displayRefreshState: { status: 'unknown', hz: null, source: 'unknown', updatedAtMs: null },
+      appliedDisableVsync: false,
+      userTargetFps: 'unlimited',
+    }));
+    expect(unlimitedUnknownHz.displayCap).toBeNull();
+    expect(unlimitedUnknownHz.effectiveFps).toBeNull();
+    expect(unlimitedUnknownHz.budgetTargetFps).toBe(60);
+
+    // UNLIMITED + active cap < 60 -> uses stricter active cap for budgetTargetFps
+    const unlimitedBg = resolveReactorSchedule(makeInput({
+      displayRefreshState: known144,
+      userTargetFps: 'unlimited',
+      policyMode: 'BACKGROUND',
+      policyTargetFps: 30,
+    }));
+    expect(unlimitedBg.effectiveFps).toBe(30);
+    expect(unlimitedBg.budgetTargetFps).toBe(30);
+
+    // Diagnostic mode with UNLIMITED also keeps budgetTargetFps = 60 (not 144)
+    const diagUnlimited = resolveReactorSchedule(makeInput({
+      isDiagnosticActive: true,
+      displayRefreshState: known144,
+      userTargetFps: 'unlimited',
+      appliedDisableVsync: false,
+    }));
+    expect(diagUnlimited.effectiveFps).toBe(144);
+    expect(diagUnlimited.budgetTargetFps).toBe(60);
+  });
+
+  it('enforces PerformanceStore policies and operator ACTIVE override without ignoring policyTargetFps', () => {
     const known144: DisplayRefreshState = {
       status: 'known',
       hz: 144,
@@ -80,22 +175,55 @@ describe('reactor-frame-scheduler (ARC-097)', () => {
       updatedAtMs: 100,
     };
 
-    // VSync enabled -> displayCap = 144, auto bypasses pacer for VSync
-    const normal = resolveReactorSchedule(makeInput({ displayRefreshState: known144, appliedDisableVsync: false }));
-    expect(normal.displayCap).toBe(144);
-    expect(normal.effectiveFps).toBe(144);
-    expect(normal.bypassPacerForVsync).toBe(true);
-    expect(normal.shouldUseTimerHybrid).toBe(false);
-
-    // appliedDisableVsync = true -> displayCap becomes null while displayRefreshState stays known
-    const noVsync = resolveReactorSchedule(makeInput({
+    // Automatic ACTIVE mode leaves headroom to userCap = 120 / unlimited
+    const autoActive120 = resolveReactorSchedule(makeInput({
       displayRefreshState: known144,
-      appliedDisableVsync: true,
-      userTargetFps: 'unlimited',
+      userTargetFps: '120',
+      policyMode: 'ACTIVE',
+      policyTargetFps: 60,
+      isOperatorOverride: false,
     }));
-    expect(noVsync.displayCap).toBeNull();
-    expect(noVsync.effectiveFps).toBeNull();
-    expect(noVsync.budgetTargetFps).toBe(144);
+    expect(autoActive120.effectiveFps).toBe(120);
+    expect(autoActive120.budgetTargetFps).toBe(120);
+
+    // Operator override ACTIVE (60 FPS) enforces 60 FPS even with userTargetFps = 120 or unlimited,
+    // while suppressing automatic Eco idle (15) and High compute load (20)
+    const opActive120 = resolveReactorSchedule(makeInput({
+      displayRefreshState: known144,
+      userTargetFps: '120',
+      isOperatorOverride: true,
+      isEcoIdleThrottled: true,
+      isHighComputeLoad: true,
+      policyMode: 'ACTIVE',
+      policyTargetFps: 60,
+    }));
+    expect(opActive120.schedulerTargetFps).toBe(60);
+    expect(opActive120.effectiveFps).toBe(60);
+    expect(opActive120.budgetTargetFps).toBe(60);
+    expect(opActive120.intentionalThrottleReason).toBe('none');
+
+    const opActiveUnlimited = resolveReactorSchedule(makeInput({
+      displayRefreshState: known144,
+      userTargetFps: 'unlimited',
+      isOperatorOverride: true,
+      policyMode: 'ACTIVE',
+      policyTargetFps: 60,
+    }));
+    expect(opActiveUnlimited.schedulerTargetFps).toBe(60);
+    expect(opActiveUnlimited.effectiveFps).toBe(60);
+    expect(opActiveUnlimited.budgetTargetFps).toBe(60);
+
+    // Operator override with sub-60 policy sets intentionalThrottleReason = 'policy_override'
+    const opBg = resolveReactorSchedule(makeInput({
+      displayRefreshState: known144,
+      userTargetFps: 'unlimited',
+      isOperatorOverride: true,
+      policyMode: 'BACKGROUND',
+      policyTargetFps: 30,
+    }));
+    expect(opBg.effectiveFps).toBe(30);
+    expect(opBg.budgetTargetFps).toBe(30);
+    expect(opBg.intentionalThrottleReason).toBe('policy_override');
 
     // BACKGROUND policy (30 FPS) enforced even when ecoMode is off (isEcoIdleThrottled = false)
     const bg = resolveReactorSchedule(makeInput({
@@ -112,30 +240,21 @@ describe('reactor-frame-scheduler (ARC-097)', () => {
     expect(resolveReactorSchedule(makeInput({ policyMode: 'BATTERY_SAVER', policyTargetFps: 24 })).effectiveFps).toBe(24);
     expect(resolveReactorSchedule(makeInput({ policyMode: 'REMOTE_DESKTOP', policyTargetFps: 30 })).effectiveFps).toBe(30);
 
-    // Operator override suppresses Eco idle (15) and High compute load (20)
-    const override = resolveReactorSchedule(makeInput({
-      isOperatorOverride: true,
-      isEcoIdleThrottled: true,
-      isHighComputeLoad: true,
-      policyMode: 'ACTIVE',
-      policyTargetFps: 60,
-    }));
-    expect(override.effectiveFps).toBe(144);
-    expect(override.intentionalThrottleReason).toBe('none');
-
     // Without operator override, compute load (20) and eco idle (15) apply
     const eco = resolveReactorSchedule(makeInput({ isEcoIdleThrottled: true, isHighComputeLoad: true }));
     expect(eco.effectiveFps).toBe(15);
     expect(eco.shouldUseTimerHybrid).toBe(true);
 
-    // Diagnostic lease bypasses eco/policy throttling
+    // Diagnostic lease bypasses eco/policy throttling (and honors AUTO = 60)
     const diag = resolveReactorSchedule(makeInput({
       isDiagnosticActive: true,
       policyMode: 'GAME_MODE',
       policyTargetFps: 15,
       isEcoIdleThrottled: true,
+      userTargetFps: 'auto',
     }));
-    expect(diag.effectiveFps).toBe(144);
+    expect(diag.effectiveFps).toBe(60);
+    expect(diag.budgetTargetFps).toBe(60);
     expect(diag.intentionalThrottleReason).toBe('diagnostic');
 
     // Hidden / context lost pauses completely
@@ -197,3 +316,4 @@ describe('reactor-frame-scheduler (ARC-097)', () => {
     expect(pacer30.shouldRenderFrame(2216, sched30).shouldRender).toBe(false);
   });
 });
+
