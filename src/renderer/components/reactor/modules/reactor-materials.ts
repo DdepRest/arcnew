@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import {
   createHolographicReticleTexture,
   createTriangularReticleTexture,
-  createArcCenterLogoTexture,
+  createArcCenterLogoPbrMaps,
 } from '../reactorTextures';
+import { createArcCenterLogoMaterial } from './reactor-logo-engraving';
 import { themeAccentHex, getThemeTextures } from './reactor-theme';
 import {
   createCorePlasmaController,
@@ -19,7 +20,7 @@ export interface ReactorMaterials {
   holoReticleMap: THREE.CanvasTexture;
   triangularReticleMap: THREE.CanvasTexture;
   plasmaEnergyMap: THREE.CanvasTexture;
-  arcCenterLogoMap: THREE.CanvasTexture;
+  arcCenterLogoMap: THREE.DataTexture;
 
   anodizedBlack: THREE.MeshStandardMaterial;
   brushedTitanium: THREE.MeshPhysicalMaterial;
@@ -88,7 +89,8 @@ export function createReactorMaterials(
 
   const holoReticleMap = createHolographicReticleTexture(512);
   const triangularReticleMap = createTriangularReticleTexture(512);
-  const arcCenterLogoMap = createArcCenterLogoTexture(1024);
+  const arcCenterLogoMaps = createArcCenterLogoPbrMaps(1024);
+  const arcCenterLogoMap = arcCenterLogoMaps.albedo;
   const { plasmaMap: plasmaEnergyMap, glowMap: glowParticleMap } = getThemeTextures(initialTheme);
 
   // 1. OBSIDIAN TITANIUM — Controlled dark anodized satin primary chassis (dominant surface area).
@@ -256,13 +258,7 @@ export function createReactorMaterials(
     envMapIntensity: BASE_ENV_MAP_INTENSITY.coreDiodeMat,
   });
 
-  const arcCenterLogoMat = new THREE.MeshStandardMaterial({
-    map: arcCenterLogoMap, color: 0xffffff, transparent: true, opacity: 0.82,
-    blending: THREE.NormalBlending, side: THREE.DoubleSide, depthWrite: false,
-    roughness: 0.56, metalness: 0.16, envMapIntensity: 0.58,
-    emissive: 0x000000, emissiveIntensity: 0.0,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  });
+  const arcCenterLogoMat = createArcCenterLogoMaterial(arcCenterLogoMaps);
 
   /**
    * Binds calibrated PBR maps.
@@ -337,10 +333,11 @@ export function createReactorMaterials(
       tex.minFilter = minFilter;
       tex.needsUpdate = true;
     }
-    if (arcCenterLogoMap) {
-      arcCenterLogoMap.anisotropy = Math.min(maxHwAniso, Math.max(4, aniso));
-      arcCenterLogoMap.minFilter = THREE.LinearMipmapLinearFilter;
-      arcCenterLogoMap.needsUpdate = true;
+    for (const tex of [arcCenterLogoMaps.albedo, arcCenterLogoMaps.normal, arcCenterLogoMaps.roughness]) {
+      tex.anisotropy = Math.min(maxHwAniso, Math.max(4, aniso));
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
     }
 
     const envScale = Math.max(50, Math.min(150, config.envMapIntensity)) / 100;

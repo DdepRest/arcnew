@@ -1,13 +1,25 @@
 import * as THREE from 'three';
+import { buildArcCenterLogoPbrMaps, type ArcCenterLogoPbrMaps } from './modules/reactor-logo-engraving';
+
+export type { ArcCenterLogoPbrMaps };
 
 let cachedBrushedMetal: THREE.CanvasTexture | null = null;
 let cachedCarbonFiber: THREE.CanvasTexture | null = null;
 let cachedHoloReticle: THREE.CanvasTexture | null = null;
 let cachedTriangularReticle: THREE.CanvasTexture | null = null;
-let cachedArcLogo: THREE.CanvasTexture | null = null;
+let cachedArcLogoMaps: { size: number; height: number; maps: ArcCenterLogoPbrMaps } | null = null;
 let cachedCoreThermal: THREE.CanvasTexture | null = null;
 let cachedHotCore: THREE.CanvasTexture | null = null;
 let cachedOuterEnvelope: THREE.CanvasTexture | null = null;
+
+function disposeCachedArcLogoMaps(): void {
+  if (!cachedArcLogoMaps) return;
+  const { albedo, normal, roughness } = cachedArcLogoMaps.maps;
+  cachedArcLogoMaps = null;
+  try { albedo.dispose(); } catch {}
+  try { normal.dispose(); } catch {}
+  try { roughness.dispose(); } catch {}
+}
 
 export function clearStaticTextureCache(): void {
   try { cachedBrushedMetal?.dispose(); } catch {}
@@ -18,8 +30,7 @@ export function clearStaticTextureCache(): void {
   cachedHoloReticle = null;
   try { cachedTriangularReticle?.dispose(); } catch {}
   cachedTriangularReticle = null;
-  try { cachedArcLogo?.dispose(); } catch {}
-  cachedArcLogo = null;
+  disposeCachedArcLogoMaps();
   try { cachedCoreThermal?.dispose(); } catch {}
   cachedCoreThermal = null;
   try { cachedHotCore?.dispose(); } catch {}
@@ -610,178 +621,25 @@ export function createTriangularReticleTexture(size = 512): THREE.CanvasTexture 
 }
 
 /**
- * Creates a horizontal 16:5 custom industrial laser-engraved A.R.C. vector wordmark texture
- * seated directly in the recessed anodized upper crown channel (1024x320 default, 2048x640 at 2x,
- * 100% transparent backdrop, ARC-094 closed filled silhouettes).
+ * Creates and caches the calibrated ARC-095 PBR texture set (albedo, normal, roughness)
+ * for the horizontal 16:5 custom industrial engraved A.R.C. vector wordmark
+ * (1024x320 default, 2048x640 at 2x, ARC-094 closed filled silhouettes + ARC-095 relief & scratches).
+ * Single-owner cache: on failure, any existing cachedArcLogoMaps remains untouched.
  */
-export function createArcCenterLogoTexture(size = 1024): THREE.CanvasTexture {
+export function createArcCenterLogoPbrMaps(size = 1024): ArcCenterLogoPbrMaps {
   const height = Math.round((size * 5) / 16);
-  if (cachedArcLogo) {
-    const cachedImg = cachedArcLogo.image as { width?: number; height?: number } | undefined;
-    if (cachedImg?.width === size && cachedImg?.height === height) {
-      cachedArcLogo.needsUpdate = true;
-      return cachedArcLogo;
-    }
-    cachedArcLogo.dispose();
-    cachedArcLogo = null;
+  if (cachedArcLogoMaps && cachedArcLogoMaps.size === size && cachedArcLogoMaps.height === height) {
+    return cachedArcLogoMaps.maps;
   }
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
+  const nextMaps = buildArcCenterLogoPbrMaps(size);
+  disposeCachedArcLogoMaps();
+  cachedArcLogoMaps = { size, height, maps: nextMaps };
+  return nextMaps;
+}
 
-  if (ctx) {
-    const scale = size / 1024;
-    ctx.clearRect(0, 0, size, height);
-
-    type Pt2 = readonly [number, number];
-    type VectorGlyphElement = {
-      readonly id: 'A' | 'dot1' | 'R' | 'dot2' | 'C' | 'dot3';
-      readonly contours: readonly (readonly Pt2[])[];
-    };
-
-    const makeOctagonalDot = (x: number): readonly Pt2[] => [
-      [x + 8, 248],
-      [x + 26, 248],
-      [x + 34, 256],
-      [x + 34, 274],
-      [x + 26, 282],
-      [x + 8, 282],
-      [x, 274],
-      [x, 256],
-    ];
-
-    // Authoritative ARC-094 industrial geometric contours on 1024x320 (16:5) base grid (centered at X=512, Y=42..282)
-    const elements: readonly VectorGlyphElement[] = [
-      {
-        id: 'A',
-        contours: [
-          [
-            [169, 42],
-            [231, 42],
-            [302, 282],
-            [267, 282],
-            [247.77, 217],
-            [152.23, 217],
-            [133, 282],
-            [98, 282],
-          ],
-          [
-            [194.83, 73],
-            [205.17, 73],
-            [238.60, 186],
-            [161.40, 186],
-          ],
-        ],
-      },
-      { id: 'dot1', contours: [makeOctagonalDot(328)] },
-      {
-        id: 'R',
-        contours: [
-          [
-            [398, 42],
-            [542, 42],
-            [576, 76],
-            [576, 140],
-            [542, 174],
-            [584, 282],
-            [548, 282],
-            [506, 174],
-            [432, 174],
-            [432, 282],
-            [398, 282],
-          ],
-          [
-            [432, 73],
-            [526, 73],
-            [542, 89],
-            [542, 127],
-            [526, 143],
-            [432, 143],
-          ],
-        ],
-      },
-      { id: 'dot2', contours: [makeOctagonalDot(610)] },
-      {
-        id: 'C',
-        contours: [
-          [
-            [716, 42],
-            [834, 42],
-            [866, 74],
-            [866, 106],
-            [832, 106],
-            [832, 87],
-            [818, 73],
-            [732, 73],
-            [714, 91],
-            [714, 233],
-            [732, 251],
-            [818, 251],
-            [832, 237],
-            [832, 218],
-            [866, 218],
-            [866, 250],
-            [834, 282],
-            [716, 282],
-            [680, 246],
-            [680, 78],
-          ],
-        ],
-      },
-      { id: 'dot3', contours: [makeOctagonalDot(892)] },
-    ];
-
-    const traceCompoundContours = (contours: readonly (readonly Pt2[])[], yOffset: number) => {
-      ctx.beginPath();
-      for (const contour of contours) {
-        ctx.moveTo(contour[0][0] * scale, contour[0][1] * scale + yOffset);
-        for (let i = 1; i < contour.length; i++) {
-          ctx.lineTo(contour[i][0] * scale, contour[i][1] * scale + yOffset);
-        }
-        ctx.closePath();
-      }
-    };
-
-    ctx.save();
-    ctx.lineCap = 'butt';
-    ctx.lineJoin = 'miter';
-    ctx.miterLimit = 4;
-
-    // Layer 1: Dark recessed engraved groove (-3.5px vertical offset + 7px miter surround)
-    ctx.fillStyle = 'rgba(4, 6, 9, 0.94)';
-    ctx.strokeStyle = 'rgba(4, 6, 9, 0.94)';
-    ctx.lineWidth = 7.0 * scale;
-    for (const el of elements) {
-      traceCompoundContours(el.contours, -3.5 * scale);
-      ctx.fill('evenodd');
-      ctx.stroke();
-    }
-
-    // Layer 2: Restrained lower-edge catchlight (+3.0px vertical offset)
-    ctx.fillStyle = 'rgba(196, 204, 216, 0.52)';
-    for (const el of elements) {
-      traceCompoundContours(el.contours, 3.0 * scale);
-      ctx.fill('evenodd');
-    }
-
-    // Layer 3: Etched steel face (centered)
-    ctx.fillStyle = 'rgba(168, 178, 192, 0.88)';
-    for (const el of elements) {
-      traceCompoundContours(el.contours, 0);
-      ctx.fill('evenodd');
-    }
-
-    ctx.restore();
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.generateMipmaps = true;
-  texture.anisotropy = 16;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  cachedArcLogo = texture;
-  return texture;
+/**
+ * Returns the cached albedo DataTexture from createArcCenterLogoPbrMaps(size).
+ */
+export function createArcCenterLogoTexture(size = 1024): THREE.DataTexture {
+  return createArcCenterLogoPbrMaps(size).albedo;
 }

@@ -2,12 +2,29 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as THREE from 'three';
 import {
   clearStaticTextureCache,
+  createArcCenterLogoPbrMaps,
   createArcCenterLogoTexture,
   createCoreThermalTexture,
   createHotCoreTexture,
   createOuterEnvelopeTexture,
   createPlasmaEnergyTexture,
 } from '../reactorTextures';
+import {
+  ARC_LOGO_BASE_NORMAL_SCALE,
+  ARC_LOGO_ELEMENTS,
+  ARC_LOGO_GROOVE_DEPTH,
+  ARC_LOGO_PLANE_WIDTH,
+  buildArcCenterLogoPbrMaps,
+  buildOffsetContour,
+  buildValidatedGrooveContours,
+  computeRasterSignedDistanceApprox,
+  dilateTransparentEdgeRgb,
+  encodeHeightFieldToNormalBytes,
+  generateArcLogoScratches,
+  pointInCompoundEvenOdd,
+  type Pt2 as EngravingPt2,
+  type VectorGlyphElement,
+} from './reactor-logo-engraving';
 import { ReactorTextureRegistry } from './reactor-texture-registry';
 import { createReactorMaterials } from './reactor-materials';
 import { createReactorLighting } from './reactor-lighting';
@@ -59,8 +76,9 @@ function ensureCanvas2dMock() {
     __gradientStops?: Array<{ offset: number; color: string }>;
     __radialGradients?: Array<{ cx: number; cy: number; r0: number; r1: number; stops: Array<{ offset: number; color: string }> }>;
     __linearGradients?: Array<{ x0: number; y0: number; x1: number; y1: number; stops: Array<{ offset: number; color: string }> }>;
-    __strokes?: Array<{ lineWidth: number; lineCap: string; lineJoin: string; miterLimit: number; strokeStyle: any; commands: RecordedPathCmd[] }>;
-    __fills?: Array<{ fillStyle: any; fillRule: string; commands: RecordedPathCmd[] }>;
+    __strokes?: Array<{ lineWidth: number; lineCap: string; lineJoin: string; miterLimit: number; strokeStyle: any; clipDepth: number; commands: RecordedPathCmd[] }>;
+    __fills?: Array<{ fillStyle: any; fillRule: string; clipDepth: number; commands: RecordedPathCmd[] }>;
+    __clips?: Array<{ fillRule: string; clipDepth: number; commands: RecordedPathCmd[] }>;
     __fillRects?: Array<{ x: number; y: number; w: number; h: number; fillStyle: any }>;
     __fontCalls?: Array<{ method: 'fillText' | 'strokeText'; text: string }>;
     __arcs?: Array<{ x: number; y: number; r: number; startAngle: number; endAngle: number }>;
@@ -71,11 +89,15 @@ function ensureCanvas2dMock() {
     let activeLineCap = 'butt';
     let activeLineJoin = 'miter';
     let activeMiterLimit = 10;
+    let clipDepth = 0;
+    const clipDepthStack: number[] = [];
     let currentPath: RecordedPathCmd[] = [];
+    (globalThis as any).__arcLastCanvas = canvasObj;
     canvasObj.__radialGradients = [];
     canvasObj.__linearGradients = [];
     canvasObj.__strokes = [];
     canvasObj.__fills = [];
+    canvasObj.__clips = [];
     canvasObj.__fillRects = [];
     canvasObj.__fontCalls = [];
     canvasObj.__arcs = [];
@@ -100,6 +122,11 @@ function ensureCanvas2dMock() {
         width: cw,
         height: ch,
         data: new Uint8ClampedArray(cw * ch * 4),
+      }),
+      getImageData: (_sx: number, _sy: number, sw: number, sh: number) => ({
+        width: sw,
+        height: sh,
+        data: canvasObj.__imageData ?? new Uint8ClampedArray(sw * sh * 4),
       }),
       putImageData: (img: { data: Uint8ClampedArray }) => {
         canvasObj.__imageData = img.data;
@@ -186,6 +213,20 @@ function ensureCanvas2dMock() {
         canvasObj.__arcs!.push({ x, y, r, startAngle, endAngle });
         currentPath.push({ type: 'arc', x, y, r, startAngle, endAngle, counterclockwise });
       },
+      save: () => {
+        clipDepthStack.push(clipDepth);
+      },
+      restore: () => {
+        clipDepth = clipDepthStack.length > 0 ? clipDepthStack.pop()! : 0;
+      },
+      clip: (fillRule?: string) => {
+        clipDepth++;
+        canvasObj.__clips!.push({
+          fillRule: fillRule ?? 'nonzero',
+          clipDepth,
+          commands: currentPath.map((c) => ({ ...c })),
+        });
+      },
       stroke: () => {
         canvasObj.__strokes!.push({
           lineWidth: activeLineWidth,
@@ -193,6 +234,7 @@ function ensureCanvas2dMock() {
           lineJoin: activeLineJoin,
           miterLimit: activeMiterLimit,
           strokeStyle: activeStrokeStyle,
+          clipDepth,
           commands: currentPath.map((c) => ({ ...c })),
         });
       },
@@ -200,6 +242,7 @@ function ensureCanvas2dMock() {
         canvasObj.__fills!.push({
           fillStyle: activeFillStyle,
           fillRule: fillRule ?? 'nonzero',
+          clipDepth,
           commands: currentPath.map((c) => ({ ...c })),
         });
       },
@@ -1112,12 +1155,15 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // 3. ARC-094: Custom Industrial Closed Vector A.R.C. Wordmark in ARC-093 Recessed Crown Channel (1024x320 / 1.16x0.3625, 16:5)
+    // 3. ARC-094 / ARC-095: Custom Industrial Closed Vector A.R.C. Wordmark in ARC-093 Recessed Crown Channel (1024x320 / 1.16x0.3625, 16:5)
     // Note: This analytical test validates recorded Canvas closed-polygon paths, evenodd counters, perpendicular stroke mass,
     // 3D mounting/clearances, camera visibility, and PBR material model; live GPU Bloom/ACES pixels require Windows GPU review.
     clearStaticTextureCache();
     const logoTex1024 = createArcCenterLogoTexture();
-    const logoCanvas1024 = logoTex1024.image as any;
+    const logoCanvas1024 = (globalThis as any).__arcLastCanvas;
+    expect(logoTex1024).toBeInstanceOf(THREE.DataTexture);
+    expect((logoTex1024.image as any).width).toBe(1024);
+    expect((logoTex1024.image as any).height).toBe(320);
     expect(logoCanvas1024.width).toBe(1024);
     expect(logoCanvas1024.height).toBe(320);
     expect(logoCanvas1024.width / logoCanvas1024.height).toBeCloseTo(16 / 5, 5);
@@ -1126,6 +1172,7 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     expect(logoTex1024.anisotropy).toBe(16);
     expect(logoTex1024.minFilter).toBe(THREE.LinearMipmapLinearFilter);
     expect(logoTex1024.magFilter).toBe(THREE.LinearFilter);
+    expect(logoTex1024.premultiplyAlpha).toBe(false);
     // Same size returns cached instance
     expect(createArcCenterLogoTexture(1024)).toBe(logoTex1024);
     let disposed1024 = 0;
@@ -1136,9 +1183,12 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     };
     // Requesting a different size disposes previous cached texture and creates a new 2048x640 texture
     const logoTex2048 = createArcCenterLogoTexture(2048);
+    const logoCanvas2048 = (globalThis as any).__arcLastCanvas;
     expect(disposed1024).toBe(1);
     expect(logoTex2048).not.toBe(logoTex1024);
-    const logoCanvas2048 = logoTex2048.image as any;
+    expect(logoTex2048).toBeInstanceOf(THREE.DataTexture);
+    expect((logoTex2048.image as any).width).toBe(2048);
+    expect((logoTex2048.image as any).height).toBe(640);
     expect(logoCanvas2048.width).toBe(2048);
     expect(logoCanvas2048.height).toBe(640);
     expect(logoCanvas2048.width / logoCanvas2048.height).toBeCloseTo(16 / 5, 5);
@@ -1358,21 +1408,36 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       expect(logoCanvas.width).toBe(expectedWidth);
       expect(logoCanvas.height).toBe(expectedHeight);
 
-      // 100% transparent backdrop: zero gradients, zero fillRects, zero arcs, zero font calls
+      // 100% transparent backdrop: zero radial gradients, zero fillRects, zero arcs, zero font calls
       expect(logoCanvas.__radialGradients.length).toBe(0);
-      expect(logoCanvas.__linearGradients.length).toBe(0);
+      expect(logoCanvas.__linearGradients.length).toBe(1);
+      expect(logoCanvas.__linearGradients[0].stops.length).toBe(3);
+      for (const stop of logoCanvas.__linearGradients[0].stops) {
+        const m = stop.color.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/);
+        expect(m).toBeTruthy();
+        expect(Number(m![1])).toBeLessThanOrEqual(198);
+        expect(Number(m![2])).toBeLessThanOrEqual(198);
+        expect(Number(m![3])).toBeLessThanOrEqual(198);
+        expect(Number(m![4])).toBeCloseTo(0.88, 3);
+      }
       expect(logoCanvas.__fillRects.length).toBe(0);
       expect(logoCanvas.__arcs.length).toBe(0);
       expect(logoCanvas.__fontCalls.length).toBe(0);
 
-      // Exact ARC-094 operation counts: 18 fills (3 layers x 6 elements) + 6 strokes (Layer 1 groove only)
+      // Exact ARC-094 operation counts: 18 fills (3 layers x 6 elements) + 6 unclipped Layer 1 groove strokes
+      // + ARC-095 Layer 4 clipped brushed-grain & 32 scratch strokes strictly inside evenodd face clip
       expect(logoCanvas.__fills.length).toBe(18);
-      expect(logoCanvas.__strokes.length).toBe(6);
+      const unclippedStrokes = logoCanvas.__strokes.filter((s: any) => s.clipDepth === 0);
+      const clippedStrokes = logoCanvas.__strokes.filter((s: any) => s.clipDepth >= 1);
+      expect(unclippedStrokes.length).toBe(6);
+      expect(logoCanvas.__clips.length).toBe(1);
+      expect(logoCanvas.__clips[0].fillRule).toBe('evenodd');
+      expect(clippedStrokes.length).toBeGreaterThanOrEqual(64);
 
       const expectedLayers = [
         { name: 'groove', style: 'rgba(4, 6, 9, 0.94)', yOffset: -3.5 * scale },
-        { name: 'catchlight', style: 'rgba(196, 204, 216, 0.52)', yOffset: 3.0 * scale },
-        { name: 'face', style: 'rgba(168, 178, 192, 0.88)', yOffset: 0 },
+        { name: 'catchlight', style: 'rgba(182, 191, 204, 0.38)', yOffset: 3.0 * scale },
+        { name: 'face', style: 'linear-grad', yOffset: 0 },
       ] as const;
 
       const expectedElementSpecs = [
@@ -1396,7 +1461,11 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
 
         layerFills.forEach((fillRec: any, elIdx: number) => {
           const spec = expectedElementSpecs[elIdx];
-          expect(fillRec.fillStyle, `${layer.name} ${spec.label} fillStyle`).toBe(layer.style);
+          if (layer.style === 'linear-grad') {
+            expect(fillRec.fillStyle?.__isLinearGrad, `${layer.name} ${spec.label} linear gradient`).toBe(true);
+          } else {
+            expect(fillRec.fillStyle, `${layer.name} ${spec.label} fillStyle`).toBe(layer.style);
+          }
           expect(fillRec.fillRule, `${layer.name} ${spec.label} fillRule`).toBe('evenodd');
 
           const contours = parseClosedSubpaths(fillRec.commands);
@@ -1665,15 +1734,20 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // Verify arcCenterLogoMat is non-emissive MeshStandardMaterial with DoubleSide, NormalBlending, and calibrated ARC-090 response
+    // Verify arcCenterLogoMat is non-emissive MeshStandardMaterial with DoubleSide, NormalBlending, and calibrated ARC-095 PBR response
     expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshStandardMaterial);
     expect(mats.arcCenterLogoMat.side).toBe(THREE.DoubleSide);
     expect(mats.arcCenterLogoMat.blending).toBe(THREE.NormalBlending);
     expect(mats.arcCenterLogoMat.color.getHex()).toBe(0xffffff);
     expect(mats.arcCenterLogoMat.opacity).toBeCloseTo(0.82, 4);
-    expect(mats.arcCenterLogoMat.roughness).toBeCloseTo(0.56, 4);
-    expect(mats.arcCenterLogoMat.metalness).toBeCloseTo(0.16, 4);
-    expect(mats.arcCenterLogoMat.envMapIntensity).toBeCloseTo(0.58, 4);
+    expect(mats.arcCenterLogoMat.roughness).toBeCloseTo(1.0, 4);
+    expect(mats.arcCenterLogoMat.metalness).toBeCloseTo(0.60, 4);
+    expect(mats.arcCenterLogoMat.envMapIntensity).toBeCloseTo(0.64, 4);
+    expect(mats.arcCenterLogoMat.map).toBeInstanceOf(THREE.DataTexture);
+    expect(mats.arcCenterLogoMat.normalMap).toBeInstanceOf(THREE.DataTexture);
+    expect(mats.arcCenterLogoMat.roughnessMap).toBeInstanceOf(THREE.DataTexture);
+    expect(mats.arcCenterLogoMat.normalScale.x).toBeCloseTo(ARC_LOGO_BASE_NORMAL_SCALE, 4);
+    expect(mats.arcCenterLogoMat.normalScale.y).toBeCloseTo(ARC_LOGO_BASE_NORMAL_SCALE, 4);
     expect(mats.arcCenterLogoMat.emissive.getHex()).toBe(0x000000);
     expect(mats.arcCenterLogoMat.emissiveIntensity).toBe(0);
     expect(mats.arcCenterLogoMat.depthWrite).toBe(false);
@@ -2339,4 +2413,1048 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     postfx.dispose();
   });
 });
+
+describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytical Verification)', () => {
+  beforeEach(() => {
+    ensureCanvas2dMock();
+    clearStaticTextureCache();
+    clearThemeTextureCache();
+  });
+
+  afterEach(() => {
+    clearStaticTextureCache();
+    clearThemeTextureCache();
+  });
+
+  it('enforces DataTexture contracts, API identity, single-owner cache disposal, and applyGraphicsConfig sync', () => {
+    const maps1024 = createArcCenterLogoPbrMaps(1024);
+    expect(createArcCenterLogoTexture(1024)).toBe(maps1024.albedo);
+    expect(createArcCenterLogoPbrMaps(1024)).toBe(maps1024);
+
+    const assertTexContract = (tex: THREE.DataTexture, w: number, h: number, cs: THREE.ColorSpace) => {
+      expect(tex).toBeInstanceOf(THREE.DataTexture);
+      expect((tex.image as any).width).toBe(w);
+      expect((tex.image as any).height).toBe(h);
+      expect((tex.image as any).data).toBeInstanceOf(Uint8Array);
+      expect(((tex.image as any).data as Uint8Array).length).toBe(w * h * 4);
+      expect(tex.format).toBe(THREE.RGBAFormat);
+      expect(tex.type).toBe(THREE.UnsignedByteType);
+      expect(tex.colorSpace).toBe(cs);
+      expect(tex.flipY).toBe(true);
+      expect(tex.wrapS).toBe(THREE.ClampToEdgeWrapping);
+      expect(tex.wrapT).toBe(THREE.ClampToEdgeWrapping);
+      expect(tex.magFilter).toBe(THREE.LinearFilter);
+      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(tex.generateMipmaps).toBe(true);
+      expect(tex.anisotropy).toBe(16);
+      expect(tex.mipmaps.length).toBe(0);
+      expect(tex.premultiplyAlpha).toBe(false);
+    };
+
+    assertTexContract(maps1024.albedo, 1024, 320, THREE.SRGBColorSpace);
+    assertTexContract(maps1024.normal, 1024, 320, THREE.NoColorSpace);
+    assertTexContract(maps1024.roughness, 1024, 320, THREE.NoColorSpace);
+
+    // ReactorMaterials binds the exact cached maps and applies graphics config identically to all 3 maps
+    const mats = createReactorMaterials('crimson');
+    expect(mats.arcCenterLogoMap).toBe(maps1024.albedo);
+    expect(mats.arcCenterLogoMat.map).toBe(maps1024.albedo);
+    expect(mats.arcCenterLogoMat.normalMap).toBe(maps1024.normal);
+    expect(mats.arcCenterLogoMat.roughnessMap).toBe(maps1024.roughness);
+
+    mats.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Balanced, anisotropy: 8, trilinearFiltering: false }, { maxAnisotropy: 12 } as GpuCapabilities);
+    for (const tex of [maps1024.albedo, maps1024.normal, maps1024.roughness]) {
+      expect(tex.anisotropy).toBe(8);
+      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(tex.magFilter).toBe(THREE.LinearFilter);
+    }
+
+    // Track exact dispose counts on 1024 maps
+    const disp1024 = { albedo: 0, normal: 0, roughness: 0 };
+    (['albedo', 'normal', 'roughness'] as const).forEach((k) => {
+      const orig = maps1024[k].dispose.bind(maps1024[k]);
+      maps1024[k].dispose = () => { disp1024[k]++; orig(); };
+    });
+
+    // Single-owner rule: mats.dispose() must NOT dispose cached logo PBR textures
+    mats.dispose();
+    expect(disp1024).toEqual({ albedo: 0, normal: 0, roughness: 0 });
+
+    // Resolution switch 1024 -> 2048 disposes each cached 1024 map exactly once
+    const maps2048 = createArcCenterLogoPbrMaps(2048);
+    expect(disp1024).toEqual({ albedo: 1, normal: 1, roughness: 1 });
+    assertTexContract(maps2048.albedo, 2048, 640, THREE.SRGBColorSpace);
+    assertTexContract(maps2048.normal, 2048, 640, THREE.NoColorSpace);
+    assertTexContract(maps2048.roughness, 2048, 640, THREE.NoColorSpace);
+
+    const disp2048 = { albedo: 0, normal: 0, roughness: 0 };
+    (['albedo', 'normal', 'roughness'] as const).forEach((k) => {
+      const orig = maps2048[k].dispose.bind(maps2048[k]);
+      maps2048[k].dispose = () => { disp2048[k]++; orig(); };
+    });
+    clearStaticTextureCache();
+    expect(disp2048).toEqual({ albedo: 1, normal: 1, roughness: 1 });
+  });
+
+  it('verifies L0 transparent-pixel RGB dilation, deterministic Voronoi tie-breaking, and zero inter-glyph bleed', () => {
+    // 1. Tie-breaking test: min d2 -> min sy -> min sx, preserving A === 0 and opaque pixels untouched
+    const w = 9, h = 9;
+    const rgba = new Uint8Array(w * h * 4);
+    const setPx = (x: number, y: number, r: number, g: number, b: number, a: number) => {
+      const i = (y * w + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    };
+    // Horizontal tie at (4, 1): seeds at (2, 1) [10,20,30] and (6, 1) [200,210,220] -> smaller sx=(2,1) wins
+    setPx(2, 1, 10, 20, 30, 255);
+    setPx(6, 1, 200, 210, 220, 255);
+    // Vertical tie at (4, 5) between (4, 3) [40,50,60] and (4, 7) [140,150,160] -> smaller sy=(4,3) wins
+    setPx(4, 3, 40, 50, 60, 180);
+    setPx(4, 7, 140, 150, 160, 255);
+
+    dilateTransparentEdgeRgb(rgba, w, h);
+    const getPx = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+    };
+    // Opaque pixels untouched
+    expect(getPx(2, 1)).toEqual([10, 20, 30, 255]);
+    expect(getPx(6, 1)).toEqual([200, 210, 220, 255]);
+    expect(getPx(4, 3)).toEqual([40, 50, 60, 180]);
+    // Horizontal tie -> min sx wins, A stays 0
+    expect(getPx(4, 1)).toEqual([10, 20, 30, 0]);
+    // Vertical tie -> min sy wins, A stays 0
+    expect(getPx(4, 5)).toEqual([40, 50, 60, 0]);
+    // Every initially transparent pixel retains A === 0
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if ((x === 2 && y === 1) || (x === 6 && y === 1) || (x === 4 && y === 3) || (x === 4 && y === 7)) continue;
+        expect(getPx(x, y)[3]).toBe(0);
+      }
+    }
+
+    // 2. Zero inter-glyph contamination across >= 15px gap: two vertical bars separated by 18px
+    const gw = 60, gh = 20;
+    const gapRgba = new Uint8Array(gw * gh * 4);
+    for (let y = 4; y < 16; y++) {
+      for (let x = 5; x <= 14; x++) {
+        const i = (y * gw + x) * 4;
+        gapRgba[i] = 150; gapRgba[i + 1] = 160; gapRgba[i + 2] = 170; gapRgba[i + 3] = 240;
+      }
+      for (let x = 33; x <= 42; x++) {
+        const i = (y * gw + x) * 4;
+        gapRgba[i] = 40; gapRgba[i + 1] = 50; gapRgba[i + 2] = 60; gapRgba[i + 3] = 240;
+      }
+    }
+    dilateTransparentEdgeRgb(gapRgba, gw, gh);
+    // Pixels adjacent to left glyph (x = 15..23) inherit left glyph RGB only; right side (x = 24..32) inherits right glyph
+    for (let x = 15; x <= 23; x++) {
+      const i = (10 * gw + x) * 4;
+      expect([gapRgba[i], gapRgba[i + 1], gapRgba[i + 2], gapRgba[i + 3]]).toEqual([150, 160, 170, 0]);
+    }
+    for (let x = 24; x <= 32; x++) {
+      const i = (10 * gw + x) * 4;
+      expect([gapRgba[i], gapRgba[i + 1], gapRgba[i + 2], gapRgba[i + 3]]).toEqual([40, 50, 60, 0]);
+    }
+  });
+
+  it('validates buildOffsetContour miter/bevel/collinear/180-deg rules, strict groove validation, and controlled failure safety', () => {
+    // 1. Square outward offset +3.5: miterRatio = sqrt(2) <= 4 -> 4 vertices expanded by 3.5 on all sides
+    const sq: EngravingPt2[] = [[10, 10], [50, 10], [50, 50], [10, 50]];
+    const sqOut = buildOffsetContour(sq, 3.5, 4);
+    expect(sqOut.length).toBe(4);
+    expect(sqOut[0][0]).toBeCloseTo(6.5, 5);
+    expect(sqOut[0][1]).toBeCloseTo(6.5, 5);
+    expect(sqOut[2][0]).toBeCloseTo(53.5, 5);
+    expect(sqOut[2][1]).toBeCloseTo(53.5, 5);
+
+    // 2. Sharp convex wedge where miterRatio > 4 -> bevel replaces vertex with [A_i, B_i] (+1 vertex)
+    const sharpWedge: EngravingPt2[] = [[0, 0], [100, 10], [0, 20]];
+    const beveled = buildOffsetContour(sharpWedge, 3.5, 4);
+    expect(beveled.length).toBe(4); // apex at [100, 10] has half-angle ~5.71 deg -> miterRatio ~10.05 > 4 -> 2 bevel vertices
+
+    // 3. Collinear vertex (dot > 0) emits single midpoint
+    const withCollinear: EngravingPt2[] = [[0, 0], [20, 0], [40, 0], [40, 40], [0, 40]];
+    const colOut = buildOffsetContour(withCollinear, 3.5, 4);
+    expect(colOut.length).toBe(5);
+    expect(colOut[1][0]).toBeCloseTo(20, 5);
+    expect(colOut[1][1]).toBeCloseTo(-3.5, 5);
+
+    // 4. 180-degree spike reversal (dot < 0) emits [A_i, B_i]
+    const spike: EngravingPt2[] = [[0, 0], [30, 0], [10, 0], [10, 30], [0, 30]];
+    const spikeOut = buildOffsetContour(spike, 2, 4);
+    expect(spikeOut.length).toBe(6);
+
+    // 5. All 6 authoritative ARC-094 elements pass strict groove contour validation at scale 1 and 2
+    for (const scale of [1, 2]) {
+      for (const el of ARC_LOGO_ELEMENTS) {
+        const rings = buildValidatedGrooveContours(el, scale);
+        expect(rings.length).toBe(el.contours.length);
+      }
+    }
+
+    // 6. Invalid inverted/self-intersecting contour throws controlled error and leaves cachedArcLogoMaps intact
+    const cachedBefore = createArcCenterLogoPbrMaps(1024);
+    const badBowtie: VectorGlyphElement = {
+      id: 'dot1',
+      contours: [[[0, 0], [40, 40], [40, 0], [0, 40]]],
+    };
+    expect(() => buildValidatedGrooveContours(badBowtie, 1)).toThrow(/ARC-095 invalid offset contour/);
+    expect(() => buildArcCenterLogoPbrMaps(1024, [badBowtie])).toThrow(/ARC-095 invalid offset contour/);
+    // Also verify too-small hole collapsing under -3.5 inward offset throws cleanly
+    const tinyHole: VectorGlyphElement = {
+      id: 'A',
+      contours: [
+        [[10, 10], [110, 10], [110, 110], [10, 110]],
+        [[50, 50], [54, 50], [54, 54], [50, 54]],
+      ],
+    };
+    expect(() => buildArcCenterLogoPbrMaps(1024, [tinyHole])).toThrow(/ARC-095 invalid offset contour/);
+    expect(createArcCenterLogoPbrMaps(1024)).toBe(cachedBefore);
+  });
+
+  it('verifies computeRasterSignedDistanceApprox reference strip, 3-layer union accuracy <= 1px, and seam monotonicity', () => {
+    // 1. Reference 1D union [0, 10] U [5, 15] embedded at x0 = 10 in a 40x15 raster
+    const w = 40, h = 15, x0 = 10;
+    const strip = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = x0; x < x0 + 15; x++) strip[y * w + x] = 1;
+    }
+    const sdStrip = computeRasterSignedDistanceApprox(strip, w, h);
+    const midY = 7;
+    expect(sdStrip[midY * w + (x0 + 6)]).toBeCloseTo(6.5, 5);
+    expect(sdStrip[midY * w + (x0 + 7)]).toBeCloseTo(7.5, 5);
+    const interpAt7 = 0.5 * (sdStrip[midY * w + (x0 + 6)] + sdStrip[midY * w + (x0 + 7)]);
+    expect(interpAt7).toBeCloseTo(7.0, 5);
+
+    // 2. Compare raster signed distance against exact continuous distance to 3-layer union boundary on real 1024x320 contours
+    const W = 1024, H = 320;
+    const prepped = ARC_LOGO_ELEMENTS.map((el) => ({
+      id: el.id,
+      groove: buildValidatedGrooveContours(el, 1),
+      face: el.contours,
+      catchC: el.contours.map((c) => c.map(([x, y]): EngravingPt2 => [x, y + 3.0])),
+    }));
+    const inUnionContinuous = (px: number, py: number) =>
+      prepped.some((p) => pointInCompoundEvenOdd(px, py, p.groove) || pointInCompoundEvenOdd(px, py, p.face) || pointInCompoundEvenOdd(px, py, p.catchC));
+    const unionCov = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        unionCov[y * W + x] = inUnionContinuous(x + 0.5, y + 0.5) ? 1 : 0;
+      }
+    }
+    const sdLogo = computeRasterSignedDistanceApprox(unionCov, W, H);
+
+    // Brute-force local radial continuous boundary distance for representative test probes (horizontal, vertical, diagonal, acute, holes)
+    const exactBoundaryDist = (px: number, py: number): number => {
+      const inside = inUnionContinuous(px, py);
+      let lo = 0, hi = 48;
+      let minDist = hi;
+      for (let a = 0; a < 72; a++) {
+        const ang = (a / 72) * Math.PI * 2;
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        let found = false;
+        let rPrev = 0;
+        for (let r = 0.25; r <= minDist; r += 0.25) {
+          if (inUnionContinuous(px + r * dx, py + r * dy) !== inside) {
+            lo = rPrev; hi = r; found = true; break;
+          }
+          rPrev = r;
+        }
+        if (!found) continue;
+        for (let iter = 0; iter < 8; iter++) {
+          const mid = 0.5 * (lo + hi);
+          if (inUnionContinuous(px + mid * dx, py + mid * dy) !== inside) hi = mid; else lo = mid;
+        }
+        if (hi < minDist) minDist = hi;
+      }
+      return inside ? minDist : -minDist;
+    };
+
+    const probes: Array<[number, number, string]> = [
+      [200, 46, 'A top horizontal seam'],
+      [152, 160, 'A left diagonal leg'],
+      [200, 140, 'A triangular counter'],
+      [415, 160, 'R vertical stem'],
+      [480, 108, 'R bowl counter'],
+      [560, 230, 'R diagonal leg'],
+      [700, 162, 'C vertical spine'],
+      [775, 58, 'C top arm horizontal'],
+      [345, 265, 'dot1 center'],
+      [627, 265, 'dot2 center'],
+      [909, 265, 'dot3 center'],
+    ];
+    for (const [px, py, label] of probes) {
+      const approx = sdLogo[py * W + px];
+      const exact = exactBoundaryDist(px + 0.5, py + 0.5);
+      expect(Math.abs(approx - exact), `${label}: approx=${approx.toFixed(2)} exact=${exact.toFixed(2)}`).toBeLessThanOrEqual(1.0);
+    }
+
+    // Monotonicity across internal Layer 1/3 seam at y=42 on R top bar (x=470: from top edge y=36 down to bar interior y=55)
+    for (let y = 37; y <= 50; y++) {
+      expect(sdLogo[y * W + 470]).toBeGreaterThanOrEqual(sdLogo[(y - 1) * W + 470] - 0.15);
+    }
+  });
+
+  it('verifies normal map Sobel signs, physical tilt calibration, 1024<->2048 invariance, and vertical asymmetry', () => {
+    // 1. Synthetic linear ramps verify exact OpenGL tangent-space signs: nx = -slope*gx, ny = +slope*gy
+    const rw = 16, rh = 16;
+    const rampX = new Float32Array(rw * rh);
+    const rampY = new Float32Array(rw * rh);
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        rampX[y * rw + x] = x * 0.05; // gx > 0 -> nx < 0 -> R < 128
+        rampY[y * rw + x] = y * 0.05; // gy > 0 -> ny > 0 -> G > 128
+      }
+    }
+    const nRampX = encodeHeightFieldToNormalBytes(rampX, rw, rh, 2.0);
+    const nRampY = encodeHeightFieldToNormalBytes(rampY, rw, rh, 2.0);
+    const cIdx = (8 * rw + 8) * 4;
+    expect(nRampX[cIdx]).toBeLessThan(128);
+    expect(nRampX[cIdx + 1]).toBe(128);
+    expect(nRampY[cIdx]).toBe(128);
+    expect(nRampY[cIdx + 1]).toBeGreaterThan(128);
+
+    // 2. Real 1024x320 and 2048x640 normal maps: 4 recessed wall directions & calibrated peak slope
+    const maps1024 = buildArcCenterLogoPbrMaps(1024);
+    const maps2048 = buildArcCenterLogoPbrMaps(2048);
+    const n1024 = (maps1024.normal.image as any).data as Uint8Array;
+    const n2048 = (maps2048.normal.image as any).data as Uint8Array;
+
+    // Sample R vertical stem left & right walls at y=220 (stem x=398..432, groove outer ~394.5..435.5)
+    let maxLeftR = 128, minRightR = 128;
+    for (let x = 392; x <= 410; x++) maxLeftR = Math.max(maxLeftR, n1024[(220 * 1024 + x) * 4]);
+    for (let x = 422; x <= 440; x++) minRightR = Math.min(minRightR, n1024[(220 * 1024 + x) * 4]);
+    expect(maxLeftR, 'recessed left wall R > 128').toBeGreaterThan(180);
+    expect(minRightR, 'recessed right wall R < 128').toBeLessThan(76);
+
+    // Sample C top arm top & bottom walls at x=775 (arm y=42..73, groove top ~35, catchlight bottom ~76)
+    let minTopG = 128, maxBotG = 128;
+    for (let y = 32; y <= 52; y++) minTopG = Math.min(minTopG, n1024[(y * 1024 + 775) * 4 + 1]);
+    for (let y = 62; y <= 82; y++) maxBotG = Math.max(maxBotG, n1024[(y * 1024 + 775) * 4 + 1]);
+    expect(minTopG, 'recessed top wall G < 128').toBeLessThan(76);
+    expect(maxBotG, 'recessed bottom wall G > 128').toBeGreaterThan(180);
+
+    // Peak effective physical bevel angle calibration (~18.32 deg) and 1024 <-> 2048 invariance (<= 2%)
+    const measureMaxPeakTilt = (buf: Uint8Array, W: number, yRow: number, xStart: number, xEnd: number) => {
+      let maxTan = 0, minB = 255;
+      for (let x = xStart; x <= xEnd; x++) {
+        const i = (yRow * W + x) * 4;
+        const nx = (buf[i] / 255) * 2 - 1;
+        const ny = (buf[i + 1] / 255) * 2 - 1;
+        const nz = Math.max(1e-4, (buf[i + 2] / 255) * 2 - 1);
+        const effTan = ARC_LOGO_BASE_NORMAL_SCALE * (Math.hypot(nx, ny) / nz);
+        if (effTan > maxTan) maxTan = effTan;
+        if (buf[i + 2] < minB) minB = buf[i + 2];
+      }
+      return { deg: (Math.atan(maxTan) * 180) / Math.PI, minB };
+    };
+    const peak1024 = measureMaxPeakTilt(n1024, 1024, 220, 392, 412);
+    const peak2048 = measureMaxPeakTilt(n2048, 2048, 440, 784, 824);
+    const theoreticalDeg = (Math.atan((ARC_LOGO_GROOVE_DEPTH * 1.5) / (12.0 * (ARC_LOGO_PLANE_WIDTH / 1024))) * 180) / Math.PI;
+    expect(theoreticalDeg).toBeCloseTo(18.32, 1);
+    expect(Math.abs(peak1024.deg - theoreticalDeg)).toBeLessThan(1.5);
+    expect(peak1024.minB).toBeGreaterThanOrEqual(228);
+    expect(peak1024.minB).toBeLessThanOrEqual(238);
+    expect(Math.abs(peak2048.deg - peak1024.deg) / peak1024.deg).toBeLessThanOrEqual(0.02);
+
+    // Vertical asymmetry check: dot1 (x=328..362) has strong normal relief at iy in [248..282], flat (128,128,255) at iy in [42..76]
+    let dotSignalBottom = 0, dotSignalTop = 0;
+    for (let y = 248; y <= 282; y++) {
+      for (let x = 328; x <= 362; x++) {
+        const i = (y * 1024 + x) * 4;
+        dotSignalBottom = Math.max(dotSignalBottom, Math.abs(n1024[i] - 128), Math.abs(n1024[i + 1] - 128));
+      }
+    }
+    for (let y = 42; y <= 76; y++) {
+      for (let x = 328; x <= 362; x++) {
+        const i = (y * 1024 + x) * 4;
+        dotSignalTop = Math.max(dotSignalTop, Math.abs(n1024[i] - 128), Math.abs(n1024[i + 1] - 128));
+      }
+    }
+    expect(dotSignalBottom).toBeGreaterThan(45);
+    expect(dotSignalTop).toBe(0);
+
+    maps1024.albedo.dispose(); maps1024.normal.dispose(); maps1024.roughness.dispose();
+    maps2048.albedo.dispose(); maps2048.normal.dispose(); maps2048.roughness.dispose();
+  });
+
+  it('verifies 32 deterministic scratches, G-channel roughnessMap zone calibration, and zero outside/counter leakage', () => {
+    const scratchesA = generateArcLogoScratches(1);
+    const scratchesB = generateArcLogoScratches(1);
+    expect(scratchesA.length).toBe(32);
+    expect(scratchesA.filter((s) => s.tier === 1).length).toBe(12);
+    expect(scratchesA.filter((s) => s.tier === 2).length).toBe(20);
+    expect(scratchesA).toEqual(scratchesB);
+    expect(scratchesA.map((s) => s.elementId)).toEqual([
+      ...Array(8).fill('A'), ...Array(2).fill('dot1'), ...Array(9).fill('R'),
+      ...Array(2).fill('dot2'), ...Array(9).fill('C'), ...Array(2).fill('dot3'),
+    ]);
+
+    // Bit-for-bit deterministic PBR map regeneration across cache clears
+    const run1 = createArcCenterLogoPbrMaps(1024);
+    const n1 = Uint8Array.from((run1.normal.image as any).data as Uint8Array);
+    const r1 = Uint8Array.from((run1.roughness.image as any).data as Uint8Array);
+    clearStaticTextureCache();
+    const run2 = createArcCenterLogoPbrMaps(1024);
+    const n2 = (run2.normal.image as any).data as Uint8Array;
+    const r2 = (run2.roughness.image as any).data as Uint8Array;
+    let normalDiffs = 0, roughDiffs = 0, invalidRoughPixels = 0;
+    for (let i = 0; i < n1.length; i++) {
+      if (n1[i] !== n2[i]) normalDiffs++;
+      if (r1[i] !== r2[i]) roughDiffs++;
+    }
+    expect(normalDiffs).toBe(0);
+    expect(roughDiffs).toBe(0);
+
+    // G-channel equals R and B everywhere, A === 255 everywhere
+    for (let i = 0; i < r1.length; i += 4) {
+      if (r1[i] !== r1[i + 1] || r1[i + 2] !== r1[i + 1] || r1[i + 3] !== 255) invalidRoughPixels++;
+    }
+    expect(invalidRoughPixels).toBe(0);
+
+    const rAt = (x: number, y: number) => r1[(y * 1024 + x) * 4 + 1];
+    const nAt = (x: number, y: number) => {
+      const i = (y * 1024 + x) * 4;
+      return [n1[i], n1[i + 1], n1[i + 2]];
+    };
+
+    // Calibrated zones on G-channel:
+    // Neutral exterior & counter interiors: 166 and flat normal (128, 128, 255)
+    for (const [x, y] of [[10, 10], [512, 10], [200, 145], [480, 108], [773, 162], [850, 162]]) {
+      expect(rAt(x, y)).toBe(166);
+      expect(nAt(x, y)).toEqual([128, 128, 255]);
+    }
+    // Groove-only top lip above R top bar (y=36..40, x=470): [199..214]
+    expect(rAt(470, 38)).toBeGreaterThanOrEqual(199);
+    expect(rAt(470, 38)).toBeLessThanOrEqual(214);
+    // Catchlight-only lower edge below R stem bottom (y=283..284, x=415): [92..102]
+    expect(rAt(415, 283)).toBeGreaterThanOrEqual(92);
+    expect(rAt(415, 283)).toBeLessThanOrEqual(102);
+    // Etched face interior (R stem interior y=220, x=415): [107..133] (or scratch core [77..92])
+    const faceR = rAt(415, 220);
+    expect(faceR).toBeGreaterThanOrEqual(77);
+    expect(faceR).toBeLessThanOrEqual(133);
+
+    // At least one scratch core hits calibrated [77..92] range inside glyph faces
+    let minFaceScratchG = 255;
+    for (const sc of scratchesA) {
+      const cx = Math.round(0.5 * (sc.x0 + sc.x1));
+      const cy = Math.round(0.5 * (sc.y0 + sc.y1));
+      const el = ARC_LOGO_ELEMENTS.find((e) => e.id === sc.elementId)!;
+      if (pointInCompoundEvenOdd(cx + 0.5, cy + 0.5, el.contours)) {
+        minFaceScratchG = Math.min(minFaceScratchG, rAt(cx, cy));
+      }
+    }
+    expect(minFaceScratchG).toBeGreaterThanOrEqual(77);
+    expect(minFaceScratchG).toBeLessThanOrEqual(100);
+  });
+
+  it('runs deterministic CPU 2x2 mip control approximation (NOT hardware mipmap proof) at LOD 4.27 / 5.27 and 53x17', () => {
+    // Explicit disclaimer: CPU 2x2 box-filter chain is a deterministic control approximation,
+    // NOT a proof of GPU hardware anisotropic trilinear mipmap filtering.
+    const downsample2x2 = (src: Uint8Array, w: number, h: number): { data: Uint8Array; w: number; h: number } => {
+      const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
+      const dst = new Uint8Array(nw * nh * 4);
+      for (let y = 0; y < nh; y++) {
+        for (let x = 0; x < nw; x++) {
+          const sx0 = Math.min(w - 1, x * 2), sx1 = Math.min(w - 1, sx0 + 1);
+          const sy0 = Math.min(h - 1, y * 2), sy1 = Math.min(h - 1, sy0 + 1);
+          const idx00 = (sy0 * w + sx0) * 4, idx10 = (sy0 * w + sx1) * 4;
+          const idx01 = (sy1 * w + sx0) * 4, idx11 = (sy1 * w + sx1) * 4;
+          const o = (y * nw + x) * 4;
+          for (let c = 0; c < 4; c++) {
+            dst[o + c] = Math.round((src[idx00 + c] + src[idx10 + c] + src[idx01 + c] + src[idx11 + c]) * 0.25);
+          }
+        }
+      }
+      return { data: dst, w: nw, h: nh };
+    };
+    const buildMipChain = (l0: Uint8Array, w: number, h: number) => {
+      const chain = [{ data: l0, w, h }];
+      while (chain[chain.length - 1].w > 1 || chain[chain.length - 1].h > 1) {
+        const prev = chain[chain.length - 1];
+        chain.push(downsample2x2(prev.data, prev.w, prev.h));
+      }
+      return chain;
+    };
+
+    const m1024 = buildArcCenterLogoPbrMaps(1024);
+    const m2048 = buildArcCenterLogoPbrMaps(2048);
+    const rChain1024 = buildMipChain((m1024.roughness.image as any).data as Uint8Array, 1024, 320);
+    const rChain2048 = buildMipChain((m2048.roughness.image as any).data as Uint8Array, 2048, 640);
+    // Exact full mip pyramid counts: L0..L10 (11 levels) for 1024x320 and L0..L11 (12 levels) for 2048x640
+    expect(rChain1024.length).toBe(11);
+    expect(rChain2048.length).toBe(12);
+    expect([rChain1024[4].w, rChain1024[4].h]).toEqual([64, 20]); // LOD 4.27 lower bracket
+    expect([rChain1024[5].w, rChain1024[5].h]).toEqual([32, 10]); // LOD 4.27 upper bracket
+    expect([rChain2048[5].w, rChain2048[5].h]).toEqual([64, 20]); // LOD 5.27 lower bracket
+    expect([rChain2048[6].w, rChain2048[6].h]).toEqual([32, 10]); // LOD 5.27 upper bracket
+
+    // Equivalent 64x20 mip level (L4 of 1024 vs L5 of 2048) stays consistent across resolutions
+    let sumAbsDiff = 0;
+    const g4 = rChain1024[4].data, g5 = rChain2048[5].data;
+    for (let i = 0; i < g4.length; i += 4) sumAbsDiff += Math.abs(g4[i + 1] - g5[i + 1]);
+    expect(sumAbsDiff / (64 * 20)).toBeLessThan(2.5);
+
+    // Alpha-aware dark-halo check on synthetic edge: L0 RGB dilation prevents RGB darkening at 53x17 / L4 downsampling
+    const sw = 1024, sh = 320;
+    const synth = new Uint8Array(sw * sh * 4);
+    for (let y = 42; y < 282; y++) {
+      for (let x = 200; x < 300; x++) {
+        const i = (y * sw + x) * 4;
+        synth[i] = 166; synth[i + 1] = 176; synth[i + 2] = 190; synth[i + 3] = 224;
+      }
+    }
+    dilateTransparentEdgeRgb(synth, sw, sh);
+    const synthMips = buildMipChain(synth, sw, sh);
+    // After dilation, every mip level L4 (64x20) pixel keeps exact un-darkened RGB = (166, 176, 190) (zero black halo bleed)
+    for (let i = 0; i < synthMips[4].data.length; i += 4) {
+      expect(synthMips[4].data[i]).toBe(166);
+      expect(synthMips[4].data[i + 1]).toBe(176);
+      expect(synthMips[4].data[i + 2]).toBe(190);
+    }
+
+    // Supplementary 53x17 area-box check on roughness map preserves strong macro contrast between glyphs and exterior
+    let min53 = 255, max53 = 0;
+    const r0 = (m1024.roughness.image as any).data as Uint8Array;
+    for (let ty = 0; ty < 17; ty++) {
+      const y0 = Math.floor((ty * 320) / 17), y1 = Math.max(y0 + 1, Math.floor(((ty + 1) * 320) / 17));
+      for (let tx = 0; tx < 53; tx++) {
+        const x0 = Math.floor((tx * 1024) / 53), x1 = Math.max(x0 + 1, Math.floor(((tx + 1) * 1024) / 53));
+        let acc = 0, cnt = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { acc += r0[(y * 1024 + x) * 4 + 1]; cnt++; }
+        const avg = acc / cnt;
+        if (avg < min53) min53 = avg;
+        if (avg > max53) max53 = avg;
+      }
+    }
+    expect(max53 - min53).toBeGreaterThan(35);
+
+    m1024.albedo.dispose(); m1024.normal.dispose(); m1024.roughness.dispose();
+    m2048.albedo.dispose(); m2048.normal.dispose(); m2048.roughness.dispose();
+  });
+});
+
+
+describe('ARC-095 — Realistic PBR Engraving & Scratched Metal (Rev 8 Analytical Verification)', () => {
+  beforeEach(() => {
+    ensureCanvas2dMock();
+    clearStaticTextureCache();
+    clearThemeTextureCache();
+  });
+
+  afterEach(() => {
+    clearStaticTextureCache();
+    clearThemeTextureCache();
+  });
+
+  it('enforces DataTexture contracts, API identity, single-owner cache disposal, and applyGraphicsConfig sync', () => {
+    const maps1024 = createArcCenterLogoPbrMaps(1024);
+    expect(createArcCenterLogoTexture(1024)).toBe(maps1024.albedo);
+    expect(createArcCenterLogoPbrMaps(1024)).toBe(maps1024);
+
+    const assertTexContract = (tex: THREE.DataTexture, w: number, h: number, cs: THREE.ColorSpace) => {
+      expect(tex).toBeInstanceOf(THREE.DataTexture);
+      expect((tex.image as any).width).toBe(w);
+      expect((tex.image as any).height).toBe(h);
+      expect((tex.image as any).data).toBeInstanceOf(Uint8Array);
+      expect(((tex.image as any).data as Uint8Array).length).toBe(w * h * 4);
+      expect(tex.format).toBe(THREE.RGBAFormat);
+      expect(tex.type).toBe(THREE.UnsignedByteType);
+      expect(tex.colorSpace).toBe(cs);
+      expect(tex.flipY).toBe(true);
+      expect(tex.wrapS).toBe(THREE.ClampToEdgeWrapping);
+      expect(tex.wrapT).toBe(THREE.ClampToEdgeWrapping);
+      expect(tex.magFilter).toBe(THREE.LinearFilter);
+      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(tex.generateMipmaps).toBe(true);
+      expect(tex.anisotropy).toBe(16);
+      expect(tex.mipmaps.length).toBe(0);
+      expect(tex.premultiplyAlpha).toBe(false);
+    };
+
+    assertTexContract(maps1024.albedo, 1024, 320, THREE.SRGBColorSpace);
+    assertTexContract(maps1024.normal, 1024, 320, THREE.NoColorSpace);
+    assertTexContract(maps1024.roughness, 1024, 320, THREE.NoColorSpace);
+
+    // ReactorMaterials binds the exact cached maps and applies graphics config identically to all 3 maps
+    const mats = createReactorMaterials('crimson');
+    expect(mats.arcCenterLogoMap).toBe(maps1024.albedo);
+    expect(mats.arcCenterLogoMat.map).toBe(maps1024.albedo);
+    expect(mats.arcCenterLogoMat.normalMap).toBe(maps1024.normal);
+    expect(mats.arcCenterLogoMat.roughnessMap).toBe(maps1024.roughness);
+
+    mats.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Balanced, anisotropy: 8, trilinearFiltering: false }, { maxAnisotropy: 12 } as GpuCapabilities);
+    for (const tex of [maps1024.albedo, maps1024.normal, maps1024.roughness]) {
+      expect(tex.anisotropy).toBe(8);
+      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(tex.magFilter).toBe(THREE.LinearFilter);
+    }
+
+    // Track exact dispose counts on 1024 maps
+    const disp1024 = { albedo: 0, normal: 0, roughness: 0 };
+    (['albedo', 'normal', 'roughness'] as const).forEach((k) => {
+      const orig = maps1024[k].dispose.bind(maps1024[k]);
+      maps1024[k].dispose = () => { disp1024[k]++; orig(); };
+    });
+
+    // Single-owner rule: mats.dispose() must NOT dispose cached logo PBR textures
+    mats.dispose();
+    expect(disp1024).toEqual({ albedo: 0, normal: 0, roughness: 0 });
+
+    // Resolution switch 1024 -> 2048 disposes each cached 1024 map exactly once
+    const maps2048 = createArcCenterLogoPbrMaps(2048);
+    expect(disp1024).toEqual({ albedo: 1, normal: 1, roughness: 1 });
+    assertTexContract(maps2048.albedo, 2048, 640, THREE.SRGBColorSpace);
+    assertTexContract(maps2048.normal, 2048, 640, THREE.NoColorSpace);
+    assertTexContract(maps2048.roughness, 2048, 640, THREE.NoColorSpace);
+
+    const disp2048 = { albedo: 0, normal: 0, roughness: 0 };
+    (['albedo', 'normal', 'roughness'] as const).forEach((k) => {
+      const orig = maps2048[k].dispose.bind(maps2048[k]);
+      maps2048[k].dispose = () => { disp2048[k]++; orig(); };
+    });
+    clearStaticTextureCache();
+    expect(disp2048).toEqual({ albedo: 1, normal: 1, roughness: 1 });
+  });
+
+  it('verifies L0 transparent-pixel RGB dilation, deterministic Voronoi tie-breaking, and zero inter-glyph bleed', () => {
+    // 1. Tie-breaking test: min d2 -> min sy -> min sx, preserving A === 0 and opaque pixels untouched
+    const w = 9, h = 9;
+    const rgba = new Uint8Array(w * h * 4);
+    const setPx = (x: number, y: number, r: number, g: number, b: number, a: number) => {
+      const i = (y * w + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    };
+    // Horizontal tie at (4, 1): seeds at (2, 1) [10,20,30] and (6, 1) [200,210,220] -> smaller sx=(2,1) wins
+    setPx(2, 1, 10, 20, 30, 255);
+    setPx(6, 1, 200, 210, 220, 255);
+    // Vertical tie at (4, 5) between (4, 3) [40,50,60] and (4, 7) [140,150,160] -> smaller sy=(4,3) wins
+    setPx(4, 3, 40, 50, 60, 180);
+    setPx(4, 7, 140, 150, 160, 255);
+
+    dilateTransparentEdgeRgb(rgba, w, h);
+    const getPx = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+    };
+    // Opaque pixels untouched
+    expect(getPx(2, 1)).toEqual([10, 20, 30, 255]);
+    expect(getPx(6, 1)).toEqual([200, 210, 220, 255]);
+    expect(getPx(4, 3)).toEqual([40, 50, 60, 180]);
+    // Horizontal tie -> min sx wins, A stays 0
+    expect(getPx(4, 1)).toEqual([10, 20, 30, 0]);
+    // Vertical tie -> min sy wins, A stays 0
+    expect(getPx(4, 5)).toEqual([40, 50, 60, 0]);
+    // Every initially transparent pixel retains A === 0
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if ((x === 2 && y === 1) || (x === 6 && y === 1) || (x === 4 && y === 3) || (x === 4 && y === 7)) continue;
+        expect(getPx(x, y)[3]).toBe(0);
+      }
+    }
+
+    // 2. Zero inter-glyph contamination across >= 15px gap: two vertical bars separated by 18px
+    const gw = 60, gh = 20;
+    const gapRgba = new Uint8Array(gw * gh * 4);
+    for (let y = 4; y < 16; y++) {
+      for (let x = 5; x <= 14; x++) {
+        const i = (y * gw + x) * 4;
+        gapRgba[i] = 150; gapRgba[i + 1] = 160; gapRgba[i + 2] = 170; gapRgba[i + 3] = 240;
+      }
+      for (let x = 33; x <= 42; x++) {
+        const i = (y * gw + x) * 4;
+        gapRgba[i] = 40; gapRgba[i + 1] = 50; gapRgba[i + 2] = 60; gapRgba[i + 3] = 240;
+      }
+    }
+    dilateTransparentEdgeRgb(gapRgba, gw, gh);
+    // Pixels adjacent to left glyph (x = 15..23) inherit left glyph RGB only; right side (x = 24..32) inherits right glyph
+    for (let x = 15; x <= 23; x++) {
+      const i = (10 * gw + x) * 4;
+      expect([gapRgba[i], gapRgba[i + 1], gapRgba[i + 2], gapRgba[i + 3]]).toEqual([150, 160, 170, 0]);
+    }
+    for (let x = 24; x <= 32; x++) {
+      const i = (10 * gw + x) * 4;
+      expect([gapRgba[i], gapRgba[i + 1], gapRgba[i + 2], gapRgba[i + 3]]).toEqual([40, 50, 60, 0]);
+    }
+  });
+
+  it('validates buildOffsetContour miter/bevel/collinear/180-deg rules, strict groove validation, and controlled failure safety', () => {
+    // 1. Square outward offset +3.5: miterRatio = sqrt(2) <= 4 -> 4 vertices expanded by 3.5 on all sides
+    const sq: EngravingPt2[] = [[10, 10], [50, 10], [50, 50], [10, 50]];
+    const sqOut = buildOffsetContour(sq, 3.5, 4);
+    expect(sqOut.length).toBe(4);
+    expect(sqOut[0][0]).toBeCloseTo(6.5, 5);
+    expect(sqOut[0][1]).toBeCloseTo(6.5, 5);
+    expect(sqOut[2][0]).toBeCloseTo(53.5, 5);
+    expect(sqOut[2][1]).toBeCloseTo(53.5, 5);
+
+    // 2. Sharp convex wedge where miterRatio > 4 -> bevel replaces vertex with [A_i, B_i] (+1 vertex)
+    const sharpWedge: EngravingPt2[] = [[0, 0], [100, 10], [0, 20]];
+    const beveled = buildOffsetContour(sharpWedge, 3.5, 4);
+    expect(beveled.length).toBe(4); // apex at [100, 10] has half-angle ~5.71 deg -> miterRatio ~10.05 > 4 -> 2 bevel vertices
+
+    // 3. Collinear vertex (dot > 0) emits single midpoint
+    const withCollinear: EngravingPt2[] = [[0, 0], [20, 0], [40, 0], [40, 40], [0, 40]];
+    const colOut = buildOffsetContour(withCollinear, 3.5, 4);
+    expect(colOut.length).toBe(5);
+    expect(colOut[1][0]).toBeCloseTo(20, 5);
+    expect(colOut[1][1]).toBeCloseTo(-3.5, 5);
+
+    // 4. 180-degree spike reversal (dot < 0) emits [A_i, B_i]
+    const spike: EngravingPt2[] = [[0, 0], [30, 0], [10, 0], [10, 30], [0, 30]];
+    const spikeOut = buildOffsetContour(spike, 2, 4);
+    expect(spikeOut.length).toBe(6);
+
+    // 5. All 6 authoritative ARC-094 elements pass strict groove contour validation at scale 1 and 2
+    for (const scale of [1, 2]) {
+      for (const el of ARC_LOGO_ELEMENTS) {
+        const rings = buildValidatedGrooveContours(el, scale);
+        expect(rings.length).toBe(el.contours.length);
+      }
+    }
+
+    // 6. Invalid inverted/self-intersecting contour throws controlled error and leaves cachedArcLogoMaps intact
+    const cachedBefore = createArcCenterLogoPbrMaps(1024);
+    const badBowtie: VectorGlyphElement = {
+      id: 'dot1',
+      contours: [[[0, 0], [40, 40], [40, 0], [0, 40]]],
+    };
+    expect(() => buildValidatedGrooveContours(badBowtie, 1)).toThrow(/ARC-095 invalid offset contour/);
+    expect(() => buildArcCenterLogoPbrMaps(1024, [badBowtie])).toThrow(/ARC-095 invalid offset contour/);
+    // Also verify too-small hole collapsing under -3.5 inward offset throws cleanly
+    const tinyHole: VectorGlyphElement = {
+      id: 'A',
+      contours: [
+        [[10, 10], [110, 10], [110, 110], [10, 110]],
+        [[50, 50], [54, 50], [54, 54], [50, 54]],
+      ],
+    };
+    expect(() => buildArcCenterLogoPbrMaps(1024, [tinyHole])).toThrow(/ARC-095 invalid offset contour/);
+    expect(createArcCenterLogoPbrMaps(1024)).toBe(cachedBefore);
+  });
+
+  it('verifies computeRasterSignedDistanceApprox reference strip, 3-layer union accuracy <= 1px, and seam monotonicity', () => {
+    // 1. Reference 1D union [0, 10] U [5, 15] embedded at x0 = 10 in a 40x15 raster
+    const w = 40, h = 15, x0 = 10;
+    const strip = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = x0; x < x0 + 15; x++) strip[y * w + x] = 1;
+    }
+    const sdStrip = computeRasterSignedDistanceApprox(strip, w, h);
+    const midY = 7;
+    expect(sdStrip[midY * w + (x0 + 6)]).toBeCloseTo(6.5, 5);
+    expect(sdStrip[midY * w + (x0 + 7)]).toBeCloseTo(7.5, 5);
+    const interpAt7 = 0.5 * (sdStrip[midY * w + (x0 + 6)] + sdStrip[midY * w + (x0 + 7)]);
+    expect(interpAt7).toBeCloseTo(7.0, 5);
+
+    // 2. Compare raster signed distance against exact continuous distance to 3-layer union boundary on real 1024x320 contours
+    const W = 1024, H = 320;
+    const prepped = ARC_LOGO_ELEMENTS.map((el) => ({
+      id: el.id,
+      groove: buildValidatedGrooveContours(el, 1),
+      face: el.contours,
+      catchC: el.contours.map((c) => c.map(([x, y]): EngravingPt2 => [x, y + 3.0])),
+    }));
+    const inUnionContinuous = (px: number, py: number) =>
+      prepped.some((p) => pointInCompoundEvenOdd(px, py, p.groove) || pointInCompoundEvenOdd(px, py, p.face) || pointInCompoundEvenOdd(px, py, p.catchC));
+    const unionCov = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        unionCov[y * W + x] = inUnionContinuous(x + 0.5, y + 0.5) ? 1 : 0;
+      }
+    }
+    const sdLogo = computeRasterSignedDistanceApprox(unionCov, W, H);
+
+    // Brute-force local radial continuous boundary distance for representative test probes (horizontal, vertical, diagonal, acute, holes)
+    const exactBoundaryDist = (px: number, py: number): number => {
+      const inside = inUnionContinuous(px, py);
+      let lo = 0, hi = 48;
+      let minDist = hi;
+      for (let a = 0; a < 72; a++) {
+        const ang = (a / 72) * Math.PI * 2;
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        let found = false;
+        let rPrev = 0;
+        for (let r = 0.25; r <= minDist; r += 0.25) {
+          if (inUnionContinuous(px + r * dx, py + r * dy) !== inside) {
+            lo = rPrev; hi = r; found = true; break;
+          }
+          rPrev = r;
+        }
+        if (!found) continue;
+        for (let iter = 0; iter < 8; iter++) {
+          const mid = 0.5 * (lo + hi);
+          if (inUnionContinuous(px + mid * dx, py + mid * dy) !== inside) hi = mid; else lo = mid;
+        }
+        if (hi < minDist) minDist = hi;
+      }
+      return inside ? minDist : -minDist;
+    };
+
+    const probes: Array<[number, number, string]> = [
+      [200, 46, 'A top horizontal seam'],
+      [152, 160, 'A left diagonal leg'],
+      [200, 140, 'A triangular counter'],
+      [415, 160, 'R vertical stem'],
+      [480, 108, 'R bowl counter'],
+      [560, 230, 'R diagonal leg'],
+      [700, 162, 'C vertical spine'],
+      [775, 58, 'C top arm horizontal'],
+      [345, 265, 'dot1 center'],
+      [627, 265, 'dot2 center'],
+      [909, 265, 'dot3 center'],
+    ];
+    for (const [px, py, label] of probes) {
+      const approx = sdLogo[py * W + px];
+      const exact = exactBoundaryDist(px + 0.5, py + 0.5);
+      expect(Math.abs(approx - exact), `${label}: approx=${approx.toFixed(2)} exact=${exact.toFixed(2)}`).toBeLessThanOrEqual(1.0);
+    }
+
+    // Monotonicity across internal Layer 1/3 seam at y=42 on R top bar (x=470: from top edge y=36 down to bar interior y=55)
+    for (let y = 37; y <= 50; y++) {
+      expect(sdLogo[y * W + 470]).toBeGreaterThanOrEqual(sdLogo[(y - 1) * W + 470] - 0.15);
+    }
+  });
+
+  it('verifies normal map Sobel signs, physical tilt calibration, 1024<->2048 invariance, and vertical asymmetry', () => {
+    // 1. Synthetic linear ramps verify exact OpenGL tangent-space signs: nx = -slope*gx, ny = +slope*gy
+    const rw = 16, rh = 16;
+    const rampX = new Float32Array(rw * rh);
+    const rampY = new Float32Array(rw * rh);
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        rampX[y * rw + x] = x * 0.05; // gx > 0 -> nx < 0 -> R < 128
+        rampY[y * rw + x] = y * 0.05; // gy > 0 -> ny > 0 -> G > 128
+      }
+    }
+    const nRampX = encodeHeightFieldToNormalBytes(rampX, rw, rh, 2.0);
+    const nRampY = encodeHeightFieldToNormalBytes(rampY, rw, rh, 2.0);
+    const cIdx = (8 * rw + 8) * 4;
+    expect(nRampX[cIdx]).toBeLessThan(128);
+    expect(nRampX[cIdx + 1]).toBe(128);
+    expect(nRampY[cIdx]).toBe(128);
+    expect(nRampY[cIdx + 1]).toBeGreaterThan(128);
+
+    // 2. Real 1024x320 and 2048x640 normal maps: 4 recessed wall directions & calibrated peak slope
+    const maps1024 = buildArcCenterLogoPbrMaps(1024);
+    const maps2048 = buildArcCenterLogoPbrMaps(2048);
+    const n1024 = (maps1024.normal.image as any).data as Uint8Array;
+    const n2048 = (maps2048.normal.image as any).data as Uint8Array;
+
+    // Sample R vertical stem left & right walls at y=220 (stem x=398..432, groove outer ~394.5..435.5)
+    let maxLeftR = 128, minRightR = 128;
+    for (let x = 392; x <= 410; x++) maxLeftR = Math.max(maxLeftR, n1024[(220 * 1024 + x) * 4]);
+    for (let x = 422; x <= 440; x++) minRightR = Math.min(minRightR, n1024[(220 * 1024 + x) * 4]);
+    expect(maxLeftR, 'recessed left wall R > 128').toBeGreaterThan(180);
+    expect(minRightR, 'recessed right wall R < 128').toBeLessThan(76);
+
+    // Sample C top arm top & bottom walls at x=775 (arm y=42..73, groove top ~35, catchlight bottom ~76)
+    let minTopG = 128, maxBotG = 128;
+    for (let y = 32; y <= 52; y++) minTopG = Math.min(minTopG, n1024[(y * 1024 + 775) * 4 + 1]);
+    for (let y = 62; y <= 82; y++) maxBotG = Math.max(maxBotG, n1024[(y * 1024 + 775) * 4 + 1]);
+    expect(minTopG, 'recessed top wall G < 128').toBeLessThan(76);
+    expect(maxBotG, 'recessed bottom wall G > 128').toBeGreaterThan(180);
+
+    // Peak effective physical bevel angle calibration (~18.32 deg) and 1024 <-> 2048 invariance (<= 2%)
+    const measureMaxPeakTilt = (buf: Uint8Array, W: number, yRow: number, xStart: number, xEnd: number) => {
+      let maxTan = 0, minB = 255;
+      for (let x = xStart; x <= xEnd; x++) {
+        const i = (yRow * W + x) * 4;
+        const nx = (buf[i] / 255) * 2 - 1;
+        const ny = (buf[i + 1] / 255) * 2 - 1;
+        const nz = Math.max(1e-4, (buf[i + 2] / 255) * 2 - 1);
+        const effTan = ARC_LOGO_BASE_NORMAL_SCALE * (Math.hypot(nx, ny) / nz);
+        if (effTan > maxTan) maxTan = effTan;
+        if (buf[i + 2] < minB) minB = buf[i + 2];
+      }
+      return { deg: (Math.atan(maxTan) * 180) / Math.PI, minB };
+    };
+    const peak1024 = measureMaxPeakTilt(n1024, 1024, 220, 392, 412);
+    const peak2048 = measureMaxPeakTilt(n2048, 2048, 440, 784, 824);
+    const theoreticalDeg = (Math.atan((ARC_LOGO_GROOVE_DEPTH * 1.5) / (12.0 * (ARC_LOGO_PLANE_WIDTH / 1024))) * 180) / Math.PI;
+    expect(theoreticalDeg).toBeCloseTo(18.32, 1);
+    expect(Math.abs(peak1024.deg - theoreticalDeg)).toBeLessThan(1.5);
+    expect(peak1024.minB).toBeGreaterThanOrEqual(228);
+    expect(peak1024.minB).toBeLessThanOrEqual(238);
+    expect(Math.abs(peak2048.deg - peak1024.deg) / peak1024.deg).toBeLessThanOrEqual(0.02);
+
+    // Vertical asymmetry check: dot1 (x=328..362) has strong normal relief at iy in [248..282], flat (128,128,255) at iy in [42..76]
+    let dotSignalBottom = 0, dotSignalTop = 0;
+    for (let y = 248; y <= 282; y++) {
+      for (let x = 328; x <= 362; x++) {
+        const i = (y * 1024 + x) * 4;
+        dotSignalBottom = Math.max(dotSignalBottom, Math.abs(n1024[i] - 128), Math.abs(n1024[i + 1] - 128));
+      }
+    }
+    for (let y = 42; y <= 76; y++) {
+      for (let x = 328; x <= 362; x++) {
+        const i = (y * 1024 + x) * 4;
+        dotSignalTop = Math.max(dotSignalTop, Math.abs(n1024[i] - 128), Math.abs(n1024[i + 1] - 128));
+      }
+    }
+    expect(dotSignalBottom).toBeGreaterThan(45);
+    expect(dotSignalTop).toBe(0);
+
+    maps1024.albedo.dispose(); maps1024.normal.dispose(); maps1024.roughness.dispose();
+    maps2048.albedo.dispose(); maps2048.normal.dispose(); maps2048.roughness.dispose();
+  });
+
+  it('verifies 32 deterministic scratches, G-channel roughnessMap zone calibration, and zero outside/counter leakage', () => {
+    const scratchesA = generateArcLogoScratches(1);
+    const scratchesB = generateArcLogoScratches(1);
+    expect(scratchesA.length).toBe(32);
+    expect(scratchesA.filter((s) => s.tier === 1).length).toBe(12);
+    expect(scratchesA.filter((s) => s.tier === 2).length).toBe(20);
+    expect(scratchesA).toEqual(scratchesB);
+    expect(scratchesA.map((s) => s.elementId)).toEqual([
+      ...Array(8).fill('A'), ...Array(2).fill('dot1'), ...Array(9).fill('R'),
+      ...Array(2).fill('dot2'), ...Array(9).fill('C'), ...Array(2).fill('dot3'),
+    ]);
+
+    // Bit-for-bit deterministic PBR map regeneration across cache clears
+    const run1 = createArcCenterLogoPbrMaps(1024);
+    const n1 = Uint8Array.from((run1.normal.image as any).data as Uint8Array);
+    const r1 = Uint8Array.from((run1.roughness.image as any).data as Uint8Array);
+    clearStaticTextureCache();
+    const run2 = createArcCenterLogoPbrMaps(1024);
+    const n2 = (run2.normal.image as any).data as Uint8Array;
+    const r2 = (run2.roughness.image as any).data as Uint8Array;
+    let normalDiffs = 0, roughDiffs = 0, invalidRoughPixels = 0;
+    for (let i = 0; i < n1.length; i++) {
+      if (n1[i] !== n2[i]) normalDiffs++;
+      if (r1[i] !== r2[i]) roughDiffs++;
+    }
+    expect(normalDiffs).toBe(0);
+    expect(roughDiffs).toBe(0);
+
+    // G-channel equals R and B everywhere, A === 255 everywhere
+    for (let i = 0; i < r1.length; i += 4) {
+      if (r1[i] !== r1[i + 1] || r1[i + 2] !== r1[i + 1] || r1[i + 3] !== 255) invalidRoughPixels++;
+    }
+    expect(invalidRoughPixels).toBe(0);
+
+    const rAt = (x: number, y: number) => r1[(y * 1024 + x) * 4 + 1];
+    const nAt = (x: number, y: number) => {
+      const i = (y * 1024 + x) * 4;
+      return [n1[i], n1[i + 1], n1[i + 2]];
+    };
+
+    // Calibrated zones on G-channel:
+    // Neutral exterior & counter interiors: 166 and flat normal (128, 128, 255)
+    for (const [x, y] of [[10, 10], [512, 10], [200, 145], [480, 108], [773, 162], [850, 162]]) {
+      expect(rAt(x, y)).toBe(166);
+      expect(nAt(x, y)).toEqual([128, 128, 255]);
+    }
+    // Groove-only top lip above R top bar (y=36..40, x=470): [199..214]
+    expect(rAt(470, 38)).toBeGreaterThanOrEqual(199);
+    expect(rAt(470, 38)).toBeLessThanOrEqual(214);
+    // Catchlight-only lower edge below R stem bottom (y=283..284, x=415): [92..102]
+    expect(rAt(415, 283)).toBeGreaterThanOrEqual(92);
+    expect(rAt(415, 283)).toBeLessThanOrEqual(102);
+    // Etched face interior (R stem interior y=220, x=415): [107..133] (or scratch core [77..92])
+    const faceR = rAt(415, 220);
+    expect(faceR).toBeGreaterThanOrEqual(77);
+    expect(faceR).toBeLessThanOrEqual(133);
+
+    // At least one scratch core hits calibrated [77..92] range inside glyph faces
+    let minFaceScratchG = 255;
+    for (const sc of scratchesA) {
+      const cx = Math.round(0.5 * (sc.x0 + sc.x1));
+      const cy = Math.round(0.5 * (sc.y0 + sc.y1));
+      const el = ARC_LOGO_ELEMENTS.find((e) => e.id === sc.elementId)!;
+      if (pointInCompoundEvenOdd(cx + 0.5, cy + 0.5, el.contours)) {
+        minFaceScratchG = Math.min(minFaceScratchG, rAt(cx, cy));
+      }
+    }
+    expect(minFaceScratchG).toBeGreaterThanOrEqual(77);
+    expect(minFaceScratchG).toBeLessThanOrEqual(100);
+  });
+
+  it('runs deterministic CPU 2x2 mip control approximation (NOT hardware mipmap proof) at LOD 4.27 / 5.27 and 53x17', () => {
+    // Explicit disclaimer: CPU 2x2 box-filter chain is a deterministic control approximation,
+    // NOT a proof of GPU hardware anisotropic trilinear mipmap filtering.
+    const downsample2x2 = (src: Uint8Array, w: number, h: number): { data: Uint8Array; w: number; h: number } => {
+      const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
+      const dst = new Uint8Array(nw * nh * 4);
+      for (let y = 0; y < nh; y++) {
+        for (let x = 0; x < nw; x++) {
+          const sx0 = Math.min(w - 1, x * 2), sx1 = Math.min(w - 1, sx0 + 1);
+          const sy0 = Math.min(h - 1, y * 2), sy1 = Math.min(h - 1, sy0 + 1);
+          const idx00 = (sy0 * w + sx0) * 4, idx10 = (sy0 * w + sx1) * 4;
+          const idx01 = (sy1 * w + sx0) * 4, idx11 = (sy1 * w + sx1) * 4;
+          const o = (y * nw + x) * 4;
+          for (let c = 0; c < 4; c++) {
+            dst[o + c] = Math.round((src[idx00 + c] + src[idx10 + c] + src[idx01 + c] + src[idx11 + c]) * 0.25);
+          }
+        }
+      }
+      return { data: dst, w: nw, h: nh };
+    };
+    const buildMipChain = (l0: Uint8Array, w: number, h: number) => {
+      const chain = [{ data: l0, w, h }];
+      while (chain[chain.length - 1].w > 1 || chain[chain.length - 1].h > 1) {
+        const prev = chain[chain.length - 1];
+        chain.push(downsample2x2(prev.data, prev.w, prev.h));
+      }
+      return chain;
+    };
+
+    const m1024 = buildArcCenterLogoPbrMaps(1024);
+    const m2048 = buildArcCenterLogoPbrMaps(2048);
+    const rChain1024 = buildMipChain((m1024.roughness.image as any).data as Uint8Array, 1024, 320);
+    const rChain2048 = buildMipChain((m2048.roughness.image as any).data as Uint8Array, 2048, 640);
+    // Exact full mip pyramid counts: L0..L10 (11 levels) for 1024x320 and L0..L11 (12 levels) for 2048x640
+    expect(rChain1024.length).toBe(11);
+    expect(rChain2048.length).toBe(12);
+    expect([rChain1024[4].w, rChain1024[4].h]).toEqual([64, 20]); // LOD 4.27 lower bracket
+    expect([rChain1024[5].w, rChain1024[5].h]).toEqual([32, 10]); // LOD 4.27 upper bracket
+    expect([rChain2048[5].w, rChain2048[5].h]).toEqual([64, 20]); // LOD 5.27 lower bracket
+    expect([rChain2048[6].w, rChain2048[6].h]).toEqual([32, 10]); // LOD 5.27 upper bracket
+
+    // Equivalent 64x20 mip level (L4 of 1024 vs L5 of 2048) stays consistent across resolutions
+    let sumAbsDiff = 0;
+    const g4 = rChain1024[4].data, g5 = rChain2048[5].data;
+    for (let i = 0; i < g4.length; i += 4) sumAbsDiff += Math.abs(g4[i + 1] - g5[i + 1]);
+    expect(sumAbsDiff / (64 * 20)).toBeLessThan(2.5);
+
+    // Alpha-aware dark-halo check on synthetic edge: L0 RGB dilation prevents RGB darkening at 53x17 / L4 downsampling
+    const sw = 1024, sh = 320;
+    const synth = new Uint8Array(sw * sh * 4);
+    for (let y = 42; y < 282; y++) {
+      for (let x = 200; x < 300; x++) {
+        const i = (y * sw + x) * 4;
+        synth[i] = 166; synth[i + 1] = 176; synth[i + 2] = 190; synth[i + 3] = 224;
+      }
+    }
+    dilateTransparentEdgeRgb(synth, sw, sh);
+    const synthMips = buildMipChain(synth, sw, sh);
+    // After dilation, every mip level L4 (64x20) pixel keeps exact un-darkened RGB = (166, 176, 190) (zero black halo bleed)
+    for (let i = 0; i < synthMips[4].data.length; i += 4) {
+      expect(synthMips[4].data[i]).toBe(166);
+      expect(synthMips[4].data[i + 1]).toBe(176);
+      expect(synthMips[4].data[i + 2]).toBe(190);
+    }
+
+    // Supplementary 53x17 area-box check on roughness map preserves strong macro contrast between glyphs and exterior
+    let min53 = 255, max53 = 0;
+    const r0 = (m1024.roughness.image as any).data as Uint8Array;
+    for (let ty = 0; ty < 17; ty++) {
+      const y0 = Math.floor((ty * 320) / 17), y1 = Math.max(y0 + 1, Math.floor(((ty + 1) * 320) / 17));
+      for (let tx = 0; tx < 53; tx++) {
+        const x0 = Math.floor((tx * 1024) / 53), x1 = Math.max(x0 + 1, Math.floor(((tx + 1) * 1024) / 53));
+        let acc = 0, cnt = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { acc += r0[(y * 1024 + x) * 4 + 1]; cnt++; }
+        const avg = acc / cnt;
+        if (avg < min53) min53 = avg;
+        if (avg > max53) max53 = avg;
+      }
+    }
+    expect(max53 - min53).toBeGreaterThan(35);
+
+    m1024.albedo.dispose(); m1024.normal.dispose(); m1024.roughness.dispose();
+    m2048.albedo.dispose(); m2048.normal.dispose(); m2048.roughness.dispose();
+  });
+});
+
 
