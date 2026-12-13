@@ -183,7 +183,14 @@ export function setupElectronApiMock() {
         }
         return { success: true };
       },
-      checkOllamaOnline: async () => ({ online: false }),
+      checkOllamaOnline: async () => {
+        try {
+          const res = await fetch('http://localhost:11434/api/tags');
+          return { online: res.ok };
+        } catch (e) {
+          return { online: false };
+        }
+      },
       memoryGetAll: async () => {
         if (!(window as any)._mockMemory) {
           (window as any)._mockMemory = [
