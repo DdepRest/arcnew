@@ -77,6 +77,7 @@ export async function runUnifiedGpuDiagnostics(
 
   // Initialize all cleanup handles & transaction state BEFORE any fallible operation
   let releaseShowcasePauseToken: (() => void) | null = null;
+  let releaseEcoOverride: (() => void) | null = null;
   const activeRawListenerCleanup: { current: (() => void) | null } = { current: null };
   let releaseValidationGate: (() => void) | null = null;
   let activeValidationSnapshot: Stage1ManualOverrideSnapshot | null = null;
@@ -85,6 +86,7 @@ export async function runUnifiedGpuDiagnostics(
   let uiStore: ReturnType<typeof useUIStore> | null = null;
   let systemStore: ReturnType<typeof useSystemStore> | null = null;
   let settingsStore: ReturnType<typeof useSettingsStore> | null = null;
+  let ecoStore: ReturnType<typeof useEcoStore> | null = null;
   let snapshot: UserDiagnosticStateSnapshot | null = null;
   let phases: UnifiedDiagnosticPhaseResult[] | null = null;
   let presetBenchmarks: ReturnType<typeof createInitialPresetBenchmarks> | null = null;
@@ -135,7 +137,7 @@ export async function runUnifiedGpuDiagnostics(
     abortController = new AbortController(); activeAbortController = abortController;
     const signal = abortController.signal;
 
-    uiStore = useUIStore(); systemStore = useSystemStore(); settingsStore = useSettingsStore();
+    uiStore = useUIStore(); systemStore = useSystemStore(); settingsStore = useSettingsStore(); ecoStore = useEcoStore();
     phases = PHASE_DEFS.map((d) => ({
       id: d.id, index: d.index, titleRu: d.titleRu, status: 'SKIPPED',
       summary: 'Ожидание выполнения', failureReason: null, startedAtIso: null, completedAtIso: null, durationMs: 0,
@@ -168,6 +170,7 @@ export async function runUnifiedGpuDiagnostics(
         baselinePendingFrameWaiterCount: getPendingReactorFrameWaiterCount(),
         uiActiveTab: uiStore.activeTab,
         activeBottleneckStage: getActiveBottleneckStage(),
+        ecoOverrideActiveAtStart: Boolean(ecoStore.isDiagnosticEcoOverrideActive),
       };
     }
 
@@ -191,7 +194,8 @@ export async function runUnifiedGpuDiagnostics(
         'Порт валидации Реактора или WebGL2 контекст недоступен.', 'WebGL2 / ValidationPort недоступен');
     } else {
       if (uiStore.activeTab !== 'core') uiStore.activeTab = 'core';
-      if (typeof window !== 'undefined') { try { useEcoStore().reportActivity(true, 'unified-gpu-diag'); } catch {} }
+      releaseEcoOverride = ecoStore.acquireDiagnosticEcoOverride('unified-gpu-diag');
+      ecoStore.reportActivity(true, 'unified-gpu-diag');
       releaseValidationGate = capturePort.acquireValidationRenderGate();
       const f0 = getReactorCompletedFrameCount();
       await waitForCompletedReactorFrames(2, { timeoutMs: frameTimeoutMs, signal });
@@ -282,10 +286,7 @@ export async function runUnifiedGpuDiagnostics(
     }
   } finally {
     try {
-      if (
-        enteredExecution && phases && presetBenchmarks && aaVerifications &&
-        lightingStages && settingsStore && uiStore && systemStore
-      ) {
+      if (enteredExecution && phases && presetBenchmarks && aaVerifications && lightingStages && settingsStore && uiStore && systemStore && ecoStore) {
         if (abortController?.signal.aborted && !hasTechnicalException) {
           wasCancelledByUser = true;
           markUnstartedItemsCancelled({ presetBenchmarks, aaVerifications, lightingStages });
@@ -296,15 +297,12 @@ export async function runUnifiedGpuDiagnostics(
 
         const { restorationSteps, restorationErrors, restorationStatus, safetyOverrideReason } =
           executeTransactionalRestorationR1ToR8({
-            snapshot, capturePort: capturePort ?? null, gpuBridge: gpuBridge ?? null, settingsStore, uiStore,
-            getActiveRawListenerCleanup: () => activeRawListenerCleanup.current,
-            clearActiveRawListenerCleanup: () => { activeRawListenerCleanup.current = null; },
-            getActiveValidationSnapshot: () => activeValidationSnapshot,
-            clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
-            getReleaseShowcasePauseToken: () => releaseShowcasePauseToken,
-            clearReleaseShowcasePauseToken: () => { releaseShowcasePauseToken = null; },
-            getReleaseValidationGate: () => releaseValidationGate,
-            clearReleaseValidationGate: () => { releaseValidationGate = null; },
+            snapshot, capturePort: capturePort ?? null, gpuBridge: gpuBridge ?? null, settingsStore, uiStore, ecoStore,
+            getActiveRawListenerCleanup: () => activeRawListenerCleanup.current, clearActiveRawListenerCleanup: () => { activeRawListenerCleanup.current = null; },
+            getActiveValidationSnapshot: () => activeValidationSnapshot, clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
+            getReleaseShowcasePauseToken: () => releaseShowcasePauseToken, clearReleaseShowcasePauseToken: () => { releaseShowcasePauseToken = null; },
+            getReleaseValidationGate: () => releaseValidationGate, clearReleaseValidationGate: () => { releaseValidationGate = null; },
+            getReleaseEcoOverride: () => releaseEcoOverride, clearReleaseEcoOverride: () => { releaseEcoOverride = null; },
             warnings,
           });
         r7Reached = true;
@@ -352,6 +350,7 @@ export async function runUnifiedGpuDiagnostics(
       if (activeRawListenerCleanup.current) { const fn = activeRawListenerCleanup.current; activeRawListenerCleanup.current = null; try { fn(); } catch {} }
       if (activeValidationSnapshot && capturePort) { const snap = activeValidationSnapshot; activeValidationSnapshot = null; try { capturePort.exitValidationSession(snap); } catch {} }
       if (releaseValidationGate) { const fn = releaseValidationGate; releaseValidationGate = null; try { fn(); } catch {} }
+      if (releaseEcoOverride) { const fn = releaseEcoOverride; releaseEcoOverride = null; try { fn(); } catch {} }
       if (releaseShowcasePauseToken) { const fn = releaseShowcasePauseToken; releaseShowcasePauseToken = null; try { fn(); } catch {} }
       if (snapshot && uiStore && uiStore.activeTab !== snapshot.uiActiveTab) { try { uiStore.activeTab = snapshot.uiActiveTab; } catch {} }
       if (!r7Reached && getDiagnosticLockOwner() === 'unified-gpu-diag') {

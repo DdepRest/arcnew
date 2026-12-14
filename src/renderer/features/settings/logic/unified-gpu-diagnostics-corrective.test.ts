@@ -12,6 +12,7 @@ import {
 import { createGraphicsQualityManager } from '../../../components/reactor/modules/reactor-quality-manager';
 import type { GpuCapabilities } from '../../../components/reactor/modules/reactor-gpu-capabilities';
 import { useUIStore } from '../../../stores/ui.store';
+import { useEcoStore } from '../../../stores/eco.store';
 import { useSettingsStore } from '../stores/settings.store';
 import {
   getActiveBottleneckStage,
@@ -909,6 +910,160 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       releaseDiagnosticExecutionLock('preset-benchmark');
       releaseDiagnosticExecutionLock('unified-gpu-diag');
       settingsStore.requestShowcaseStop({ forceSystemStop: true });
+    }
+  });
+
+  it('Suite J: Eco Mode always is temporarily overridden during diagnostics (active while running, restored on completion & cancellation, settingsStore.ecoMode never mutated)', async () => {
+    const caps = createMockCaps();
+    const qm = createGraphicsQualityManager({
+      renderer: {} as THREE.WebGLRenderer,
+      scene: new THREE.Scene(),
+      materials: { applyPbrBundle: vi.fn(), applyGraphicsConfig: vi.fn() } as any,
+      lighting: { applyGraphicsConfig: vi.fn() } as any,
+      postfx: { applyGraphicsConfig: vi.fn(), setAdaptiveOverrides: vi.fn() } as any,
+      textureRegistry: {
+        mapRequestedResolutionToTier: (res: number) => (res <= 512 ? 512 : res <= 1024 ? 1024 : 2048),
+        requestTier: vi.fn(),
+        updateFiltering: vi.fn(),
+      } as any,
+      studioEnv: { applyQuality: vi.fn(), getCurrentTexture: () => null, dispose: vi.fn() },
+      initialConfig: cloneGraphicsConfig(GRAPHICS_PRESETS.Balanced),
+      capabilities: caps,
+    });
+
+    const uiStore = useUIStore();
+    const settingsStore = useSettingsStore();
+    const ecoStore = useEcoStore();
+    uiStore.activeTab = 'settings';
+    settingsStore.ecoMode = 'always';
+
+    expect(settingsStore.ecoMode).toBe('always');
+    expect(ecoStore.currentEcoState).toBe('idle');
+    expect(ecoStore.isEcoActive).toBe(true);
+    expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+
+    let activeTier: 512 | 1024 | 2048 = 1024;
+    let gateCount = 0;
+    let isolationActive = false;
+    let currentMode: 'production' | 'neutral-combined' | 'neutral-direct-only' | 'pmrem-only' = 'production';
+    let currentGrayscale = false;
+    const observedEcoStates: Array<{ ecoState: string; isEcoActive: boolean; overrideActive: boolean; ecoMode: string }> = [];
+
+    const unregBridge = registerReactorGpuAuditBridge({
+      vendor: caps.vendor, renderer: caps.rendererName, powerPreference: 'high-performance', capabilities: caps,
+      getEffectiveConfig: () => qm.getEffectiveConfig(), getEffectiveRenderScale: () => qm.getEffectiveConfig().renderScale,
+      getPixelRatio: () => 1, getAdaptiveOverrides: () => qm.getAdaptiveOverrides(),
+      getRuntimeDimensions: () => ({ drawingBufferWidth: 1920, drawingBufferHeight: 1080, canvasWidth: 1920, canvasHeight: 1080, bloomTargetWidth: 960, bloomTargetHeight: 540 }),
+      getWebglState: () => 'available',
+      getInfo: () => ({ calls: 30, triangles: 12000, points: 200, lines: 0, frame: 50, geometries: 15, textures: 12 }),
+    });
+
+    const unregPort = registerReactorValidationCapturePort({
+      acquireValidationRenderGate: () => {
+        gateCount++;
+        observedEcoStates.push({
+          ecoState: ecoStore.currentEcoState,
+          isEcoActive: ecoStore.isEcoActive,
+          overrideActive: ecoStore.isDiagnosticEcoOverrideActive,
+          ecoMode: settingsStore.ecoMode,
+        });
+        return () => { gateCount = Math.max(0, gateCount - 1); };
+      },
+      isValidationRenderGateActive: () => gateCount > 0,
+      acquireQualityWatcherSuppression: () => () => {},
+      isQualityWatcherSuppressed: () => false,
+      setTransientDiagnosticConfig: (cfg) => {
+        if (cfg) {
+          observedEcoStates.push({
+            ecoState: ecoStore.currentEcoState,
+            isEcoActive: ecoStore.isEcoActive,
+            overrideActive: ecoStore.isDiagnosticEcoOverrideActive,
+            ecoMode: settingsStore.ecoMode,
+          });
+        }
+        qm.setTransientDiagnosticConfig(cfg);
+        if (cfg) activeTier = cfg.textureResolution <= 512 ? 512 : cfg.textureResolution <= 1024 ? 1024 : 2048;
+      },
+      getTransientDiagnosticConfig: () => qm.getTransientDiagnosticConfig(),
+      getQualityManagerSnapshot: () => qm.getQualityManagerSnapshot(),
+      restoreQualityManagerSnapshot: (snap) => qm.restoreQualityManagerSnapshot(snap),
+      getEffectiveGraphicsConfig: () => qm.getEffectiveConfig(),
+      getGpuCapabilities: () => caps,
+      getAntialiasingState: () => {
+        const eff = qm.getEffectiveConfig();
+        const texType = eff.colorBufferPrecision === 'halfFloat' ? THREE.HalfFloatType : THREE.UnsignedByteType;
+        return { renderTarget1Samples: eff.msaaSamples, renderTarget2Samples: eff.msaaSamples, renderTarget1TextureType: texType, renderTarget2TextureType: texType, fxaaPassEnabled: eff.fxaaEnabled };
+      },
+      getActivePbrTier: () => activeTier,
+      getExpectedPbrTier: (res) => (res <= 512 ? 512 : res <= 1024 ? 1024 : 2048),
+      enterValidationSession: () => {
+        isolationActive = true; currentMode = 'production'; currentGrayscale = false;
+        return { activeView: 'default', bloomOverride: null, neutralStudioEnabled: false, swatchesVisible: false, diagnosticMode: 'production', grayscaleEnabled: false };
+      },
+      applyValidationStageMode: (mode, grayscale) => { currentMode = mode; currentGrayscale = grayscale; },
+      captureValidationSnapshot: () => ({
+        ok: true, screenshotDataUrl: VALID_1X1_PNG_DATA_URI, failureReason: null, diagnosticMode: currentMode, grayscaleEnabled: currentGrayscale,
+        bloomPassEnabled: currentMode === 'production', bloomPassStrength: currentMode === 'production' ? 0.5 : 0,
+        canvasInfo: { cssWidth: 1920, cssHeight: 1080, drawingBufferWidth: 1920, drawingBufferHeight: 1080, windowDpr: 1, rendererPixelRatio: 1, effectiveDpr: 1, effectiveRenderScale: 1 },
+        sceneStats: {
+          rendererRender: { sceneCalls: 30, sceneTriangles: 12000, scenePoints: 200, sceneLines: 0, composerTotalCalls: 36, composerTotalTriangles: 12012 },
+          totalMeshes: 24, instancedMeshes: 2, totalInstances: 32, pointLights: 4,
+          lights: {
+            directionalTotal: 2, directionalActive: currentMode === 'pmrem-only' ? 0 : 2,
+            hemisphereTotal: 1, hemisphereActive: currentMode === 'pmrem-only' ? 0 : 1,
+            spotTotal: 2, spotActive: currentMode === 'pmrem-only' ? 0 : 2,
+            pointTotal: 4, pointActive: currentMode === 'production' ? 4 : 0,
+            rectAreaTotal: 0, rectAreaActive: 0,
+          },
+          rendererMemory: { geometries: 15, textures: 12 },
+          textureStats: { activeTier, cachedTiers: [512, 1024, 2048], hybridAssetsUsed: true },
+          hasSceneEnvironment: currentMode !== 'neutral-direct-only',
+          pbrAudit: createRealPbrEntries(),
+        },
+      }),
+      exitValidationSession: () => { isolationActive = false; return { ok: true, errors: [] }; },
+      isValidationIsolationActive: () => isolationActive,
+      isLazyIsolationHelperAllocated: () => false,
+    });
+
+    const framePump = setInterval(() => {
+      recordReactorCompletedFrame();
+      recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 2.0, drawCalls: 30, particleCount: 500 });
+    }, 4);
+
+    try {
+      // 1. Normal completion
+      const report = await runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1, presetStabilizationMs: 2, presetMeasurementMs: 5, lightingSettleFrames: 1,
+      });
+      expect(report?.runState).toBe('completed');
+      expect(report?.restorationStatus).toBe('PASS');
+      expect(observedEcoStates.length).toBeGreaterThan(0);
+      expect(observedEcoStates.every((s) => s.ecoState === 'active' && !s.isEcoActive && s.overrideActive && s.ecoMode === 'always')).toBe(true);
+      expect(settingsStore.ecoMode).toBe('always');
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(ecoStore.currentEcoState).toBe('idle');
+      expect(ecoStore.isEcoActive).toBe(true);
+
+      // 2. Mid-run cancellation
+      observedEcoStates.length = 0;
+      const cancelPromise = runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1, presetStabilizationMs: 500, presetMeasurementMs: 1000,
+      });
+      setTimeout(() => cancelUnifiedGpuDiagnostics(), 20);
+      const cancelled = await cancelPromise;
+      expect(cancelled?.runState).toBe('cancelled');
+      expect(cancelled?.restorationStatus).toBe('PASS');
+      expect(observedEcoStates.length).toBeGreaterThan(0);
+      expect(observedEcoStates.every((s) => s.ecoState === 'active' && !s.isEcoActive && s.overrideActive && s.ecoMode === 'always')).toBe(true);
+      expect(settingsStore.ecoMode).toBe('always');
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(ecoStore.currentEcoState).toBe('idle');
+      expect(ecoStore.isEcoActive).toBe(true);
+    } finally {
+      clearInterval(framePump);
+      unregBridge();
+      unregPort();
     }
   });
 });

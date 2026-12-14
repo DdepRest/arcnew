@@ -295,29 +295,22 @@ export function executeTransactionalRestorationR1ToR8(
 
   // R7 — Independent resource releases
   const r7Errs: string[] = [];
-  try { const fn = ctx.getReleaseShowcasePauseToken(); ctx.clearReleaseShowcasePauseToken(); fn?.(); }
-  catch (e: any) { r7Errs.push(`R7 (Showcase pause token): ${String(e?.message || e)}`); }
-
-  try { const fn = ctx.getReleaseValidationGate(); ctx.clearReleaseValidationGate(); fn?.(); }
-  catch (e: any) { r7Errs.push(`R7 (Validation render gate): ${String(e?.message || e)}`); }
-
-  try { const fn = ctx.getActiveRawListenerCleanup(); ctx.clearActiveRawListenerCleanup(); fn?.(); }
-  catch (e: any) { r7Errs.push(`R7 (Raw listener cleanup): ${String(e?.message || e)}`); }
-
-  try { releaseDiagnosticExecutionLock('unified-gpu-diag'); }
-  catch (e: any) { r7Errs.push(`R7 (Execution lock): ${String(e?.message || e)}`); }
+  try { const fn = ctx.getReleaseShowcasePauseToken(); ctx.clearReleaseShowcasePauseToken(); fn?.(); } catch (e: any) { r7Errs.push(`R7 (Showcase pause token): ${String(e?.message || e)}`); }
+  try { const fn = ctx.getReleaseValidationGate(); ctx.clearReleaseValidationGate(); fn?.(); } catch (e: any) { r7Errs.push(`R7 (Validation render gate): ${String(e?.message || e)}`); }
+  try { const fn = ctx.getReleaseEcoOverride(); ctx.clearReleaseEcoOverride(); fn?.(); } catch (e: any) { r7Errs.push(`R7 (Eco diagnostic override): ${String(e?.message || e)}`); }
+  try { const fn = ctx.getActiveRawListenerCleanup(); ctx.clearActiveRawListenerCleanup(); fn?.(); } catch (e: any) { r7Errs.push(`R7 (Raw listener cleanup): ${String(e?.message || e)}`); }
+  try { releaseDiagnosticExecutionLock('unified-gpu-diag'); } catch (e: any) { r7Errs.push(`R7 (Execution lock): ${String(e?.message || e)}`); }
 
   if (capturePort && capturePort.isValidationRenderGateActive()) r7Errs.push('R7: Рендер-шлюз валидации остался активным');
   if (getDiagnosticLockOwner() === 'unified-gpu-diag') r7Errs.push('R7: Блокировка выполнения unified-gpu-diag не освобождена');
-  if (snapshot && settingsStore.isShowcasePaused !== snapshot.isShowcasePaused) {
-    r7Errs.push('R7: Состояние паузы Showcase не вернулось к исходному');
-  }
+  if (snapshot && settingsStore.isShowcasePaused !== snapshot.isShowcasePaused) r7Errs.push('R7: Состояние паузы Showcase не вернулось к исходному');
+  if (snapshot && ctx.ecoStore.isDiagnosticEcoOverrideActive !== snapshot.ecoOverrideActiveAtStart) r7Errs.push('R7: Диагностический override Eco-режима не освобождён');
 
   pushStep(
     'R7',
-    'Независимое освобождение токена паузы, рендер-шлюза, слушателей и блокировки',
+    'Независимое освобождение токенов паузы, Eco-override, рендер-шлюза, слушателей и блокировки',
     r7Errs.length === 0 ? 'PASS' : 'FAIL',
-    r7Errs.length === 0 ? 'Все 4 диагностических ресурса освобождены идемпотентно' : r7Errs.join('; '),
+    r7Errs.length === 0 ? 'Все 5 диагностических ресурсов освобождены идемпотентно' : r7Errs.join('; '),
     r7Errs
   );
 
@@ -362,6 +355,9 @@ export function executeTransactionalRestorationR1ToR8(
       }
       if (uiStore.activeTab !== snapshot.uiActiveTab || getActiveBottleneckStage() !== snapshot.activeBottleneckStage) {
         r8Errs.push('R8: Обнаружена мутация activeTab или Bottleneck stage');
+      }
+      if (ctx.ecoStore.isDiagnosticEcoOverrideActive !== snapshot.ecoOverrideActiveAtStart) {
+        r8Errs.push('R8: Диагностический override Eco-режима остался активным');
       }
       if (capturePort) {
         const liveQm = capturePort.getQualityManagerSnapshot();

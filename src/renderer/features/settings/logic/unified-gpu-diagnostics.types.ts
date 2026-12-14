@@ -45,6 +45,7 @@ export interface UserDiagnosticStateSnapshot {
   baselinePendingFrameWaiterCount: number;
   uiActiveTab: TabName;
   activeBottleneckStage: DiagnosticStageMode;
+  ecoOverrideActiveAtStart: boolean;
 }
 
 export interface UnifiedDiagnosticProgressState {
@@ -92,6 +93,7 @@ export interface TransactionalRestorationContext {
   gpuBridge: ReactorGpuAuditBridge | null;
   settingsStore: RestorationSettingsStorePort;
   uiStore: RestorationUiStorePort;
+  ecoStore: { isDiagnosticEcoOverrideActive: boolean };
   getActiveRawListenerCleanup: () => (() => void) | null;
   clearActiveRawListenerCleanup: () => void;
   getActiveValidationSnapshot: () => Stage1ManualOverrideSnapshot | null;
@@ -100,6 +102,8 @@ export interface TransactionalRestorationContext {
   clearReleaseShowcasePauseToken: () => void;
   getReleaseValidationGate: () => (() => void) | null;
   clearReleaseValidationGate: () => void;
+  getReleaseEcoOverride: () => (() => void) | null;
+  clearReleaseEcoOverride: () => void;
   warnings: string[];
 }
 

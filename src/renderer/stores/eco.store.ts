@@ -11,11 +11,15 @@ export const useEcoStore = defineStore('eco', () => {
 
   const settingsStore = useSettingsStore();
 
+  const diagnosticEcoOverrideCount = ref(0);
+  const isDiagnosticEcoOverrideActive = computed(() => diagnosticEcoOverrideCount.value > 0);
+
   const isEcoEnabled = computed(() => {
     return settingsStore.ecoMode !== 'off';
   });
 
   const currentEcoState = computed<EcoState>(() => {
+    if (diagnosticEcoOverrideCount.value > 0 && ecoState.value !== 'hidden') return 'active';
     if (settingsStore.ecoMode === 'always') return 'idle';
     if (!isEcoEnabled.value) return 'active';
     return ecoState.value;
@@ -78,6 +82,19 @@ export const useEcoStore = defineStore('eco', () => {
     }
   }
 
+  function acquireDiagnosticEcoOverride(reason = 'diagnostic'): () => void {
+    diagnosticEcoOverrideCount.value += 1;
+    lastActiveTime.value = Date.now();
+    lastChangeReason.value = `diagnostic_override:${reason}`;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      diagnosticEcoOverrideCount.value = Math.max(0, diagnosticEcoOverrideCount.value - 1);
+      lastChangeReason.value = `diagnostic_override_released:${reason}`;
+    };
+  }
+
   function setHidden(hidden: boolean, source = 'visibilitychange') {
     if (hidden) {
       if (activeDebounceTimer) {
@@ -113,8 +130,9 @@ export const useEcoStore = defineStore('eco', () => {
 
   watch(currentEcoState, (newState, oldState) => {
     if (newState === oldState) return;
-    if ((window as any).api && (window as any).api.setEcoState) {
-      (window as any).api.setEcoState(newState, lastChangeReason.value);
+    const api = typeof window !== 'undefined' ? (window as any).api : null;
+    if (api && api.setEcoState) {
+      api.setEcoState(newState, lastChangeReason.value);
     }
   }, { immediate: true });
 
@@ -229,6 +247,8 @@ export const useEcoStore = defineStore('eco', () => {
     isHidden,
     isWindowFocused,
     isThrottled,
+    isDiagnosticEcoOverrideActive,
+    acquireDiagnosticEcoOverride,
     reportActivity,
     setHidden,
     setEcoState,
