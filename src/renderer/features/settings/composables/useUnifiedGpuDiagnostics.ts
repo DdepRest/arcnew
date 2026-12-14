@@ -1,6 +1,7 @@
 import { ref, readonly } from 'vue';
 import { useUIStore } from '../../../stores/ui.store';
 import { useSystemStore } from '../../../stores/system.store';
+import { useEcoStore } from '../../../stores/eco.store';
 import { useSettingsStore, cloneAdaptiveRuntimeState } from '../stores/settings.store';
 import { cloneGraphicsConfig } from '../logic/graphics-presets';
 import {
@@ -189,6 +190,8 @@ export async function runUnifiedGpuDiagnostics(
       setPhase('phase-1-preflight', 'FAIL', performance.now() - p1Start,
         'Порт валидации Реактора или WebGL2 контекст недоступен.', 'WebGL2 / ValidationPort недоступен');
     } else {
+      if (uiStore.activeTab !== 'core') uiStore.activeTab = 'core';
+      if (typeof window !== 'undefined') { try { useEcoStore().reportActivity(true, 'unified-gpu-diag'); } catch {} }
       releaseValidationGate = capturePort.acquireValidationRenderGate();
       const f0 = getReactorCompletedFrameCount();
       await waitForCompletedReactorFrames(2, { timeoutMs: frameTimeoutMs, signal });
@@ -350,6 +353,7 @@ export async function runUnifiedGpuDiagnostics(
       if (activeValidationSnapshot && capturePort) { const snap = activeValidationSnapshot; activeValidationSnapshot = null; try { capturePort.exitValidationSession(snap); } catch {} }
       if (releaseValidationGate) { const fn = releaseValidationGate; releaseValidationGate = null; try { fn(); } catch {} }
       if (releaseShowcasePauseToken) { const fn = releaseShowcasePauseToken; releaseShowcasePauseToken = null; try { fn(); } catch {} }
+      if (snapshot && uiStore && uiStore.activeTab !== snapshot.uiActiveTab) { try { uiStore.activeTab = snapshot.uiActiveTab; } catch {} }
       if (!r7Reached && getDiagnosticLockOwner() === 'unified-gpu-diag') {
         releaseDiagnosticExecutionLock('unified-gpu-diag');
       }

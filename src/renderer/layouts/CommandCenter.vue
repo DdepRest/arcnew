@@ -118,6 +118,12 @@
     <!-- Unified System Widgets Overlay -->
     <WidgetsLayer :isCanvasActive="isCanvasActive" />
 
+    <!-- Active GPU Validation Progress Overlay (shown when Settings closes to load Reactor) -->
+    <UnifiedGpuDiagBanner
+      :isCanvasActive="isCanvasActive"
+      :tabBarPosition="settingsStore.tabBarPosition"
+    />
+
     <!-- Spotlight Search Overlay -->
     <SpotlightSearch />
 
@@ -170,6 +176,7 @@ import SpotlightSearch from '../components/ui/SpotlightSearch.vue';
 import AwakeningOverlay from './components/AwakeningOverlay.vue';
 import HolographicProjectionPanel from './components/HolographicProjectionPanel.vue';
 import NeuralLyricsOverlay from './components/NeuralLyricsOverlay.vue';
+import UnifiedGpuDiagBanner from './components/UnifiedGpuDiagBanner.vue';
 import WidgetsLayer from '../components/widgets/WidgetsLayer.vue';
 
 import { useCommandCenter } from './composables/useCommandCenter';

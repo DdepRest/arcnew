@@ -1,4 +1,5 @@
 import {
+  prepareValidatedHtmlReportExport,
   renderUnifiedGpuDiagnosticHtmlReport,
   sanitizeDiagnosticText,
   sanitizeReportFilename,
@@ -332,29 +333,42 @@ export async function exportUnifiedGpuDiagnosticsHtmlReport(
   const defaultFilename = buildDefaultUnifiedReportFilename(report.generatedAtIso);
   const api = typeof window !== 'undefined' ? (window as any).api : null;
 
-  if (!api || typeof api.exportDiagnostics !== 'function') {
+  if (api && typeof api.exportDiagnostics === 'function') {
+    const res = await api.exportDiagnostics({ format: 'html', reportData: report, defaultFilename });
     return {
-      success: false,
+      success: Boolean(res?.success),
       exportedFormat: 'html',
-      error: 'Экспорт HTML-отчёта недоступен: отсутствует Main-process IPC (window.api.exportDiagnostics).',
+      canceled: Boolean(res?.canceled),
+      filePath: typeof res?.filePath === 'string' ? res.filePath : typeof res?.path === 'string' ? res.path : undefined,
+      error: typeof res?.error === 'string' ? res.error : undefined,
     };
   }
 
-  const res = await api.exportDiagnostics({
-    format: 'html',
-    reportData: report,
-    defaultFilename,
-  });
-  return {
-    success: Boolean(res?.success),
-    exportedFormat: 'html',
-    canceled: Boolean(res?.canceled),
-    filePath:
-      typeof res?.filePath === 'string'
-        ? res.filePath
-        : typeof res?.path === 'string'
-          ? res.path
-          : undefined,
-    error: typeof res?.error === 'string' ? res.error : undefined,
-  };
+  const prepared = prepareValidatedHtmlReportExport({ format: 'html', reportData: report, defaultFilename });
+  if (prepared.valid === false) return { success: false, exportedFormat: 'html', error: prepared.error };
+
+  const canDownloadInBrowser =
+    typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function';
+  if (!canDownloadInBrowser) {
+    return {
+      success: false,
+      exportedFormat: 'html',
+      error: 'Экспорт HTML-отчёта недоступен: отсутствует Main-process IPC (window.api.exportDiagnostics) и браузерный Blob API.',
+    };
+  }
+
+  const blobUrl = URL.createObjectURL(new Blob([prepared.html], { type: 'text/html;charset=utf-8' }));
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = blobUrl;
+    anchor.download = prepared.safeFilename;
+    anchor.rel = 'noopener';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch {} }, 1000);
+  }
+  return { success: true, exportedFormat: 'html', canceled: false, filePath: prepared.safeFilename };
 }

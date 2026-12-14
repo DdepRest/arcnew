@@ -264,14 +264,17 @@ export function executeTransactionalRestorationR1ToR8(
     try { releaseR5Suppression?.(); } catch {}
   }
 
-  // R6 — Read-only UI integrity verification
+  // R6 — Restore UI activeTab (switched to 'core' for unobstructed Reactor load) and verify Bottleneck stage
   try {
     const r6Errs: string[] = [];
+    if (snapshot && uiStore.activeTab !== snapshot.uiActiveTab) {
+      uiStore.activeTab = snapshot.uiActiveTab;
+    }
     const currentTab = uiStore.activeTab;
     const currentBottleneckStage = getActiveBottleneckStage();
     if (snapshot) {
       if (currentTab !== snapshot.uiActiveTab) {
-        r6Errs.push(`R6: Несанкционированное изменение uiStore.activeTab (${snapshot.uiActiveTab} -> ${currentTab})`);
+        r6Errs.push(`R6: Не удалось восстановить uiStore.activeTab (${snapshot.uiActiveTab} -> ${currentTab})`);
       }
       if (currentBottleneckStage !== snapshot.activeBottleneckStage) {
         r6Errs.push(`R6: Несанкционированное изменение стадии Bottleneck (${String(snapshot.activeBottleneckStage)} -> ${String(currentBottleneckStage)})`);
@@ -280,14 +283,14 @@ export function executeTransactionalRestorationR1ToR8(
     const r6Ok = r6Errs.length === 0;
     pushStep(
       'R6',
-      'Read-only проверка неизменности вкладки UI и стадии Bottleneck',
+      'Восстановление вкладки UI и проверка стадии Bottleneck',
       r6Ok ? 'PASS' : 'FAIL',
       r6Ok ? `Вкладка: ${currentTab}, стадия: ${String(currentBottleneckStage)}` : r6Errs.join('; '),
       r6Errs
     );
   } catch (e: any) {
     const msg = String(e?.message || e);
-    pushStep('R6', 'Read-only проверка неизменности вкладки UI и стадии Bottleneck', 'FAIL', msg, [msg]);
+    pushStep('R6', 'Восстановление вкладки UI и проверка стадии Bottleneck', 'FAIL', msg, [msg]);
   }
 
   // R7 — Independent resource releases

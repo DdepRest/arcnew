@@ -393,12 +393,36 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
     expect(html).toContain('Версия A.R.C.: <code>unavailable</code>');
     expect(html).toContain('ОС: <code>unavailable / unavailable (unavailable)</code>');
 
-    // Renderer export without Main IPC fails cleanly without Blob/anchor fallback
+    // Renderer export without Main IPC uses validated browser Blob download when DOM APIs exist,
+    // and fails cleanly when neither Main IPC nor DOM Blob APIs are available
     vi.stubGlobal('window', { api: undefined });
+    const clickSpy = vi.fn();
+    const removeSpy = vi.fn();
+    const appendSpy = vi.fn();
+    const createObjectUrlSpy = vi.fn(() => 'blob:mock-report');
+    const revokeObjectUrlSpy = vi.fn();
+    const createdAnchor: any = { href: '', download: '', rel: '', style: {}, click: clickSpy, remove: removeSpy };
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => createdAnchor),
+      body: { appendChild: appendSpy },
+    });
+    vi.stubGlobal('URL', { createObjectURL: createObjectUrlSpy, revokeObjectURL: revokeObjectUrlSpy });
     try {
-      const expRes = await exportUnifiedGpuDiagnosticsHtmlReport(valid);
-      expect(expRes.success).toBe(false);
-      expect(expRes.error).toContain('window.api.exportDiagnostics');
+      const browserRes = await exportUnifiedGpuDiagnosticsHtmlReport(valid);
+      expect(browserRes.success).toBe(true);
+      expect(browserRes.exportedFormat).toBe('html');
+      expect(browserRes.filePath).toMatch(/^arc-gpu-validation-report-.*\.html$/);
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+
+      const invalidRes = await exportUnifiedGpuDiagnosticsHtmlReport({ ...valid, phases: [] } as any);
+      expect(invalidRes.success).toBe(false);
+
+      vi.stubGlobal('document', undefined);
+      const headlessRes = await exportUnifiedGpuDiagnosticsHtmlReport(valid);
+      expect(headlessRes.success).toBe(false);
+      expect(headlessRes.error).toContain('window.api.exportDiagnostics');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -433,6 +457,7 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
     let currentMode: 'production' | 'neutral-combined' | 'neutral-direct-only' | 'pmrem-only' = 'production';
     let simulateDriftOnStage2 = true;
     let runtimeScale = 1.0;
+    const tabsObservedDuringRun: string[] = [];
 
     const unregBridge = registerReactorGpuAuditBridge({
       vendor: caps.vendor,
@@ -458,6 +483,7 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
     const unregPort = registerReactorValidationCapturePort({
       acquireValidationRenderGate: () => {
         gateCount++;
+        tabsObservedDuringRun.push(uiStore.activeTab);
         return () => {
           gateCount = Math.max(0, gateCount - 1);
         };
@@ -466,6 +492,7 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       acquireQualityWatcherSuppression: () => () => {},
       isQualityWatcherSuppressed: () => false,
       setTransientDiagnosticConfig: (cfg) => {
+        if (cfg) tabsObservedDuringRun.push(uiStore.activeTab);
         qm.setTransientDiagnosticConfig(cfg);
         if (cfg) activeTier = cfg.textureResolution <= 512 ? 512 : cfg.textureResolution <= 1024 ? 1024 : 2048;
       },
@@ -579,10 +606,13 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(report?.lightingStages[4].status).toBe('SKIPPED');
       expect(report?.overallStatus).toBe('FAIL');
       expect(report?.restorationStatus).toBe('PASS');
+      expect(tabsObservedDuringRun.length).toBeGreaterThan(0);
+      expect(tabsObservedDuringRun.every((t) => t === 'core')).toBe(true);
       expect(uiStore.activeTab).toBe('settings');
       expect(getActiveBottleneckStage()).toBe(3);
 
       // Now test cooperative cancellation mid-run
+      tabsObservedDuringRun.length = 0;
       simulateDriftOnStage2 = false;
       const cancelPromise = runUnifiedGpuDiagnostics({
         presetPostPbrFrames: 1,
@@ -594,6 +624,8 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(cancelledReport?.runState).toBe('cancelled');
       expect(cancelledReport?.restorationStatus).toBe('PASS');
       expect(cancelledReport?.overallStatus).toBe('WARN');
+      expect(tabsObservedDuringRun.every((t) => t === 'core')).toBe(true);
+      expect(uiStore.activeTab).toBe('settings');
       expect(getDiagnosticLockOwner()).toBeNull();
     } finally {
       clearInterval(framePump);
