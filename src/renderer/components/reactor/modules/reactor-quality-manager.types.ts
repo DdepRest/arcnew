@@ -1,6 +1,10 @@
-import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
+import type {
+  GraphicsConfig,
+  GraphicsPmremQuality,
+} from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import type { ReactorTextureRegistry } from './reactor-texture-registry';
+import type { PmremApplyReport } from './reactor-environment';
 import type { GpuTimingMode } from './reactor-runtime-profiler';
 import type { IntentionalThrottleReason } from './reactor-frame-scheduler';
 import type { BottleneckClass } from './reactor-bottleneck-classifier';
@@ -57,6 +61,10 @@ export interface QualityManagerStateSnapshot {
   remainingCooldownMs: number;
 }
 
+export type BenchmarkExitInstruction =
+  | { kind: 'restore_snapshot'; snapshot: QualityManagerStateSnapshot }
+  | { kind: 'apply_user_state'; baseConfig: GraphicsConfig; showcaseActive: boolean };
+
 export interface GraphicsQualityManager {
   readonly capabilities: GpuCapabilities;
   readonly textureRegistry: ReactorTextureRegistry;
@@ -64,6 +72,14 @@ export interface GraphicsQualityManager {
   setShowcaseOverride: (active: boolean) => void;
   setTransientDiagnosticConfig: (config: GraphicsConfig | null) => void;
   getTransientDiagnosticConfig: () => GraphicsConfig | null;
+  setBenchmarkBaseConfig: (rawConfig: GraphicsConfig, options?: { adaptiveWarmupMs?: number }) => void;
+  isBenchmarkModeActive: () => boolean;
+  resetBenchmarkAdaptiveLadder: (warmupMs?: number) => void;
+  exitBenchmarkMode: (instruction: BenchmarkExitInstruction) => void;
+  getEnvironmentQuality: () => GraphicsPmremQuality | null;
+  isEnvironmentQualityCached: (quality: GraphicsPmremQuality) => boolean;
+  isEnvironmentTextureBound: () => boolean;
+  getLastPmremApplyReport: () => PmremApplyReport | null;
   getQualityManagerSnapshot: () => QualityManagerStateSnapshot;
   restoreQualityManagerSnapshot: (snapshot: QualityManagerStateSnapshot) => void;
   setAdaptiveOverrides: (overrides: AdaptiveRuntimeOverrides) => void;

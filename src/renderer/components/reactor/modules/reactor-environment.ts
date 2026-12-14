@@ -1,9 +1,22 @@
 import * as THREE from 'three';
 import type { GraphicsPmremQuality } from '../../../features/settings/logic/graphics-presets';
 
+export interface PmremApplyReport {
+  applySeq: number;
+  quality: GraphicsPmremQuality;
+  cacheHit: boolean;
+  rebound: boolean;
+  applyMs: number;
+  generationMs: number;
+  appliedAtMs: number;
+}
+
 export interface ReactorStudioEnvironment {
   applyQuality: (quality: GraphicsPmremQuality) => THREE.Texture;
   getCurrentTexture: () => THREE.Texture | null;
+  getCurrentQuality?: () => GraphicsPmremQuality | null;
+  isQualityCached?: (quality: GraphicsPmremQuality) => boolean;
+  getLastApplyReport?: () => PmremApplyReport | null;
   dispose: () => void;
 }
 
@@ -91,8 +104,11 @@ export function createReactorStudioEnvironment(
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   pmremGenerator.compileEquirectangularShader();
 
+  const getNowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const targetCache = new Map<GraphicsPmremQuality, THREE.WebGLRenderTarget>();
   let currentQuality: GraphicsPmremQuality | null = null;
+  let applySeq = 0;
+  let lastApplyReport: PmremApplyReport | null = null;
   let disposed = false;
 
   const sigmaByQuality: Record<GraphicsPmremQuality, number> = {
@@ -102,18 +118,37 @@ export function createReactorStudioEnvironment(
   };
 
   const applyQuality = (quality: GraphicsPmremQuality): THREE.Texture => {
+    const t0 = getNowMs();
     let rt = targetCache.get(quality);
+    const cacheHit = Boolean(rt);
+    let generationMs = 0;
+
     if (!rt) {
+      const genStart = getNowMs();
       const studioScene = buildStudioSoftboxScene(quality);
       rt = pmremGenerator.fromScene(studioScene, sigmaByQuality[quality]);
       disposeEnvScene(studioScene);
       targetCache.set(quality, rt);
+      generationMs = Math.max(0, getNowMs() - genStart);
     }
-    if (currentQuality === quality && scene.environment === rt.texture) {
-      return rt.texture;
+
+    const alreadyBound = currentQuality === quality && scene.environment === rt.texture;
+    if (!alreadyBound) {
+      currentQuality = quality;
+      scene.environment = rt.texture;
     }
-    currentQuality = quality;
-    scene.environment = rt.texture;
+
+    const appliedAtMs = getNowMs();
+    applySeq += 1;
+    lastApplyReport = {
+      applySeq,
+      quality,
+      cacheHit,
+      rebound: !alreadyBound,
+      applyMs: Math.max(0, appliedAtMs - t0),
+      generationMs,
+      appliedAtMs,
+    };
     return rt.texture;
   };
 
@@ -121,6 +156,13 @@ export function createReactorStudioEnvironment(
     if (!currentQuality) return null;
     return targetCache.get(currentQuality)?.texture ?? null;
   };
+
+  const getCurrentQuality = (): GraphicsPmremQuality | null => currentQuality;
+
+  const isQualityCached = (quality: GraphicsPmremQuality): boolean => targetCache.has(quality);
+
+  const getLastApplyReport = (): PmremApplyReport | null =>
+    lastApplyReport ? { ...lastApplyReport } : null;
 
   const dispose = () => {
     if (disposed) return;
@@ -138,6 +180,9 @@ export function createReactorStudioEnvironment(
   return {
     applyQuality,
     getCurrentTexture,
+    getCurrentQuality,
+    isQualityCached,
+    getLastApplyReport,
     dispose,
   };
 }

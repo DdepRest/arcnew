@@ -22,6 +22,7 @@ import {
   resolveEffectiveFxaa,
   resolveGtaoPassSettings,
 } from './reactor-postfx-shaders';
+import { resolveComposerPassLabels } from './reactor-runtime-profiler-metrics';
 
 export interface ReactorPostFxAntialiasingState {
   renderTarget1Samples: number; renderTarget2Samples: number;
@@ -48,6 +49,7 @@ export interface ReactorPostFX {
   getEffectiveDpr: () => number; getEffectiveRenderScale: () => number;
   getAntialiasingState?: () => ReactorPostFxAntialiasingState;
   getMemoryTargetInfo?: () => ReactorPostFxMemoryInfo;
+  getEnabledPassLabels?: () => string[];
   dispose: () => void;
 }
 
@@ -383,6 +385,10 @@ export function createReactorPostFX(
       bloomEnabled: Boolean(bloomPass.enabled), bloomWidth: lastBloomW, bloomHeight: lastBloomH,
       bokehAllocated: bokehPass !== null,
     }),
+    getEnabledPassLabels: () => {
+      const passes = composer.passes || [];
+      return resolveComposerPassLabels(passes).filter((_, i) => Boolean(passes[i]?.enabled));
+    },
     dispose,
   };
 }

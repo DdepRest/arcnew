@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 
 export type PbrTextureTier = 256 | 512 | 1024 | 2048;
+export type TextureTierReadyStatus = 'ready' | 'timeout' | 'aborted' | 'superseded' | 'disposed';
+export interface TextureTierReadyResult { status: TextureTierReadyStatus; appliedTier: PbrTextureTier | null; waitedMs: number; }
 
 export interface PbrChannelSet {
   albedo: THREE.CanvasTexture;
@@ -546,13 +548,11 @@ function disposeChannelSet(set: PbrChannelSet): void {
 }
 
 function disposeBundle(bundle: ReactorPbrTextureBundle): void {
-  disposeChannelSet(bundle.anodized);
+  for (const set of [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper]) {
+    disposeChannelSet(set);
+  }
   try { bundle.gunmetalRoughness.dispose(); } catch {}
   try { bundle.heatTintedRoughness.dispose(); } catch {}
-  disposeChannelSet(bundle.brushedTitanium);
-  disposeChannelSet(bundle.carbon);
-  disposeChannelSet(bundle.ceramic);
-  disposeChannelSet(bundle.copper);
 }
 
 function scheduleChunk(fn: () => void): number {
@@ -569,8 +569,11 @@ function scheduleChunk(fn: () => void): number {
 export class ReactorTextureRegistry {
   private cache = new Map<PbrTextureTier, ReactorPbrTextureBundle>();
   private activeTier: PbrTextureTier = 256;
+  private appliedTier: PbrTextureTier | null = null;
+  private pendingTier: PbrTextureTier | null = null;
   private generationToken = 0;
   private disposed = false;
+  private readyWaiters = new Set<{ tier: PbrTextureTier; tokenAtStart: number; settle: (status: TextureTierReadyStatus) => void }>();
 
   public mapRequestedResolutionToTier(requested: number): PbrTextureTier {
     if (requested >= 2048) return 2048;
@@ -606,7 +609,14 @@ export class ReactorTextureRegistry {
     };
     this.cache.set(256, bundle);
     this.activeTier = 256;
+    this.appliedTier = 256;
     return bundle;
+  }
+
+  private settleWaiters(status: TextureTierReadyStatus, match: (w: { tier: PbrTextureTier; tokenAtStart: number }) => boolean): void {
+    for (const waiter of Array.from(this.readyWaiters)) {
+      if (match(waiter)) waiter.settle(status);
+    }
   }
 
   /**
@@ -621,15 +631,20 @@ export class ReactorTextureRegistry {
   ): void {
     if (this.disposed) return;
     const token = ++this.generationToken;
+    this.settleWaiters('superseded', (w) => w.tokenAtStart < token);
 
     const cached = this.cache.get(tier);
     if (cached) {
       this.activeTier = tier;
+      this.pendingTier = null;
       this.updateFiltering(anisotropy, trilinear);
       onReady(cached);
+      this.appliedTier = tier;
+      this.settleWaiters('ready', (w) => w.tier === tier);
       return;
     }
 
+    this.pendingTier = tier;
     const secondarySize = Math.min(tier, 1024);
 
     Promise.all([loadLocalDataPng('anodized'), loadLocalDataPng('carbon')]).then(
@@ -656,13 +671,11 @@ export class ReactorTextureRegistry {
         let stepIdx = 0;
         const runNext = () => {
           if (this.disposed || token !== this.generationToken) {
-            if (partial.anodized) disposeChannelSet(partial.anodized);
+            for (const set of [partial.anodized, partial.brushedTitanium, partial.carbon, partial.ceramic, partial.copper]) {
+              if (set) disposeChannelSet(set);
+            }
             try { partial.gunmetalRoughness?.dispose(); } catch {}
             try { partial.heatTintedRoughness?.dispose(); } catch {}
-            if (partial.brushedTitanium) disposeChannelSet(partial.brushedTitanium);
-            if (partial.carbon) disposeChannelSet(partial.carbon);
-            if (partial.ceramic) disposeChannelSet(partial.ceramic);
-            if (partial.copper) disposeChannelSet(partial.copper);
             return;
           }
 
@@ -675,7 +688,10 @@ export class ReactorTextureRegistry {
           const fullBundle = partial as ReactorPbrTextureBundle;
           this.cache.set(tier, fullBundle);
           this.activeTier = tier;
+          this.pendingTier = null;
           onReady(fullBundle);
+          this.appliedTier = tier;
+          this.settleWaiters('ready', (w) => w.tier === tier);
         };
 
         scheduleChunk(runNext);
@@ -683,86 +699,97 @@ export class ReactorTextureRegistry {
     );
   }
 
+  public whenTierReady(
+    tier: PbrTextureTier,
+    options?: { timeoutMs?: number; signal?: AbortSignal }
+  ): Promise<TextureTierReadyResult> {
+    if (this.disposed) return Promise.resolve({ status: 'disposed', appliedTier: this.appliedTier, waitedMs: 0 });
+    if (options?.signal?.aborted) return Promise.resolve({ status: 'aborted', appliedTier: this.appliedTier, waitedMs: 0 });
+    if (this.appliedTier === tier && this.pendingTier === null) {
+      return Promise.resolve({ status: 'ready', appliedTier: this.appliedTier, waitedMs: 0 });
+    }
+    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const tokenAtStart = this.generationToken;
+    return new Promise<TextureTierReadyResult>((resolve) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (status: TextureTierReadyStatus) => {
+        if (done) return;
+        done = true;
+        this.readyWaiters.delete(waiter);
+        if (timer !== null) clearTimeout(timer);
+        options?.signal?.removeEventListener('abort', onAbort);
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        resolve({ status, appliedTier: this.appliedTier, waitedMs: Math.max(0, now - startMs) });
+      };
+      const onAbort = () => finish('aborted');
+      const waiter = { tier, tokenAtStart, settle: finish };
+      this.readyWaiters.add(waiter);
+      options?.signal?.addEventListener('abort', onAbort, { once: true });
+      if (options?.timeoutMs && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0) {
+        timer = setTimeout(() => finish('timeout'), options.timeoutMs);
+      }
+    });
+  }
+
+  private forEachBundleTexture(bundle: ReactorPbrTextureBundle, fn: (tex: THREE.CanvasTexture) => void): void {
+    for (const s of [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper]) {
+      for (const tex of [s.albedo, s.normal, s.roughness, s.ao]) {
+        if (tex) fn(tex);
+      }
+    }
+    fn(bundle.gunmetalRoughness);
+    fn(bundle.heatTintedRoughness);
+  }
+
   public updateFiltering(anisotropy: number, trilinear: boolean): void {
     const minFilter = trilinear ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
     this.cache.forEach((bundle) => {
-      const sets = [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper];
-      for (const s of sets) {
-        for (const tex of [s.albedo, s.normal, s.roughness, s.ao]) {
-          if (tex && (tex.anisotropy !== anisotropy || tex.minFilter !== minFilter)) {
-            tex.anisotropy = anisotropy;
-            tex.minFilter = minFilter;
-            tex.needsUpdate = true;
-          }
+      this.forEachBundleTexture(bundle, (tex) => {
+        if (tex.anisotropy !== anisotropy || tex.minFilter !== minFilter) {
+          tex.anisotropy = anisotropy;
+          tex.minFilter = minFilter;
+          tex.needsUpdate = true;
         }
-      }
-      for (const extraTex of [bundle.gunmetalRoughness, bundle.heatTintedRoughness]) {
-        if (extraTex && (extraTex.anisotropy !== anisotropy || extraTex.minFilter !== minFilter)) {
-          extraTex.anisotropy = anisotropy;
-          extraTex.minFilter = minFilter;
-          extraTex.needsUpdate = true;
-        }
-      }
+      });
     });
   }
 
   public getEstimatedTextureMemoryBytes(): number {
     // Honest estimate: RGBA8 with mipmap chain (~1.333x base level)
     let bytes = 0;
-    const addTex = (tex?: THREE.CanvasTexture | null) => {
-      const img = tex?.image as { width?: number; height?: number } | undefined;
-      if (!img?.width || !img?.height) return;
-      bytes += Math.round(img.width * img.height * 4 * 1.333);
-    };
     this.cache.forEach((bundle) => {
-      for (const s of [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper]) {
-        addTex(s.albedo);
-        addTex(s.normal);
-        addTex(s.roughness);
-        addTex(s.ao);
-      }
-      addTex(bundle.gunmetalRoughness);
-      addTex(bundle.heatTintedRoughness);
+      this.forEachBundleTexture(bundle, (tex) => {
+        const img = tex.image as { width?: number; height?: number } | undefined;
+        if (img?.width && img?.height) bytes += Math.round(img.width * img.height * 4 * 1.333);
+      });
     });
     return bytes;
   }
 
-  public getActiveTier(): PbrTextureTier {
-    return this.activeTier;
-  }
-
-  public getCachedTierCount(): number {
-    return this.cache.size;
-  }
-
+  public getActiveTier(): PbrTextureTier { return this.activeTier; }
+  public getAppliedTier(): PbrTextureTier | null { return this.appliedTier; }
+  public getCachedTierCount(): number { return this.cache.size; }
   public getTextureStats(): { activeTier: PbrTextureTier; cachedTiers: PbrTextureTier[]; hybridAssetsUsed: boolean } {
     const active = this.cache.get(this.activeTier);
-    return {
-      activeTier: this.activeTier,
-      cachedTiers: Array.from(this.cache.keys()),
-      hybridAssetsUsed: Boolean(active?.hybridAssetsUsed),
-    };
+    return { activeTier: this.activeTier, cachedTiers: Array.from(this.cache.keys()), hybridAssetsUsed: Boolean(active?.hybridAssetsUsed) };
   }
 
   public isOwnedTexture(tex: THREE.Texture | null | undefined): boolean {
     if (!tex) return false;
+    let found = false;
     for (const bundle of this.cache.values()) {
-      if (tex === bundle.gunmetalRoughness || tex === bundle.heatTintedRoughness) {
-        return true;
-      }
-      const sets = [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper];
-      for (const s of sets) {
-        if (tex === s.albedo || tex === s.normal || tex === s.roughness || tex === s.ao) {
-          return true;
-        }
-      }
+      this.forEachBundleTexture(bundle, (owned) => { if (owned === tex) found = true; });
+      if (found) return true;
     }
     return false;
   }
 
   public disposeAll(): void {
     this.disposed = true;
+    this.pendingTier = null;
     this.generationToken++;
+    this.settleWaiters('disposed', () => true);
     this.cache.forEach((bundle) => disposeBundle(bundle));
     this.cache.clear();
   }

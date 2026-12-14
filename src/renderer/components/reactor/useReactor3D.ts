@@ -49,6 +49,8 @@ import {
   type Stage1DiagnosticsController,
 } from "./modules/reactor-stage1-diagnostics";
 import type { ReactorValidationCapturePort, ReactorGpuAuditBridge } from "./modules/reactor-diagnostics-types";
+import type { ReactorBenchmarkController } from "./modules/reactor-benchmark.types";
+import { getRuntimeBuildMetadata } from "../../../shared/config/build-metadata";
 import {
   registerReactorValidationCapturePort,
   registerReactorGpuAuditBridge,
@@ -134,6 +136,8 @@ export function useReactor3D(
   let unregisterGpuAuditBridge: (() => void) | null = null;
   let cleanupDevDebugBridge: (() => void) | null = null;
   let devBridgeInitGeneration = 0;
+  let benchmarkAutoAdjustOverride: boolean | null = null;
+  let benchmarkController: ReactorBenchmarkController | null = null;
   let stateDriver: {
     updateScene: (delta: number) => SceneUpdateResult;
     updateFrame: (delta: number) => boolean;
@@ -275,6 +279,10 @@ export function useReactor3D(
     () => settingsStore.graphicsConfig,
     (cfg) => {
       if (qualityWatcherSuppressionCount > 0 || !cfg || !qualityManager) return;
+      if (benchmarkController?.isRunning()) {
+        benchmarkController.cancel('user_config_changed');
+        return;
+      }
       qualityManager.applyBaseConfig(cfg);
       syncAdaptiveTelemetry(null);
     },
@@ -285,6 +293,10 @@ export function useReactor3D(
     () => settingsStore.showcaseActive,
     (active) => {
       if (qualityWatcherSuppressionCount > 0 || !qualityManager) return;
+      if (benchmarkController?.isRunning()) {
+        benchmarkController.cancel(active ? 'showcase_activated' : 'user_config_changed');
+        return;
+      }
       qualityManager.setShowcaseOverride(active);
       syncAdaptiveTelemetry(null);
     }
@@ -370,6 +382,7 @@ export function useReactor3D(
         animationFrameId = requestAnimationFrame(animate);
       }
     } else {
+      benchmarkController?.cancel('visibility_lost');
       stopAudioPolling();
       cancelScheduledFrame();
       if (renderer) {
@@ -507,7 +520,10 @@ export function useReactor3D(
           fps: snap.achievedAppFps,
           threeUpdateTimeMs: measuredThreeTime,
           nowMs,
-          autoAdjustGraphics: Boolean(settingsStore.autoAdjustGraphics),
+          autoAdjustGraphics:
+            benchmarkAutoAdjustOverride !== null
+              ? benchmarkAutoAdjustOverride
+              : Boolean(settingsStore.autoAdjustGraphics),
           isDiagnosticActive: schedule.intentionalThrottleReason === 'diagnostic',
           isHighComputeLoad: Boolean(uiStore.isHighComputeLoad),
           isEcoIdleThrottled: ecoStore.currentEcoState === 'idle',
@@ -580,6 +596,10 @@ export function useReactor3D(
 
     cancelAllPendingReactorFrameWaiters("Reactor disposed");
     qualityWatcherSuppressionCount = 0;
+
+    benchmarkController?.cancel('reactor_disposed');
+    benchmarkController = null;
+    benchmarkAutoAdjustOverride = null;
 
     devBridgeInitGeneration += 1;
     cleanupDevDebugBridge?.();
@@ -788,6 +808,7 @@ export function useReactor3D(
       setGpuTimingMode: (mode) => {
         runtimeProfiler?.setGpuTimingMode(mode);
       },
+      getEnabledPassLabels: () => (postfx?.getEnabledPassLabels ? postfx.getEnabledPassLabels() : []),
     };
 
     unregisterGpuAuditBridge = registerReactorGpuAuditBridge(gpuAuditBridge);
@@ -803,6 +824,7 @@ export function useReactor3D(
       event.preventDefault();
       console.warn("[Reactor3D] WebGL context lost handled with preventDefault.");
       isWebglContextLost.value = true;
+      benchmarkController?.cancel('webgl_context_lost');
       runtimeProfiler?.handleContextLost();
       cancelAllPendingReactorFrameWaiters("WebGL context lost");
       settingsStore.requestShowcaseStop({ forceSystemStop: true });
@@ -941,6 +963,7 @@ export function useReactor3D(
 
     if (import.meta.env.DEV) {
       const bridgeGen = ++devBridgeInitGeneration;
+      const activeRuntimeProfiler = runtimeProfiler;
       void import("./modules/reactor-stage1-debug-bridge").then(({ attachStage1DevDebugBridge }) => {
         if (bridgeGen !== devBridgeInitGeneration || stage1Diagnostics !== activeStage1) {
           return;
@@ -948,6 +971,121 @@ export function useReactor3D(
         cleanupDevDebugBridge?.();
         cleanupDevDebugBridge = attachStage1DevDebugBridge(activeStage1);
       });
+
+      let pendingBenchmarkInit: Promise<ReactorBenchmarkController> | null = null;
+      const ensureBenchmarkController = (): Promise<ReactorBenchmarkController> => {
+        if (benchmarkController) return Promise.resolve(benchmarkController);
+        if (!pendingBenchmarkInit) {
+          pendingBenchmarkInit = import("./modules/reactor-benchmark-runner").then(
+            ({ createReactorBenchmarkRunner }) => {
+              if (bridgeGen !== devBridgeInitGeneration || qualityManager !== activeQualityManager) {
+                throw new Error("Reactor instance was disposed before benchmark runner initialized");
+              }
+              if (!benchmarkController) {
+                benchmarkController = createReactorBenchmarkRunner({
+                  qualityManager: activeQualityManager,
+                  profiler: activeRuntimeProfiler,
+                  textureRegistry: activeTextureRegistry,
+                  hasGtaoPass: () => Boolean(activePostfx.gtaoPass),
+                  getEnabledPassLabels: () => activePostfx.getEnabledPassLabels?.() ?? [],
+                  getWebglState: () => gpuAuditBridge.getWebglState(),
+                  isReactorActiveAndVisible: () => shouldRenderReactor(),
+                  getUserState: () => ({
+                    graphicsConfig: settingsStore.graphicsConfig,
+                    graphicsPreset: settingsStore.graphicsPreset,
+                    autoAdjustGraphics: Boolean(settingsStore.autoAdjustGraphics),
+                    showcaseActive: Boolean(settingsStore.showcaseActive),
+                    targetFps: settingsStore.targetFps,
+                    appliedDisableVsync: Boolean(settingsStore.appliedDisableVsync),
+                  }),
+                  getScheduleEnvironment: () => {
+                    const schedule = getCurrentSchedule();
+                    const displayState = displayRefreshSource.getCurrent();
+                    const policy = performanceStore.policy;
+                    return {
+                      policyMode: policy.mode,
+                      policyTargetFps: policy.targetFps,
+                      isOperatorOverride: performanceStore.isOperatorOverride,
+                      userTargetFps: settingsStore.targetFps,
+                      appliedDisableVsync: Boolean(settingsStore.appliedDisableVsync),
+                      displayRefreshStatus: displayState.status,
+                      displayRefreshHz: displayState.hz,
+                      displayRefreshSource: displayState.source,
+                      displayCap: schedule.displayCap,
+                      ecoState: ecoStore.currentEcoState,
+                      ecoHidden: Boolean(ecoStore.isHidden),
+                      isHighComputeLoad: Boolean(uiStore.isHighComputeLoad),
+                      activeTab: uiStore.activeTab,
+                      pageHidden:
+                        typeof document !== "undefined" &&
+                        (document.hidden || document.visibilityState === "hidden"),
+                      paused: schedule.paused,
+                      effectiveTargetFps: schedule.effectiveFps,
+                      budgetTargetFps: schedule.budgetTargetFps,
+                      intentionalThrottleReason: schedule.intentionalThrottleReason,
+                    };
+                  },
+                  setBenchmarkAutoAdjustOverride: (override) => {
+                    benchmarkAutoAdjustOverride = override;
+                  },
+                  getBenchmarkAutoAdjustOverride: () => benchmarkAutoAdjustOverride,
+                  getDiagnosticLockOwner: () => getDiagnosticLockOwner(),
+                  isStage1RenderLeaseActive: () => Boolean(activeStage1.isRenderLeaseActive()),
+                  isValidationIsolationActive: () => Boolean(activeStage1.isValidationIsolationActive()),
+                  isBottleneckOverrideActive: () => getActiveDiagnosticFlags().overrideActive === true,
+                  syncAdaptiveTelemetry: () => syncAdaptiveTelemetry(undefined, getCurrentSchedule()),
+                  getBuildMeta: () => {
+                    const meta = getRuntimeBuildMetadata();
+                    return {
+                      version: meta.version,
+                      commit: meta.commit,
+                      commitSource: meta.commitSource,
+                    };
+                  },
+                });
+              }
+              return benchmarkController;
+            }
+          ).finally(() => {
+            pendingBenchmarkInit = null;
+          });
+        }
+        return pendingBenchmarkInit;
+      };
+
+      gpuAuditBridge.runBenchmark = async (options) => {
+        const ctrl = await ensureBenchmarkController();
+        return ctrl.run(options);
+      };
+      gpuAuditBridge.cancelBenchmark = (reason) => {
+        benchmarkController?.cancel(reason);
+      };
+      gpuAuditBridge.getBenchmarkStatus = () =>
+        benchmarkController?.getStatus() ?? {
+          status: 'idle',
+          mode: null,
+          currentStepId: null,
+          currentStepLabel: null,
+          completedSteps: 0,
+          totalSteps: 0,
+          startedAtIso: null,
+          elapsedMs: 0,
+          cancelReason: null,
+        };
+      gpuAuditBridge.getLastBenchmarkReport = () => benchmarkController?.getLastReport() ?? null;
+      gpuAuditBridge.formatBenchmarkReport = (format, report) =>
+        benchmarkController?.formatReport(format, report) ?? null;
+      gpuAuditBridge.copyBenchmarkReport = async (format, report) => {
+        if (!benchmarkController) {
+          return {
+            ok: false,
+            format: format ?? 'markdown',
+            method: 'none',
+            error: 'No benchmark report available',
+          };
+        }
+        return benchmarkController.copyReport(format, report);
+      };
     }
 
     const validationCapturePort: ReactorValidationCapturePort = {

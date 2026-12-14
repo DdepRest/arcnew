@@ -2,14 +2,10 @@ import * as THREE from 'three';
 import {
   cloneGraphicsConfig,
   SHOWCASE_CONFIG_OVERRIDE,
-  type GraphicsAoMode,
   type GraphicsConfig,
-  type GraphicsLightTier,
-  type GraphicsShadowQuality,
 } from '../../../features/settings/logic/graphics-presets';
 import {
   detectGpuCapabilities,
-  resolveSupportedMsaaForFormat,
   sanitizeConfigForCapabilities,
   type GpuCapabilities,
 } from './reactor-gpu-capabilities';
@@ -19,13 +15,16 @@ import type { ReactorMaterials } from './reactor-materials';
 import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import {
+  applyAdaptiveOverridesToConfig,
   buildBottleneckAwareOverrides,
+  buildLegacyBottleneckFallback,
   classifyBottleneck,
   type BottleneckClass,
 } from './reactor-bottleneck-classifier';
 import type {
   AdaptiveFrameSampleInput,
   AdaptiveRuntimeOverrides,
+  BenchmarkExitInstruction,
   GraphicsQualityManager,
   IntentionalThrottleReason,
   QualityManagerStateSnapshot,
@@ -34,14 +33,11 @@ import type {
 export type {
   AdaptiveFrameSampleInput,
   AdaptiveRuntimeOverrides,
+  BenchmarkExitInstruction,
   GraphicsQualityManager,
   IntentionalThrottleReason,
   QualityManagerStateSnapshot,
 };
-
-const SHADOW_ORDER: ReadonlyArray<GraphicsShadowQuality> = ['off', 'contact', 'soft1024', 'soft2048'];
-const AO_ORDER: ReadonlyArray<GraphicsAoMode> = ['off', 'light', 'gtao'];
-const LIGHT_ORDER: ReadonlyArray<GraphicsLightTier> = ['eco', 'standard', 'full'];
 
 export function buildOverridesForDegradationStep(
   step: number,
@@ -72,6 +68,7 @@ export function createGraphicsQualityManager(params: {
   const studioEnv: ReactorStudioEnvironment = params.studioEnv ?? createReactorStudioEnvironment(renderer, scene);
 
   let baseConfig: GraphicsConfig = cloneGraphicsConfig(params.initialConfig);
+  let benchmarkBaseConfig: GraphicsConfig | null = null;
   let showcaseOverrideActive = false;
   let transientDiagnosticConfig: GraphicsConfig | null = null;
   let adaptiveOverrides: AdaptiveRuntimeOverrides = {};
@@ -96,44 +93,18 @@ export function createGraphicsQualityManager(params: {
     const rawSource =
       transientDiagnosticConfig !== null
         ? cloneGraphicsConfig(transientDiagnosticConfig)
-        : showcaseOverrideActive
-          ? cloneGraphicsConfig(SHOWCASE_CONFIG_OVERRIDE)
-          : baseConfig;
+        : benchmarkBaseConfig !== null
+          ? cloneGraphicsConfig(benchmarkBaseConfig)
+          : showcaseOverrideActive
+            ? cloneGraphicsConfig(SHOWCASE_CONFIG_OVERRIDE)
+            : baseConfig;
     return sanitizeConfigForCapabilities(rawSource, capabilities);
   };
 
   const computeEffectiveConfig = (): GraphicsConfig => {
     const safe = getSanitizedSource();
     if (transientDiagnosticConfig !== null) return safe;
-    if (adaptiveOverrides.dofEnabled === false) safe.dofEnabled = false;
-    if (adaptiveOverrides.volumetricRays === false || adaptiveOverrides.disableVolumetricRays) safe.volumetricRays = false;
-    if (adaptiveOverrides.bloomResolutionScale != null && adaptiveOverrides.bloomResolutionScale < safe.bloomResolutionScale) {
-      safe.bloomResolutionScale = adaptiveOverrides.bloomResolutionScale;
-    }
-    if (adaptiveOverrides.shadowQuality != null) {
-      const targetIdx = SHADOW_ORDER.indexOf(adaptiveOverrides.shadowQuality);
-      if (targetIdx >= 0 && targetIdx < SHADOW_ORDER.indexOf(safe.shadowQuality)) safe.shadowQuality = adaptiveOverrides.shadowQuality;
-    }
-    if (adaptiveOverrides.renderScale != null && adaptiveOverrides.renderScale < safe.renderScale) {
-      safe.renderScale = adaptiveOverrides.renderScale as GraphicsConfig['renderScale'];
-    }
-    if (adaptiveOverrides.disableAo) safe.aoMode = 'off';
-    else if (adaptiveOverrides.aoMode != null) {
-      const targetIdx = AO_ORDER.indexOf(adaptiveOverrides.aoMode);
-      if (targetIdx >= 0 && targetIdx < AO_ORDER.indexOf(safe.aoMode)) safe.aoMode = adaptiveOverrides.aoMode;
-    }
-    if (adaptiveOverrides.msaaSamples != null && adaptiveOverrides.msaaSamples < safe.msaaSamples) {
-      safe.msaaSamples = resolveSupportedMsaaForFormat(adaptiveOverrides.msaaSamples, safe.colorBufferPrecision, capabilities);
-    }
-    if (safe.msaaSamples === 0 && adaptiveOverrides.fxaaEnabled === true) safe.fxaaEnabled = true;
-    if (adaptiveOverrides.dynamicPointLights != null) {
-      const targetIdx = LIGHT_ORDER.indexOf(adaptiveOverrides.dynamicPointLights);
-      if (targetIdx >= 0 && targetIdx < LIGHT_ORDER.indexOf(safe.dynamicPointLights)) safe.dynamicPointLights = adaptiveOverrides.dynamicPointLights;
-    } else if (adaptiveOverrides.disableExtraLights && safe.dynamicPointLights === 'full') safe.dynamicPointLights = 'standard';
-    if (typeof adaptiveOverrides.particleDensityCap === 'number' && safe.particleDensity > adaptiveOverrides.particleDensityCap) {
-      safe.particleDensity = adaptiveOverrides.particleDensityCap;
-    }
-    return safe;
+    return applyAdaptiveOverridesToConfig(safe, adaptiveOverrides, capabilities);
   };
 
   const applyAllSubsystems = (forceAll = false) => {
@@ -202,6 +173,46 @@ export function createGraphicsQualityManager(params: {
     applyAllSubsystems(true);
   };
 
+  const setBenchmarkBaseConfig = (rawConfig: GraphicsConfig, options?: { adaptiveWarmupMs?: number }) => {
+    benchmarkBaseConfig = cloneGraphicsConfig(rawConfig);
+    resetAdaptiveLadder(options?.adaptiveWarmupMs ?? 0);
+    applyAllSubsystems(false);
+  };
+
+  const applySnapshotState = (snapshot: QualityManagerStateSnapshot, resetHeadroom: boolean) => {
+    const now = getNowMs();
+    baseConfig = cloneGraphicsConfig(snapshot.baseConfig);
+    showcaseOverrideActive = Boolean(snapshot.showcaseOverrideActive);
+    transientDiagnosticConfig = snapshot.transientDiagnosticConfig
+      ? cloneGraphicsConfig(snapshot.transientDiagnosticConfig)
+      : null;
+    currentStep = snapshot.currentStep;
+    adaptiveOverrides = { ...snapshot.adaptiveOverrides };
+    lowFpsStreak = snapshot.lowFpsStreak;
+    highFpsStreak = snapshot.highFpsStreak;
+    activeReason = snapshot.activeReason;
+    warmupUntilMs = snapshot.remainingWarmupMs > 0 ? now + snapshot.remainingWarmupMs : 0;
+    cooldownUntilMs = snapshot.remainingCooldownMs > 0 ? now + snapshot.remainingCooldownMs : 0;
+    if (resetHeadroom) {
+      headroomStreak = 0;
+      headroomConfirmed = false;
+      postfx.setHeadroomConfirmed?.(false);
+    }
+  };
+
+  const exitBenchmarkMode = (instruction: BenchmarkExitInstruction) => {
+    benchmarkBaseConfig = null;
+    if (instruction.kind === 'restore_snapshot') {
+      applySnapshotState(instruction.snapshot, true);
+    } else {
+      baseConfig = cloneGraphicsConfig(instruction.baseConfig);
+      showcaseOverrideActive = Boolean(instruction.showcaseActive);
+      transientDiagnosticConfig = null;
+      resetAdaptiveLadder(1500);
+    }
+    applyAllSubsystems(true);
+  };
+
   const getQualityManagerSnapshot = (): QualityManagerStateSnapshot => {
     const now = getNowMs();
     return {
@@ -219,17 +230,7 @@ export function createGraphicsQualityManager(params: {
   };
 
   const restoreQualityManagerSnapshot = (snapshot: QualityManagerStateSnapshot) => {
-    const now = getNowMs();
-    baseConfig = cloneGraphicsConfig(snapshot.baseConfig);
-    showcaseOverrideActive = Boolean(snapshot.showcaseOverrideActive);
-    transientDiagnosticConfig = snapshot.transientDiagnosticConfig ? cloneGraphicsConfig(snapshot.transientDiagnosticConfig) : null;
-    currentStep = snapshot.currentStep;
-    adaptiveOverrides = { ...snapshot.adaptiveOverrides };
-    lowFpsStreak = snapshot.lowFpsStreak;
-    highFpsStreak = snapshot.highFpsStreak;
-    activeReason = snapshot.activeReason;
-    warmupUntilMs = snapshot.remainingWarmupMs > 0 ? now + snapshot.remainingWarmupMs : 0;
-    cooldownUntilMs = snapshot.remainingCooldownMs > 0 ? now + snapshot.remainingCooldownMs : 0;
+    applySnapshotState(snapshot, false);
     applyAllSubsystems(true);
   };
 
@@ -299,15 +300,7 @@ export function createGraphicsQualityManager(params: {
           gpuSampleAgeMs: sample.gpuSampleAgeMs ?? null,
           gpuTimerSupported: Boolean(sample.gpuTimerSupported),
         })
-      : {
-          kind: 'unknown' as BottleneckClass,
-          confidence: 0.4,
-          frameBudgetMs: 1000 / Math.max(24, sample.expectedTargetFps || 60),
-          totalCpuMs: sample.threeUpdateTimeMs,
-          overBudget: sample.fps < sample.expectedTargetFps * 0.87,
-          headroomConfirmed: sample.fps >= sample.expectedTargetFps * 0.96,
-          reason: 'Legacy unsplit telemetry sample',
-        };
+      : buildLegacyBottleneckFallback(sample.expectedTargetFps, sample.fps, sample.threeUpdateTimeMs);
     lastBottleneck = classification.kind;
     lastBottleneckConfidence = classification.confidence;
 
@@ -375,6 +368,17 @@ export function createGraphicsQualityManager(params: {
     setShowcaseOverride,
     setTransientDiagnosticConfig,
     getTransientDiagnosticConfig: () => (transientDiagnosticConfig ? cloneGraphicsConfig(transientDiagnosticConfig) : null),
+    setBenchmarkBaseConfig,
+    isBenchmarkModeActive: () => benchmarkBaseConfig !== null,
+    resetBenchmarkAdaptiveLadder: (warmupMs = 0) => resetAdaptiveLadder(warmupMs),
+    exitBenchmarkMode,
+    getEnvironmentQuality: () => studioEnv.getCurrentQuality?.() ?? prevPmrem,
+    isEnvironmentQualityCached: (q) => studioEnv.isQualityCached?.(q) ?? false,
+    isEnvironmentTextureBound: () => {
+      const tex = studioEnv.getCurrentTexture();
+      return tex !== null && scene.environment === tex;
+    },
+    getLastPmremApplyReport: () => studioEnv.getLastApplyReport?.() ?? null,
     getQualityManagerSnapshot,
     restoreQualityManagerSnapshot,
     setAdaptiveOverrides,

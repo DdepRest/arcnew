@@ -4,8 +4,12 @@ import type {
   GraphicsLightTier,
   GraphicsShadowQuality,
 } from '../../../features/settings/logic/graphics-presets';
-import type { GpuCapabilities, SupportedMsaaTier } from './reactor-gpu-capabilities';
-import type { AdaptiveRuntimeOverrides } from './reactor-quality-manager';
+import {
+  resolveSupportedMsaaForFormat,
+  type GpuCapabilities,
+  type SupportedMsaaTier,
+} from './reactor-gpu-capabilities';
+import type { AdaptiveRuntimeOverrides } from './reactor-quality-manager.types';
 
 export type BottleneckClass = 'gpu-bound' | 'cpu-bound' | 'mixed' | 'unknown';
 
@@ -335,5 +339,57 @@ export function buildBottleneckAwareOverrides(
     fxaaEnabled: true,
     dynamicPointLights: 'eco',
     particleDensityCap: 25,
+  };
+}
+
+export function applyAdaptiveOverridesToConfig(
+  safe: GraphicsConfig,
+  overrides: AdaptiveRuntimeOverrides,
+  caps: GpuCapabilities
+): GraphicsConfig {
+  if (overrides.dofEnabled === false) safe.dofEnabled = false;
+  if (overrides.volumetricRays === false || overrides.disableVolumetricRays) safe.volumetricRays = false;
+  if (overrides.bloomResolutionScale != null && overrides.bloomResolutionScale < safe.bloomResolutionScale) {
+    safe.bloomResolutionScale = overrides.bloomResolutionScale;
+  }
+  if (overrides.shadowQuality != null) {
+    const targetIdx = SHADOW_ORDER.indexOf(overrides.shadowQuality);
+    if (targetIdx >= 0 && targetIdx < SHADOW_ORDER.indexOf(safe.shadowQuality)) safe.shadowQuality = overrides.shadowQuality;
+  }
+  if (overrides.renderScale != null && overrides.renderScale < safe.renderScale) {
+    safe.renderScale = overrides.renderScale as GraphicsConfig['renderScale'];
+  }
+  if (overrides.disableAo) safe.aoMode = 'off';
+  else if (overrides.aoMode != null) {
+    const targetIdx = AO_ORDER.indexOf(overrides.aoMode);
+    if (targetIdx >= 0 && targetIdx < AO_ORDER.indexOf(safe.aoMode)) safe.aoMode = overrides.aoMode;
+  }
+  if (overrides.msaaSamples != null && overrides.msaaSamples < safe.msaaSamples) {
+    safe.msaaSamples = resolveSupportedMsaaForFormat(overrides.msaaSamples, safe.colorBufferPrecision, caps);
+  }
+  if (safe.msaaSamples === 0 && overrides.fxaaEnabled === true) safe.fxaaEnabled = true;
+  if (overrides.dynamicPointLights != null) {
+    const targetIdx = LIGHT_ORDER.indexOf(overrides.dynamicPointLights);
+    if (targetIdx >= 0 && targetIdx < LIGHT_ORDER.indexOf(safe.dynamicPointLights)) safe.dynamicPointLights = overrides.dynamicPointLights;
+  } else if (overrides.disableExtraLights && safe.dynamicPointLights === 'full') safe.dynamicPointLights = 'standard';
+  if (typeof overrides.particleDensityCap === 'number' && safe.particleDensity > overrides.particleDensityCap) {
+    safe.particleDensity = overrides.particleDensityCap;
+  }
+  return safe;
+}
+
+export function buildLegacyBottleneckFallback(
+  expectedTargetFps: number,
+  fps: number,
+  threeUpdateTimeMs: number
+): BottleneckClassification {
+  return {
+    kind: 'unknown',
+    confidence: 0.4,
+    frameBudgetMs: 1000 / Math.max(24, expectedTargetFps || 60),
+    totalCpuMs: threeUpdateTimeMs,
+    overBudget: fps < expectedTargetFps * 0.87,
+    headroomConfirmed: fps >= expectedTargetFps * 0.96,
+    reason: 'Legacy unsplit telemetry sample',
   };
 }

@@ -19,6 +19,39 @@ export interface EstimatedGpuResourceMemory {
   texturesBytes: number;
 }
 
+export interface ProfilerRendererInfoSnapshot {
+  calls: number;
+  triangles: number;
+  points: number;
+  lines: number;
+  geometries: number;
+  textures: number;
+}
+
+export interface ProfilerFrameSampleEvent {
+  nowMs: number;
+  gpuTimingMode: 'frame';
+  frameIntervalMs: number | null;
+  cpuUpdateMs: number;
+  cpuSubmitMs: number;
+  rendererInfo: ProfilerRendererInfoSnapshot;
+}
+
+export interface ProfilerGpuQueryResolvedEvent {
+  mode: GpuTimingMode;
+  passLabel: string | null;
+  issuedAtMs: number;
+  resolvedAtMs: number;
+  durationMs: number | null;
+  valid: boolean;
+  invalidReason?: 'disjoint' | 'invalid_result';
+}
+
+export interface RuntimeProfilerSampleObservers {
+  onFrameSample?: (event: ProfilerFrameSampleEvent) => void;
+  onGpuQueryResolved?: (event: ProfilerGpuQueryResolvedEvent) => void;
+}
+
 export interface RuntimeProfilerSnapshot {
   gpuTimerSupported: boolean;
   gpuTimingMode: GpuTimingMode;
@@ -31,14 +64,7 @@ export interface RuntimeProfilerSnapshot {
   cpuSubmit: TimingDistribution;
   gpuTime: TimingDistribution;
   diagnosticPassTimingsMs: Record<string, number>;
-  rendererInfo: {
-    calls: number;
-    triangles: number;
-    points: number;
-    lines: number;
-    geometries: number;
-    textures: number;
-  };
+  rendererInfo: ProfilerRendererInfoSnapshot;
   estimatedResourceMemoryBytes: EstimatedGpuResourceMemory | null;
 }
 
@@ -189,5 +215,171 @@ export function selectDiagnosticTimedPasses(
     timedIndices,
     nextCursor: (safeCursor + pickCount) % count,
   };
+}
+
+export function buildRuntimeProfilerSnapshot(params: {
+  gpuTimerSupported: boolean;
+  gpuTimingMode: GpuTimingMode;
+  gpuSampleValid: boolean;
+  lastGpuTimeMs: number | null;
+  lastGpuSampleAtMs: number | null;
+  nowMs: number;
+  gpuSampleMaxAgeMs: number;
+  frameInterval: TimingDistribution;
+  cpuUpdate: TimingDistribution;
+  cpuSubmit: TimingDistribution;
+  gpuTime: TimingDistribution;
+  diagnosticPassTimingsMs: Record<string, number>;
+  rendererInfo: ProfilerRendererInfoSnapshot;
+  estimatedResourceMemoryBytes: EstimatedGpuResourceMemory | null;
+}): RuntimeProfilerSnapshot {
+  const achievedAppFps = params.frameInterval.avg > 0.1 ? 1000 / params.frameInterval.avg : 0;
+  const sampleAge = params.lastGpuSampleAtMs !== null ? Math.max(0, params.nowMs - params.lastGpuSampleAtMs) : null;
+  const isFreshValid =
+    params.gpuTimingMode === 'frame' &&
+    params.gpuSampleValid &&
+    params.lastGpuTimeMs !== null &&
+    sampleAge !== null &&
+    sampleAge <= params.gpuSampleMaxAgeMs;
+
+  return {
+    gpuTimerSupported: params.gpuTimerSupported,
+    gpuTimingMode: params.gpuTimingMode,
+    gpuSampleValid: isFreshValid,
+    gpuSampleAgeMs: sampleAge,
+    lastGpuTimeMs: params.gpuTimingMode === 'frame' ? params.lastGpuTimeMs : null,
+    achievedAppFps,
+    frameInterval: params.frameInterval,
+    cpuUpdate: params.cpuUpdate,
+    cpuSubmit: params.cpuSubmit,
+    gpuTime: params.gpuTimingMode === 'frame' ? params.gpuTime : { avg: 0, p95: 0, p99: 0, sampleCount: 0 },
+    diagnosticPassTimingsMs: { ...params.diagnosticPassTimingsMs },
+    rendererInfo: { ...params.rendererInfo },
+    estimatedResourceMemoryBytes: params.estimatedResourceMemoryBytes
+      ? { ...params.estimatedResourceMemoryBytes }
+      : null,
+  };
+}
+
+export function emitDisjointQueryEvents(
+  affected: ReadonlyArray<{ mode: GpuTimingMode; label: string | null; issuedAtMs: number }>,
+  resolvedAtMs: number,
+  observer: RuntimeProfilerSampleObservers['onGpuQueryResolved'] | undefined
+): void {
+  if (!observer) return;
+  for (const item of affected) {
+    observer({
+      mode: item.mode,
+      passLabel: item.label,
+      issuedAtMs: item.issuedAtMs,
+      resolvedAtMs,
+      durationMs: null,
+      valid: false,
+      invalidReason: 'disjoint',
+    });
+  }
+}
+
+export function executeComposerPassDiagnostics(params: {
+  composer: {
+    passes?: Array<{
+      enabled?: boolean;
+      renderToScreen?: boolean;
+      needsSwap?: boolean;
+      constructor?: { name?: string };
+      render: (...args: any[]) => void;
+    }>;
+    renderToScreen?: boolean;
+    writeBuffer?: unknown;
+    readBuffer?: unknown;
+    swapBuffers: () => void;
+  };
+  targetRenderer: unknown;
+  deltaSec: number;
+  isPassDiagnosticMode: boolean;
+  availableQuerySlots: number;
+  passDiagCursor: number;
+  beginPassQuery: (label: string) => boolean;
+  endPassQuery: () => void;
+}): number {
+  const passes = params.composer.passes || [];
+  const enabledIndices: number[] = [];
+  for (let i = 0; i < passes.length; i++) {
+    if (passes[i]?.enabled) enabledIndices.push(i);
+  }
+  const lastEnabledIdx = enabledIndices.length > 0 ? enabledIndices[enabledIndices.length - 1] : -1;
+  const labels = resolveComposerPassLabels(passes);
+  const selection = params.isPassDiagnosticMode
+    ? selectDiagnosticTimedPasses(enabledIndices, params.availableQuerySlots, params.passDiagCursor)
+    : { timedIndices: new Set<number>(), nextCursor: params.passDiagCursor };
+
+  const safeDelta = Number.isFinite(params.deltaSec) && params.deltaSec > 0 ? params.deltaSec : 1 / 60;
+  let maskActive = false;
+
+  for (let i = 0; i < passes.length; i++) {
+    const pass = passes[i];
+    if (!pass || !pass.enabled) continue;
+    const prevRenderToScreen = pass.renderToScreen;
+    pass.renderToScreen = Boolean(params.composer.renderToScreen) && i === lastEnabledIdx;
+    const started = selection.timedIndices.has(i) && params.beginPassQuery(labels[i]);
+    try {
+      pass.render(params.targetRenderer, params.composer.writeBuffer, params.composer.readBuffer, safeDelta, maskActive);
+    } finally {
+      if (started) params.endPassQuery();
+      pass.renderToScreen = prevRenderToScreen;
+    }
+    if (pass.needsSwap) params.composer.swapBuffers();
+    const ctorName = pass.constructor?.name;
+    if (ctorName === 'MaskPass') maskActive = true;
+    else if (ctorName === 'ClearMaskPass') maskActive = false;
+  }
+
+  return selection.nextCursor;
+}
+
+export function dispatchResolvedGpuQuery(params: {
+  head: { mode: GpuTimingMode; label: string | null; issuedAtMs: number };
+  ns: number;
+  resolvedAtMs: number;
+  currentMode: GpuTimingMode;
+  onValidPass: (label: string, ms: number) => void;
+  onValidFrame: (ms: number) => void;
+  observer: RuntimeProfilerSampleObservers['onGpuQueryResolved'] | undefined;
+}): void {
+  const { head, ns, resolvedAtMs, currentMode, onValidPass, onValidFrame, observer } = params;
+  if (!Number.isFinite(ns) || ns < 0) {
+    observer?.({
+      mode: head.mode,
+      passLabel: head.label,
+      issuedAtMs: head.issuedAtMs,
+      resolvedAtMs,
+      durationMs: null,
+      valid: false,
+      invalidReason: 'invalid_result',
+    });
+    return;
+  }
+  const ms = ns / 1_000_000;
+  if (head.mode === 'pass_diagnostic' && head.label !== null) {
+    if (currentMode === 'pass_diagnostic') onValidPass(head.label, ms);
+    observer?.({
+      mode: 'pass_diagnostic',
+      passLabel: head.label,
+      issuedAtMs: head.issuedAtMs,
+      resolvedAtMs,
+      durationMs: ms,
+      valid: true,
+    });
+  } else if (head.mode === 'frame') {
+    if (currentMode === 'frame') onValidFrame(ms);
+    observer?.({
+      mode: 'frame',
+      passLabel: null,
+      issuedAtMs: head.issuedAtMs,
+      resolvedAtMs,
+      durationMs: ms,
+      valid: true,
+    });
+  }
 }
 

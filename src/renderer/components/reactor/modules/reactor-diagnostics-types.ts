@@ -6,6 +6,14 @@ import type { PbrTextureTier } from './reactor-texture-registry';
 import type { ReactorPostFxAntialiasingState } from './reactor-postfx';
 import type { GpuTimingMode, RuntimeProfilerSnapshot } from './reactor-runtime-profiler';
 import type { DisplayRefreshState, ObservedRafCadence } from './reactor-frame-scheduler';
+import type {
+  BenchmarkCancelReason,
+  BenchmarkCopyResult,
+  BenchmarkReport,
+  BenchmarkReportFormat,
+  BenchmarkRunOptions,
+  BenchmarkStatusSnapshot,
+} from './reactor-benchmark.types';
 
 export type { Stage1DiagnosticMode };
 export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'materials';
@@ -194,6 +202,19 @@ export interface ReactorGpuAuditBridge {
   getDisplayRefreshState?: () => DisplayRefreshState | null;
   getObservedRafCadence?: () => ObservedRafCadence | null;
   setGpuTimingMode?: (mode: GpuTimingMode) => void;
+  getEnabledPassLabels?: () => string[];
+  runBenchmark?: (options?: BenchmarkRunOptions) => Promise<BenchmarkReport>;
+  cancelBenchmark?: (reason?: BenchmarkCancelReason) => void;
+  getBenchmarkStatus?: () => BenchmarkStatusSnapshot;
+  getLastBenchmarkReport?: () => BenchmarkReport | null;
+  formatBenchmarkReport?: (
+    format?: BenchmarkReportFormat,
+    report?: BenchmarkReport | null
+  ) => string | null;
+  copyBenchmarkReport?: (
+    format?: BenchmarkReportFormat,
+    report?: BenchmarkReport | null
+  ) => Promise<BenchmarkCopyResult>;
 }
 
 export interface NormalizedAdaptiveOverrides {

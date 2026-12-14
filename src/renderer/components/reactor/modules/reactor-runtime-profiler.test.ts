@@ -349,5 +349,83 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
     }
     expect(mock.getMaxConcurrentOpen()).toBe(1);
   });
+
+  it('isolates pass_diagnostic from normal frame/CPU rings, resets frame anchor on mode switch, and stamps issuedAtMs with monotonic clock', () => {
+    let monoMs = 1000;
+    const mock = createMockWebGL2Renderer({ resultAvailable: false, resultNs: 2_500_000 });
+    const profiler = createReactorRuntimeProfiler(mock.renderer, { nowMs: () => monoMs });
+
+    const frameEvents: number[] = [];
+    const gpuEvents: Array<{ mode: string; passLabel: string | null; issuedAtMs: number; valid: boolean }> = [];
+    profiler.setSampleObservers({
+      onFrameSample: (ev) => frameEvents.push(ev.nowMs),
+      onGpuQueryResolved: (ev) =>
+        gpuEvents.push({ mode: ev.mode, passLabel: ev.passLabel, issuedAtMs: ev.issuedAtMs, valid: ev.valid }),
+    });
+
+    // Normal frame 1 & 2 -> emits frame samples and captures monotonic issuedAtMs right before beginQuery
+    monoMs = 1010;
+    profiler.beginMeasuredFrame(500); // intentionally different RAF timestamp (500 vs mono 1010)
+    monoMs = 1018;
+    profiler.beginFrameGpuQuery(500);
+    profiler.endFrameGpuQuery();
+    profiler.endMeasuredFrame(500, 1.0, 0.5);
+
+    monoMs = 1026;
+    profiler.beginMeasuredFrame(516);
+    profiler.endMeasuredFrame(516, 1.1, 0.6);
+    expect(frameEvents).toEqual([500, 516]);
+    expect(profiler.getSnapshot(516).frameInterval.sampleCount).toBe(1);
+
+    // Pause issuance -> no new queries created
+    profiler.setGpuQueryIssuancePaused(true);
+    expect(profiler.isGpuQueryIssuancePaused()).toBe(true);
+    expect(profiler.getInFlightQueryCount()).toBe(1);
+    profiler.beginFrameGpuQuery(532);
+    profiler.endFrameGpuQuery();
+    expect(mock.state.createdQueries).toBe(1);
+    profiler.setGpuQueryIssuancePaused(false);
+
+    // Resolve frame query and verify issuedAtMs === 1018 (monotonic clock right before beginQuery, NOT RAF 500)
+    mock.state.resultAvailable = true;
+    monoMs = 1040;
+    profiler.pollGpuQueries(532);
+    expect(gpuEvents).toHaveLength(1);
+    expect(gpuEvents[0]).toEqual({ mode: 'frame', passLabel: null, issuedAtMs: 1018, valid: true });
+
+    // Switch to pass_diagnostic -> normal rings must NOT receive samples and onFrameSample must NOT fire
+    profiler.setGpuTimingMode('pass_diagnostic');
+    const frameCountBefore = profiler.getSnapshot(600).frameInterval.sampleCount;
+    const cpuCountBefore = profiler.getSnapshot(600).cpuUpdate.sampleCount;
+    monoMs = 2000;
+    profiler.beginMeasuredFrame(600);
+    const passA = { enabled: true, needsSwap: false, renderToScreen: false, constructor: { name: 'RenderPass' }, render: vi.fn() };
+    const composer: any = {
+      passes: [passA],
+      renderToScreen: true,
+      readBuffer: {},
+      writeBuffer: {},
+      swapBuffers: vi.fn(),
+    };
+    profiler.renderComposerWithPassDiagnostics(composer, mock.renderer, 600, 0.016);
+    profiler.endMeasuredFrame(600, 9.9, 9.9);
+    expect(frameEvents).toEqual([500, 516]);
+    expect(profiler.getSnapshot(600).frameInterval.sampleCount).toBe(frameCountBefore);
+    expect(profiler.getSnapshot(600).cpuUpdate.sampleCount).toBe(cpuCountBefore);
+
+    // Switch back to frame -> frame anchor reset means first frame produces NO cross-mode interval
+    profiler.setGpuTimingMode('frame');
+    profiler.beginMeasuredFrame(650);
+    profiler.endMeasuredFrame(650, 1.0, 0.5);
+    expect(profiler.getSnapshot(650).frameInterval.sampleCount).toBe(frameCountBefore);
+    expect(frameEvents).toEqual([500, 516, 650]);
+
+    // Second frame after return DOES record normal 16ms interval (666 - 650)
+    profiler.beginMeasuredFrame(666);
+    profiler.endMeasuredFrame(666, 1.0, 0.5);
+    expect(profiler.getSnapshot(666).frameInterval.sampleCount).toBe(frameCountBefore + 1);
+    expect(profiler.getSnapshot(666).frameInterval.avg).toBeCloseTo(16, 1);
+  });
 });
+
 
