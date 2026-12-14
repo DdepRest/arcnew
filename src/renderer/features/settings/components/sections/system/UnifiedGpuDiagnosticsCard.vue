@@ -11,7 +11,7 @@
     >
       <div class="p-4 flex flex-col gap-4" data-testid="unified-gpu-diagnostics-card">
         <!-- Control Bar -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3.5">
+        <div class="flex flex-col gap-3 rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3.5">
           <div class="flex flex-col gap-1 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-xs font-mono font-bold tracking-wider text-[var(--arc-text-primary)]">
@@ -37,7 +37,36 @@
             </span>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative flex items-center">
+              <label for="phase5-lighting-preset-select" class="sr-only">
+                Профиль графики для Фазы 5 (изоляция освещения)
+              </label>
+              <select
+                id="phase5-lighting-preset-select"
+                v-model="selectedLightingPreset"
+                data-testid="phase5-lighting-preset-select"
+                aria-label="Профиль графики для Фазы 5 (изоляция освещения)"
+                :disabled="isRunDisabled"
+                class="h-[34px] rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] pl-3 pr-8 text-xs font-mono text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] focus:outline-none focus:border-[var(--accent)] transition appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="saved" class="bg-[var(--arc-block)] text-[var(--arc-text-primary)]">
+                  Фаза 5: Сохранённый ({{ settingsStore.graphicsPreset }})
+                </option>
+                <option
+                  v-for="presetId in GRAPHICS_PRESET_ORDER"
+                  :key="presetId"
+                  :value="presetId"
+                  class="bg-[var(--arc-block)] text-[var(--arc-text-primary)]"
+                >
+                  Фаза 5: {{ presetId }}
+                </option>
+              </select>
+              <span class="pointer-events-none absolute right-2.5 text-[var(--arc-text-muted)]" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+            </div>
+
             <button
               type="button"
               data-testid="run-unified-gpu-diag-btn"
@@ -98,7 +127,7 @@
                 {{ lastReport.advisoryRecommendationReason }}
               </span>
               <span class="text-xs font-mono text-[var(--arc-text-muted)]">
-                Длительность: {{ lastReport.totalDurationMs }} ms · Профиль пользователя сохранён ({{ lastReport.userSavedPreset }})
+                Длительность: {{ lastReport.totalDurationMs }} ms · Фаза 5: {{ lastReport.lightingValidationPreset ?? lastReport.userSavedPreset }} · Профиль пользователя сохранён ({{ lastReport.userSavedPreset }})
               </span>
             </div>
 
@@ -181,12 +210,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
+import { GRAPHICS_PRESET_ORDER } from '../../../logic/graphics-presets';
+import { useSettingsStore } from '../../../stores/settings.store';
 import { useUnifiedGpuDiagnostics } from '../../../composables/useUnifiedGpuDiagnostics';
-import type { UnifiedDiagnosticItemStatus, UnifiedDiagnosticOverallStatus } from '../../../logic/unified-gpu-diagnostics.types';
+import type {
+  UnifiedDiagnosticItemStatus,
+  UnifiedDiagnosticOverallStatus,
+  UnifiedPresetId,
+} from '../../../logic/unified-gpu-diagnostics.types';
+
+const settingsStore = useSettingsStore();
+const selectedLightingPreset = ref<'saved' | UnifiedPresetId>('saved');
 
 const {
   runState,
@@ -218,6 +256,10 @@ function statusTextClass(status: UnifiedDiagnosticItemStatus | UnifiedDiagnostic
 }
 
 function handleRunClick() {
-  void runUnifiedGpuDiagnostics();
+  void runUnifiedGpuDiagnostics(
+    selectedLightingPreset.value === 'saved'
+      ? {}
+      : { lightingPreset: selectedLightingPreset.value }
+  );
 }
 </script>

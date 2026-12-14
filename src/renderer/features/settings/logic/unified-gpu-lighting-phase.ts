@@ -1,4 +1,9 @@
-import { cloneGraphicsConfig } from './graphics-presets';
+import {
+  GRAPHICS_PRESETS,
+  cloneGraphicsConfig,
+  isValidGraphicsPreset,
+  type GraphicsConfig,
+} from './graphics-presets';
 import { LIGHTING_STAGE_DEFS, waitAbortableMs } from './unified-gpu-diagnostics-phases';
 import {
   captureCurrentGraphicsSnapshot,
@@ -19,6 +24,7 @@ import type {
 } from '../../../components/reactor/modules/reactor-diagnostics-types';
 import type {
   UnifiedLightingStageResult,
+  UnifiedPresetId,
   UserDiagnosticStateSnapshot,
 } from './unified-gpu-diagnostics.types';
 
@@ -32,10 +38,32 @@ export const EXPECTED_STAGE1_PBR_MATERIAL_NAMES = [
   'opticGlass',
 ] as const;
 
+export interface LightingValidationTarget {
+  presetId: UnifiedPresetId;
+  config: GraphicsConfig;
+}
+
+export function resolveLightingValidationTarget(
+  snapshot: Pick<UserDiagnosticStateSnapshot, 'graphicsPreset' | 'graphicsConfig'>,
+  lightingPreset?: UnifiedPresetId | null
+): LightingValidationTarget {
+  if (isValidGraphicsPreset(lightingPreset)) {
+    return {
+      presetId: lightingPreset,
+      config: cloneGraphicsConfig(GRAPHICS_PRESETS[lightingPreset]),
+    };
+  }
+  return {
+    presetId: snapshot.graphicsPreset,
+    config: cloneGraphicsConfig(snapshot.graphicsConfig),
+  };
+}
+
 export interface LightingValidationPhaseResult {
   baselineValid: boolean;
   baselineFailureReason: string | null;
   configDriftDetected: boolean;
+  resolvedPreset: UnifiedPresetId;
 }
 
 function markRemainingLightingStagesSkipped(
@@ -110,6 +138,7 @@ export async function runLightingValidationPhase(params: {
   gpuBridge: ReactorGpuAuditBridge | null;
   storeSource: GraphicsStoreSnapshotSource;
   snapshot: UserDiagnosticStateSnapshot;
+  lightingPreset?: UnifiedPresetId;
   lightingStages: UnifiedLightingStageResult[];
   lightingSettleFrames: number;
   pbrTimeoutMs: number;
@@ -121,19 +150,20 @@ export async function runLightingValidationPhase(params: {
   warnings: string[];
 }): Promise<LightingValidationPhaseResult> {
   const {
-    capturePort, gpuBridge, storeSource, snapshot, lightingStages,
+    capturePort, gpuBridge, storeSource, snapshot, lightingPreset, lightingStages,
     lightingSettleFrames, pbrTimeoutMs, pbrPollIntervalMs, frameTimeoutMs,
     signal, onProgress, setActiveValidationSnapshot, warnings,
   } = params;
 
   if (signal.aborted) throw new DiagnosticAbortError('Cancelled by user');
 
-  capturePort.setTransientDiagnosticConfig(cloneGraphicsConfig(snapshot.graphicsConfig));
-  const expectedUserTier = capturePort.getExpectedPbrTier(snapshot.graphicsConfig.textureResolution);
-  const waitUserPbrStart = performance.now();
+  const target = resolveLightingValidationTarget(snapshot, lightingPreset);
+  capturePort.setTransientDiagnosticConfig(cloneGraphicsConfig(target.config));
+  const expectedTargetTier = capturePort.getExpectedPbrTier(target.config.textureResolution);
+  const waitTargetPbrStart = performance.now();
   while (
-    capturePort.getActivePbrTier() !== expectedUserTier &&
-    performance.now() - waitUserPbrStart < pbrTimeoutMs
+    capturePort.getActivePbrTier() !== expectedTargetTier &&
+    performance.now() - waitTargetPbrStart < pbrTimeoutMs
   ) {
     await waitAbortableMs(pbrPollIntervalMs, signal);
   }
@@ -157,7 +187,12 @@ export async function runLightingValidationPhase(params: {
       'Базовая runtime-телеметрия GPU или буфер отрисовки недоступны перед Stage 1';
     warnings.push(`Фаза 5 (Baseline): ${reason}`);
     markRemainingLightingStagesSkipped(lightingStages, 0, `Пропущено: базовая телеметрия недоступна (${reason})`);
-    return { baselineValid: false, baselineFailureReason: reason, configDriftDetected: false };
+    return {
+      baselineValid: false,
+      baselineFailureReason: reason,
+      configDriftDetected: false,
+      resolvedPreset: target.presetId,
+    };
   }
 
   const baselineFingerprint = baseline.fingerprint;
@@ -169,7 +204,7 @@ export async function runLightingValidationPhase(params: {
     const stStart = performance.now();
     const startFrames = getReactorCompletedFrameCount();
     onProgress(
-      `Фаза 5: ${stDef.labelRu} (${i + 1}/5)...`,
+      `Фаза 5 (${target.presetId}): ${stDef.labelRu} (${i + 1}/5)...`,
       60 + Math.round(((i + 1) / LIGHTING_STAGE_DEFS.length) * 30)
     );
 
@@ -312,5 +347,10 @@ export async function runLightingValidationPhase(params: {
     };
   }
 
-  return { baselineValid: true, baselineFailureReason: null, configDriftDetected };
+  return {
+    baselineValid: true,
+    baselineFailureReason: null,
+    configDriftDetected,
+    resolvedPreset: target.presetId,
+  };
 }

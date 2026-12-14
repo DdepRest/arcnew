@@ -3,7 +3,7 @@ import { useUIStore } from '../../../stores/ui.store';
 import { useSystemStore } from '../../../stores/system.store';
 import { useEcoStore } from '../../../stores/eco.store';
 import { useSettingsStore, cloneAdaptiveRuntimeState } from '../stores/settings.store';
-import { cloneGraphicsConfig } from '../logic/graphics-presets';
+import { cloneGraphicsConfig, isValidGraphicsPreset } from '../logic/graphics-presets';
 import {
   getDiagnosticLockOwner,
   releaseDiagnosticExecutionLock,
@@ -99,6 +99,7 @@ export async function runUnifiedGpuDiagnostics(
   let generatedAtIso = '', reportId = '', technicalErrorMsg = '';
   let enteredExecution = false, r7Reached = false, hasTechnicalException = false, wasCancelledByUser = false;
   let appVersion: string | null = null;
+  const requestedLightingPreset = isValidGraphicsPreset(options.lightingPreset) ? options.lightingPreset : undefined;
   let finalRunState: UnifiedDiagnosticRunState = 'failed';
   let runReport: UnifiedWindowsGpuDiagnosticReport | null = null;
 
@@ -251,7 +252,7 @@ export async function runUnifiedGpuDiagnostics(
       const p5Start = performance.now();
       const p5Outcome = await runLightingValidationPhase({
         capturePort, gpuBridge: gpuBridge ?? null, storeSource: settingsStore,
-        snapshot, lightingStages, lightingSettleFrames,
+        snapshot, lightingPreset: requestedLightingPreset, lightingStages, lightingSettleFrames,
         pbrTimeoutMs, pbrPollIntervalMs, frameTimeoutMs, signal,
         onProgress: (label, pct) => { currentStepLabel.value = label; progressPercent.value = pct; },
         setActiveValidationSnapshot: (snap) => { activeValidationSnapshot = snap; },
@@ -266,7 +267,9 @@ export async function runUnifiedGpuDiagnostics(
         ? p5Outcome.baselineFailureReason || 'Невалидный базовый снапшот Stage 1'
         : p5Status === 'FAIL' ? lightingStages.find((s) => s.status === 'FAIL')?.reason || 'Ошибка Stage 1 проверки' : null;
       setPhase('phase-5-lighting-validation', p5Status, performance.now() - p5Start,
-        !p5Outcome.baselineValid ? `Базовая телеметрия Stage 1 недоступна: ${p5FailureReason}` : `Захвачено стадий освещения: ${p5PassCount}/5 (${p5Status}).`,
+        !p5Outcome.baselineValid
+          ? `Профиль ${p5Outcome.resolvedPreset}: базовая телеметрия Stage 1 недоступна (${p5FailureReason})`
+          : `Профиль ${p5Outcome.resolvedPreset}: захвачено стадий освещения ${p5PassCount}/5 (${p5Status}).`,
         p5FailureReason);
     }
   } catch (err: any) {
@@ -323,6 +326,7 @@ export async function runUnifiedGpuDiagnostics(
           runState: finalRunState, overallStatus, restorationStatus, hasTechnicalException, technicalErrorMsg,
           advisoryRecommendedPreset: recommendedPreset, advisoryRecommendationReason: advisoryReason,
           userSavedPreset: snapshot?.graphicsPreset ?? settingsStore.graphicsPreset,
+          lightingValidationPreset: requestedLightingPreset ?? snapshot?.graphicsPreset ?? settingsStore.graphicsPreset,
           safetyOverride: {
             occurred: safetyOverrideReason !== null, reason: safetyOverrideReason,
             initialEmergencyStopGeneration: snapshot?.showcaseEmergencyStopGenAtStart ?? 0,

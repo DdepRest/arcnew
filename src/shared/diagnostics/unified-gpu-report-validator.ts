@@ -271,6 +271,9 @@ export function validateUnifiedGpuReportPayload(
   }
   if (!isStr(r.advisoryRecommendationReason, 1024, 1)) return { valid: false, error: 'Invalid advisoryRecommendationReason' };
   if (!ALLOWED_PRESETS_SET.has(r.userSavedPreset)) return { valid: false, error: 'Invalid userSavedPreset' };
+  if (r.lightingValidationPreset !== undefined && !ALLOWED_PRESETS_SET.has(r.lightingValidationPreset)) {
+    return { valid: false, error: 'Invalid lightingValidationPreset' };
+  }
   if (!isBool(r.userGraphicsModified)) return { valid: false, error: 'Invalid userGraphicsModified' };
   if (!validateSafetyOverride(r.safetyOverride)) return { valid: false, error: 'Invalid safetyOverride section' };
   if (!validateRuntimeInfo(r.runtimeInfo)) return { valid: false, error: 'Invalid runtimeInfo section' };

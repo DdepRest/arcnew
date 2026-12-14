@@ -209,6 +209,7 @@ export function buildUnifiedGpuDiagnosticReport(params: {
   advisoryRecommendedPreset: UnifiedPresetId | null;
   advisoryRecommendationReason: string;
   userSavedPreset: UnifiedPresetId;
+  lightingValidationPreset?: UnifiedPresetId;
   safetyOverride: UnifiedSafetyOverrideInfo;
   appVersion: string | null;
   buildMeta: AppBuildMetadata;
@@ -236,6 +237,7 @@ export function buildUnifiedGpuDiagnosticReport(params: {
     advisoryRecommendedPreset,
     advisoryRecommendationReason,
     userSavedPreset,
+    lightingValidationPreset,
     safetyOverride,
     appVersion,
     buildMeta,
@@ -275,6 +277,7 @@ export function buildUnifiedGpuDiagnosticReport(params: {
     advisoryRecommendedPreset,
     advisoryRecommendationReason,
     userSavedPreset,
+    lightingValidationPreset: lightingValidationPreset ?? userSavedPreset,
     userGraphicsModified: false,
     safetyOverride,
     runtimeInfo: {

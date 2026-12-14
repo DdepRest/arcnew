@@ -220,6 +220,7 @@ export interface UnifiedWindowsGpuDiagnosticReport {
   advisoryRecommendedPreset: UnifiedPresetId | null;
   advisoryRecommendationReason: string;
   userSavedPreset: UnifiedPresetId;
+  lightingValidationPreset?: UnifiedPresetId;
   userGraphicsModified: boolean;
   safetyOverride: UnifiedSafetyOverrideInfo;
   runtimeInfo: UnifiedRuntimeEnvironmentInfo;

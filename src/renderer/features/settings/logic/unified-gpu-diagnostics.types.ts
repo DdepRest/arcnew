@@ -56,6 +56,7 @@ export interface UnifiedDiagnosticProgressState {
 }
 
 export interface RunUnifiedDiagnosticsOptions {
+  lightingPreset?: GraphicsPreset;
   presetPostPbrFrames?: number;
   presetStabilizationMs?: number;
   presetMeasurementMs?: number;

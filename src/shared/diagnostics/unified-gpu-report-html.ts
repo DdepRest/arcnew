@@ -206,7 +206,7 @@ export function renderUnifiedGpuDiagnosticHtmlReport(report: UnifiedWindowsGpuDi
       <span class="badge ${statusClass(report.overallStatus)}">OVERALL: ${escapeHtml(report.overallStatus)}</span>
     </div>
     <p style="margin:8px 0 4px;">${escapeHtml(report.summaryRu, 1024)}</p>
-    <div class="muted">ID: <code>${escapeHtml(report.reportId)}</code> · Схема: <code>${escapeHtml(report.schemaVersion)}</code> · Дата: <code>${escapeHtml(report.generatedAtIso)}</code> · Длительность: <code>${escapeHtml(fmtNum(report.totalDurationMs, 'ms', 0))}</code> · RunState: <code>${escapeHtml(report.runState)}</code> · Restoration: <code>${escapeHtml(report.restorationStatus)}</code> · Сохранённый профиль: <code>${escapeHtml(report.userSavedPreset)}</code> (изменён: ${escapeHtml(report.userGraphicsModified)}) · Консультативная рекомендация: <strong>${escapeHtml(report.advisoryRecommendedPreset ?? 'Н/Д')}</strong> (${escapeHtml(report.advisoryRecommendationReason)})</div>
+    <div class="muted">ID: <code>${escapeHtml(report.reportId)}</code> · Схема: <code>${escapeHtml(report.schemaVersion)}</code> · Дата: <code>${escapeHtml(report.generatedAtIso)}</code> · Длительность: <code>${escapeHtml(fmtNum(report.totalDurationMs, 'ms', 0))}</code> · RunState: <code>${escapeHtml(report.runState)}</code> · Restoration: <code>${escapeHtml(report.restorationStatus)}</code> · Сохранённый профиль: <code>${escapeHtml(report.userSavedPreset)}</code> (изменён: ${escapeHtml(report.userGraphicsModified)}) · Профиль Фазы 5: <code>${escapeHtml(report.lightingValidationPreset ?? report.userSavedPreset)}</code> · Консультативная рекомендация: <strong>${escapeHtml(report.advisoryRecommendedPreset ?? 'Н/Д')}</strong> (${escapeHtml(report.advisoryRecommendationReason)})</div>
     ${report.safetyOverride.occurred ? `<div style="margin-top:8px;color:#fbbf24;"><strong>Safety Override:</strong> ${escapeHtml(report.safetyOverride.reason)} (gen ${escapeHtml(report.safetyOverride.initialEmergencyStopGeneration)} → ${escapeHtml(report.safetyOverride.finalEmergencyStopGeneration)})</div>` : ''}
   </div>
   <div class="grid-2">
@@ -228,7 +228,7 @@ export function renderUnifiedGpuDiagnosticHtmlReport(report: UnifiedWindowsGpuDi
   <table><thead><tr><th>Пресет</th><th>Статус</th><th>Готовность PBR</th><th>Avg / Min FPS</th><th>Frame / P95</th><th>Three.js</th><th>Draws / Частицы</th><th>Сырые CPU / GPU</th><th>Выборка</th></tr></thead><tbody>${presetRows}</tbody></table>
   <h2>3. Проверка фактического состояния MSAA / FXAA и RenderTargets</h2>
   <table><thead><tr><th>Пресет</th><th>Статус</th><th>Точность буфера и типы RT1/RT2</th><th>Сэмплы MSAA (req → exp / live)</th><th>FXAA (req → exp / live)</th><th>Инварианты и зажим</th></tr></thead><tbody>${aaRows}</tbody></table>
-  <h2>4. Изоляция освещения и материалов (ARC-065 · 5 этапов + PBR-аудит)</h2>
+  <h2>4. Изоляция освещения и материалов (ARC-065 · Профиль: ${escapeHtml(report.lightingValidationPreset ?? report.userSavedPreset)} · 5 этапов + PBR-аудит)</h2>
   <div class="stage-grid">${stageCards}</div>
   <h2>5. Транзакционное восстановление (R1–R8) и проверка целостности</h2>
   <table><thead><tr><th>Шаг</th><th>Операция</th><th>Статус</th><th>Детали</th></tr></thead><tbody>${restorationRows}</tbody></table>
