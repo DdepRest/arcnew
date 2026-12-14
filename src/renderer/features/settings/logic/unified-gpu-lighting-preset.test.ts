@@ -109,6 +109,9 @@ function createDiagnosticsHarness(initialConfig: GraphicsConfig, onStageApply?: 
   };
 
   const unregBridge = registerReactorGpuAuditBridge({
+    vendor: caps.vendor,
+    renderer: caps.rendererName,
+    powerPreference: 'high-performance',
     capabilities: caps,
     getEffectiveConfig: () => qm.getEffectiveConfig(),
     getEffectiveRenderScale: () => qm.getEffectiveConfig().renderScale,
@@ -123,6 +126,15 @@ function createDiagnosticsHarness(initialConfig: GraphicsConfig, onStageApply?: 
     }),
     getRuntimeDimensions: () => getScaledDims(),
     getWebglState: () => 'available',
+    getInfo: () => ({
+      calls: 284,
+      triangles: 48000,
+      points: 200,
+      lines: 0,
+      frame: 50,
+      geometries: 15,
+      textures: 12,
+    }),
   });
 
   const unregPort = registerReactorValidationCapturePort({
