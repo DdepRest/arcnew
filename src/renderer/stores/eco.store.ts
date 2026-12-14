@@ -50,6 +50,13 @@ export const useEcoStore = defineStore('eco', () => {
       clearTimeout(hiddenDebounceTimer);
       hiddenDebounceTimer = null;
     }
+
+    // While a diagnostic override is active, currentEcoState is already effectively 'active'.
+    // Preserve an underlying 'idle' state so releasing the override restores 'idle'.
+    if (diagnosticEcoOverrideCount.value > 0 && ecoState.value === 'idle') {
+      return;
+    }
+
     const now = Date.now();
     lastActiveTime.value = now;
 
@@ -84,7 +91,9 @@ export const useEcoStore = defineStore('eco', () => {
 
   function acquireDiagnosticEcoOverride(reason = 'diagnostic'): () => void {
     diagnosticEcoOverrideCount.value += 1;
-    lastActiveTime.value = Date.now();
+    if (ecoState.value === 'active') {
+      lastActiveTime.value = Date.now();
+    }
     lastChangeReason.value = `diagnostic_override:${reason}`;
     let released = false;
     return () => {

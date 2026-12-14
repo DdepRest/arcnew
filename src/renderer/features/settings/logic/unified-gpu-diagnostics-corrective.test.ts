@@ -1061,7 +1061,7 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(ecoStore.currentEcoState).toBe('idle');
       expect(ecoStore.isEcoActive).toBe(true);
 
-      // 3. ecoMode === 'auto' starting from idle returns to idle after completion without mutating ecoMode
+      // 3. ecoMode === 'auto' starting from idle preserves idle even when user input events fire during diagnostics
       observedEcoStates.length = 0;
       settingsStore.ecoMode = 'auto';
       ecoStore.setEcoState('idle', 'test-idle');
@@ -1069,9 +1069,21 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(ecoStore.currentEcoState).toBe('idle');
       expect(ecoStore.isEcoActive).toBe(true);
 
-      const autoIdleReport = await runUnifiedGpuDiagnostics({
-        presetPostPbrFrames: 1, presetStabilizationMs: 2, presetMeasurementMs: 5, lightingSettleFrames: 1,
+      const autoIdlePromise = runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1, presetStabilizationMs: 12, presetMeasurementMs: 20, lightingSettleFrames: 1,
       });
+      // Simulate user activity during active diagnostic override
+      await new Promise((r) => setTimeout(r, 8));
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(true);
+      ecoStore.reportActivity(false, 'pointerdown');
+      ecoStore.reportActivity(false, 'click');
+      ecoStore.reportActivity(false, 'touchstart');
+      ecoStore.reportActivity(true, 'keydown');
+      expect(ecoStore.ecoState).toBe('idle');
+      expect(ecoStore.currentEcoState).toBe('active');
+      expect(ecoStore.isEcoActive).toBe(false);
+
+      const autoIdleReport = await autoIdlePromise;
       expect(autoIdleReport?.runState).toBe('completed');
       expect(autoIdleReport?.restorationStatus).toBe('PASS');
       expect(observedEcoStates.length).toBeGreaterThan(0);
@@ -1081,6 +1093,31 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(ecoStore.ecoState).toBe('idle');
       expect(ecoStore.currentEcoState).toBe('idle');
       expect(ecoStore.isEcoActive).toBe(true);
+
+      // 4. ecoMode === 'auto' starting from idle also restores idle after cancellation with mid-run input
+      observedEcoStates.length = 0;
+      const autoCancelPromise = runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1, presetStabilizationMs: 500, presetMeasurementMs: 1000,
+      });
+      setTimeout(() => {
+        ecoStore.reportActivity(false, 'pointerdown');
+        ecoStore.reportActivity(false, 'click');
+        cancelUnifiedGpuDiagnostics();
+      }, 20);
+      const autoCancelled = await autoCancelPromise;
+      expect(autoCancelled?.runState).toBe('cancelled');
+      expect(autoCancelled?.restorationStatus).toBe('PASS');
+      expect(settingsStore.ecoMode).toBe('auto');
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(ecoStore.ecoState).toBe('idle');
+      expect(ecoStore.currentEcoState).toBe('idle');
+      expect(ecoStore.isEcoActive).toBe(true);
+
+      // After override is released, real user input transitions ecoState idle -> active normally
+      ecoStore.reportActivity(false, 'click');
+      expect(ecoStore.ecoState).toBe('active');
+      expect(ecoStore.currentEcoState).toBe('active');
+      expect(ecoStore.isEcoActive).toBe(false);
     } finally {
       clearInterval(framePump);
       unregBridge();
