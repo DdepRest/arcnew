@@ -195,7 +195,6 @@ export async function runUnifiedGpuDiagnostics(
     } else {
       if (uiStore.activeTab !== 'core') uiStore.activeTab = 'core';
       releaseEcoOverride = ecoStore.acquireDiagnosticEcoOverride('unified-gpu-diag');
-      ecoStore.reportActivity(true, 'unified-gpu-diag');
       releaseValidationGate = capturePort.acquireValidationRenderGate();
       const f0 = getReactorCompletedFrameCount();
       await waitForCompletedReactorFrames(2, { timeoutMs: frameTimeoutMs, signal });

@@ -4,8 +4,8 @@
     data-testid="unified-gpu-diag-banner"
     role="status"
     aria-live="polite"
-    class="fixed left-1/2 -translate-x-1/2 z-50 w-[560px] max-w-[calc(100%-32px)] pointer-events-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3.5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.85)] flex flex-col gap-2"
-    :class="tabBarPosition === 'top' ? 'top-14' : 'top-4'"
+    class="absolute left-1/2 -translate-x-1/2 z-50 w-[560px] max-w-[calc(100%-32px)] pointer-events-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3.5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.85)] flex flex-col gap-2"
+    :class="tabBarPosition === 'top' ? 'top-[94px]' : 'top-[50px]'"
   >
     <div class="flex items-center justify-between gap-3">
       <div class="min-w-0 flex items-center gap-2">

@@ -1060,6 +1060,27 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
       expect(ecoStore.currentEcoState).toBe('idle');
       expect(ecoStore.isEcoActive).toBe(true);
+
+      // 3. ecoMode === 'auto' starting from idle returns to idle after completion without mutating ecoMode
+      observedEcoStates.length = 0;
+      settingsStore.ecoMode = 'auto';
+      ecoStore.setEcoState('idle', 'test-idle');
+      expect(ecoStore.ecoState).toBe('idle');
+      expect(ecoStore.currentEcoState).toBe('idle');
+      expect(ecoStore.isEcoActive).toBe(true);
+
+      const autoIdleReport = await runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1, presetStabilizationMs: 2, presetMeasurementMs: 5, lightingSettleFrames: 1,
+      });
+      expect(autoIdleReport?.runState).toBe('completed');
+      expect(autoIdleReport?.restorationStatus).toBe('PASS');
+      expect(observedEcoStates.length).toBeGreaterThan(0);
+      expect(observedEcoStates.every((s) => s.ecoState === 'active' && !s.isEcoActive && s.overrideActive && s.ecoMode === 'auto')).toBe(true);
+      expect(settingsStore.ecoMode).toBe('auto');
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(ecoStore.ecoState).toBe('idle');
+      expect(ecoStore.currentEcoState).toBe('idle');
+      expect(ecoStore.isEcoActive).toBe(true);
     } finally {
       clearInterval(framePump);
       unregBridge();
