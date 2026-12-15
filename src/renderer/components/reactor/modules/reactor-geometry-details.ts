@@ -6,6 +6,7 @@ import {
   ensureUv2,
   createBeveledHexagon,
   createBeveledTrapezoid,
+  mergeBakedInstancedMeshes,
 } from './reactor-geometry-primitives';
 
 export { ensureUv2 };
@@ -51,6 +52,7 @@ export function addOuterLightRunners(
     if (mergedCoreGeo !== coreGeo) coreGeo.dispose();
     capStartGeo.dispose();
     const coreMesh = new THREE.Mesh(mergedCoreGeo, coreMat);
+    coreMesh.userData.excludeFromGtao = true;
     coreMesh.matrixAutoUpdate = false;
     group.add(coreMesh);
 
@@ -61,6 +63,7 @@ export function addOuterLightRunners(
     if (mergedAuraGeo !== auraGeo) auraGeo.dispose();
     capEndGeo.dispose();
     const auraMesh = new THREE.Mesh(mergedAuraGeo, glowMat);
+    auraMesh.userData.excludeFromGtao = true;
     auraMesh.matrixAutoUpdate = false;
     group.add(auraMesh);
 
@@ -172,6 +175,21 @@ export function buildOuterMicroDetails(
   studInst.updateMatrix();
   studInst.matrixAutoUpdate = false;
   outerEnvelope.add(studInst);
+
+  // ARC-098: Bake static receiver-only micro-detail InstancedMeshes into welded material batches.
+  outerEnvelope.updateMatrixWorld(true);
+  mergeBakedInstancedMeshes(
+    [boltInst, studInst],
+    materials.anodizedBlack,
+    outerEnvelope,
+    'arc-merged-microDetails-anodizedBlack'
+  );
+  mergeBakedInstancedMeshes(
+    [clampInst],
+    materials.ringFrameMat,
+    outerEnvelope,
+    'arc-merged-microDetails-ringFrameMat'
+  );
 }
 
 const SHADOW_CASTER_NAMES = new Set<string>([
@@ -220,6 +238,9 @@ const SHADOW_RECEIVER_ONLY_NAMES = new Set<string>([
   'arc-instanced-hex-bolts',
   'arc-instanced-strut-screws',
   'arc-instanced-glass-clamps',
+  'arc-merged-microDetails-anodizedBlack',
+  'arc-merged-microDetails-ringFrameMat',
+  'arc-merged-clamps-pistons-ringFrameMat',
   'arc-aperture-inner-rim',
   'arc-turbine-primary-blades',
   'arc-turbine-secondary-stator',
@@ -230,6 +251,7 @@ const SHADOW_RECEIVER_ONLY_NAMES = new Set<string>([
 /**
  * Configures selective shadows: ONLY heavy opaque structural meshes cast & receive shadows.
  * Glass, emissive tubes, particles, HUD planes, and runners NEVER cast shadows.
+ * Also tags verified transparent/emissive non-AO overlays with `userData.excludeFromGtao = true`.
  */
 export function applySelectiveShadowFlags(root: THREE.Object3D): void {
   root.traverse((obj) => {
@@ -249,6 +271,16 @@ export function applySelectiveShadowFlags(root: THREE.Object3D): void {
     if (isTransparentOrUnlit) {
       obj.castShadow = false;
       obj.receiveShadow = false;
+      if (
+        mat?.transparent ||
+        obj.name.includes('glass') ||
+        obj.name.includes('runner') ||
+        obj.name.includes('hud') ||
+        obj.name.includes('volumetric-rays') ||
+        obj.name.includes('plasma-')
+      ) {
+        obj.userData.excludeFromGtao = true;
+      }
       return;
     }
 

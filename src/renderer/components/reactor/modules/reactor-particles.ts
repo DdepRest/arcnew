@@ -7,8 +7,8 @@ import {
 } from "./reactor-particle-flow";
 
 export interface ReactorParticles {
-  containmentLattice: THREE.LineSegments;
-  dataNodes: THREE.Points;
+  containmentLattice: THREE.LineSegments | null;
+  dataNodes: THREE.Points | null;
   sparksSystem: THREE.Points;
   dustParticles: THREE.Points;
   bokehSystem: THREE.Points;
@@ -116,8 +116,12 @@ function createAdditivePoints(
     phases[i] = Math.random() * Math.PI * 2;
     freqs[i] = 0.4 + Math.random() * 0.6;
   }
-  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const posAttr = new THREE.BufferAttribute(pos, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  colAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute("position", posAttr);
+  geo.setAttribute("color", colAttr);
   const mat = new THREE.PointsMaterial({
     color: 0xffffff,
     size,
@@ -167,46 +171,15 @@ export function createReactorParticles(
     [1.0, "rgba(255, 255, 255, 0.0)"],
   ]);
 
-  const latticeGeo = new THREE.IcosahedronGeometry(40, 1);
-  const latticeWire = new THREE.WireframeGeometry(latticeGeo);
-  const latticeMat = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.0,
-    blending: THREE.AdditiveBlending,
-  });
-  const containmentLattice = new THREE.LineSegments(latticeWire, latticeMat);
-  containmentLattice.visible = false;
-  scene.add(containmentLattice);
-
-  const nodesGeo = new THREE.BufferGeometry();
-  nodesGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(90), 3));
-  nodesGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(90), 3));
-  const nodesMat = new THREE.PointsMaterial({
-    color: 0xffffff,
-    size: 0.15,
-    transparent: true,
-    opacity: 0.0,
-    vertexColors: true,
-    blending: THREE.AdditiveBlending,
-  });
-  const dataNodes = new THREE.Points(nodesGeo, nodesMat);
-  dataNodes.visible = false;
-  scene.add(dataNodes);
-
+  // ARC-098: Permanently hidden containmentLattice, dataNodes, and nebulaMesh no longer allocate unused GPU buffers.
+  const containmentLattice: THREE.LineSegments | null = null;
+  const dataNodes: THREE.Points | null = null;
+  const nebulaMesh: THREE.Mesh | null = null;
   const nebulaUniforms = {
     uTime: { value: 0.0 },
     uColor: { value: new THREE.Color(initColor.getHex()) },
     uIntensity: { value: 1.0 },
   };
-  const nebulaGeo = new THREE.PlaneGeometry(34, 21);
-  const nebulaMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.0, depthWrite: false });
-  const nebulaMesh = new THREE.Mesh(nebulaGeo, nebulaMat);
-  nebulaMesh.position.set(0, 0, -2.5);
-  nebulaMesh.renderOrder = -10;
-  nebulaMesh.name = "arc-space-nebula";
-  nebulaMesh.visible = false;
-  scene.add(nebulaMesh);
 
   // LAYER 1A: Ambient Spatial Dust (116 motes in scene space)
   const dustParticles = createAdditivePoints(
@@ -330,13 +303,6 @@ export function createReactorParticles(
   const dispose = () => {
     softMoteTex.dispose();
     bokehOrbTex.dispose();
-    nebulaGeo.dispose();
-    nebulaMat.dispose();
-    latticeGeo.dispose();
-    containmentLattice.geometry.dispose();
-    latticeMat.dispose();
-    dataNodes.geometry.dispose();
-    nodesMat.dispose();
     for (const sys of [dustParticles, bokehSystem, sparksSystem, energySparksSystem]) {
       sys.geometry.dispose();
       (sys.material as THREE.Material).dispose();

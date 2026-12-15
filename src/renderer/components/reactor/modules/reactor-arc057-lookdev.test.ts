@@ -28,6 +28,7 @@ import {
 } from './reactor-logo-engraving';
 import { ReactorTextureRegistry } from './reactor-texture-registry';
 import { createReactorMaterials } from './reactor-materials';
+import { resetArc098PipelineFlags, setArc098PipelineFlags } from './reactor-postfx-msaa';
 import { createReactorLighting } from './reactor-lighting';
 import { buildReactorGeometry } from './reactor-geometry';
 import {
@@ -2757,102 +2758,106 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       render: () => {},
     } as unknown as THREE.WebGLRenderer;
 
+    setArc098PipelineFlags({ singleResolveMsaa: false });
     const postfx = createReactorPostFX(scene, camera, mockRenderer, 1280, 720, GRAPHICS_PRESETS.Balanced, caps);
-    const rt1 = postfx.composer.renderTarget1;
-    const rt2 = postfx.composer.renderTarget2;
+    try {
+      const rt1 = postfx.composer.renderTarget1;
+      const rt2 = postfx.composer.renderTarget2;
 
-    // Initial MSAA symmetry
-    expect(rt1.samples).toBe(2);
-    expect(rt2.samples).toBe(2);
-    expect(rt1.samples).toBe(rt2.samples);
+      // Initial MSAA symmetry
+      expect(rt1.samples).toBe(2);
+      expect(rt2.samples).toBe(2);
+      expect(rt1.samples).toBe(rt2.samples);
 
-    let rt1Disposed = 0;
-    let rt2Disposed = 0;
-    const origRt1Dispose = rt1.dispose.bind(rt1);
-    const origRt2Dispose = rt2.dispose.bind(rt2);
-    rt1.dispose = () => {
-      rt1Disposed++;
-      origRt1Dispose();
-    };
-    rt2.dispose = () => {
-      rt2Disposed++;
-      origRt2Dispose();
-    };
+      let rt1Disposed = 0;
+      let rt2Disposed = 0;
+      const origRt1Dispose = rt1.dispose.bind(rt1);
+      const origRt2Dispose = rt2.dispose.bind(rt2);
+      rt1.dispose = () => {
+        rt1Disposed++;
+        origRt1Dispose();
+      };
+      rt2.dispose = () => {
+        rt2Disposed++;
+        origRt2Dispose();
+      };
 
-    // Eco (0) -> Balanced (2) -> Cinematic (4) -> Eco (0) transitions synchronize & dispose both targets identically
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, caps);
-    expect(rt1.samples).toBe(0);
-    expect(rt2.samples).toBe(0);
-    expect(rt1Disposed).toBeGreaterThanOrEqual(1);
-    expect(rt2Disposed).toBe(rt1Disposed);
+      // Eco (0) -> Balanced (2) -> Cinematic (4) -> Eco (0) transitions synchronize & dispose both targets identically
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, caps);
+      expect(rt1.samples).toBe(0);
+      expect(rt2.samples).toBe(0);
+      expect(rt1Disposed).toBeGreaterThanOrEqual(1);
+      expect(rt2Disposed).toBe(rt1Disposed);
 
-    const afterEcoDisposed = rt1Disposed;
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, caps);
-    expect(rt1.samples).toBe(2);
-    expect(rt2.samples).toBe(2);
-    expect(rt1Disposed).toBeGreaterThan(afterEcoDisposed);
-    expect(rt2Disposed).toBe(rt1Disposed);
+      const afterEcoDisposed = rt1Disposed;
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, caps);
+      expect(rt1.samples).toBe(2);
+      expect(rt2.samples).toBe(2);
+      expect(rt1Disposed).toBeGreaterThan(afterEcoDisposed);
+      expect(rt2Disposed).toBe(rt1Disposed);
 
-    const afterBalancedDisposed = rt1Disposed;
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
-    expect(rt1.samples).toBe(4);
-    expect(rt2.samples).toBe(4);
-    expect(rt1Disposed).toBeGreaterThan(afterBalancedDisposed);
-    expect(rt2Disposed).toBe(rt1Disposed);
+      const afterBalancedDisposed = rt1Disposed;
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
+      expect(rt1.samples).toBe(4);
+      expect(rt2.samples).toBe(4);
+      expect(rt1Disposed).toBeGreaterThan(afterBalancedDisposed);
+      expect(rt2Disposed).toBe(rt1Disposed);
 
-    // Cinematic (4x) -> Eco (0x)
-    const afterCinematicDisposed = rt1Disposed;
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, caps);
-    expect(rt1.samples).toBe(0);
-    expect(rt2.samples).toBe(0);
-    expect(rt1Disposed).toBeGreaterThan(afterCinematicDisposed);
-    expect(rt2Disposed).toBe(rt1Disposed);
+      // Cinematic (4x) -> Eco (0x)
+      const afterCinematicDisposed = rt1Disposed;
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, caps);
+      expect(rt1.samples).toBe(0);
+      expect(rt2.samples).toBe(0);
+      expect(rt1Disposed).toBeGreaterThan(afterCinematicDisposed);
+      expect(rt2Disposed).toBe(rt1Disposed);
 
-    // Same-resolution samples change (Cinematic at 2x -> Cinematic at 4x) disposes both targets once via explicit syncTargetsAndPasses check
-    postfx.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Cinematic, msaaSamples: 2 }, caps);
-    const beforeSameResSamplesChange = rt1Disposed;
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
-    expect(rt1.samples).toBe(4);
-    expect(rt2.samples).toBe(4);
-    expect(rt1Disposed).toBe(beforeSameResSamplesChange + 1);
-    expect(rt2Disposed).toBe(beforeSameResSamplesChange + 1);
+      // Same-resolution samples change (Cinematic at 2x -> Cinematic at 4x) disposes both targets once via explicit syncTargetsAndPasses check
+      postfx.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Cinematic, msaaSamples: 2 }, caps);
+      const beforeSameResSamplesChange = rt1Disposed;
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
+      expect(rt1.samples).toBe(4);
+      expect(rt2.samples).toBe(4);
+      expect(rt1Disposed).toBe(beforeSameResSamplesChange + 1);
+      expect(rt2Disposed).toBe(beforeSameResSamplesChange + 1);
 
-    // Same-resolution texture.type transition (HalfFloat -> UnsignedByte) disposes both targets once
-    const beforeTypeChangeDisposed = rt1Disposed;
-    const noHdrCaps: GpuCapabilities = { ...caps, supportsHalfFloatColorBuffer: false };
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, noHdrCaps);
-    expect(rt1.texture.type).toBe(THREE.UnsignedByteType);
-    expect(rt2.texture.type).toBe(THREE.UnsignedByteType);
-    expect(rt1Disposed).toBe(beforeTypeChangeDisposed + 1);
-    expect(rt2Disposed).toBe(beforeTypeChangeDisposed + 1);
+      // Same-resolution texture.type transition (HalfFloat -> UnsignedByte) disposes both targets once
+      const beforeTypeChangeDisposed = rt1Disposed;
+      const noHdrCaps: GpuCapabilities = { ...caps, supportsHalfFloatColorBuffer: false };
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, noHdrCaps);
+      expect(rt1.texture.type).toBe(THREE.UnsignedByteType);
+      expect(rt2.texture.type).toBe(THREE.UnsignedByteType);
+      expect(rt1Disposed).toBe(beforeTypeChangeDisposed + 1);
+      expect(rt2Disposed).toBe(beforeTypeChangeDisposed + 1);
 
-    // Verify 4+ consecutive composer.render() frames under active GTAO (odd number of swap passes) and without GTAO
-    const renderPass = postfx.composer.passes[0];
-    const recordedReadBufferSamples: number[] = [];
-    renderPass.render = (_renderer: any, _writeBuffer: any, readBuffer: THREE.WebGLRenderTarget) => {
-      recordedReadBufferSamples.push(readBuffer.samples);
-    };
-    for (let i = 1; i < postfx.composer.passes.length; i++) {
-      postfx.composer.passes[i].render = () => {};
+      // Verify 4+ consecutive composer.render() frames under active GTAO (odd number of swap passes) and without GTAO
+      const renderPass = postfx.composer.passes[0];
+      const recordedReadBufferSamples: number[] = [];
+      renderPass.render = (_renderer: any, _writeBuffer: any, readBuffer: THREE.WebGLRenderTarget) => {
+        recordedReadBufferSamples.push(readBuffer.samples);
+      };
+      for (let i = 1; i < postfx.composer.passes.length; i++) {
+        postfx.composer.passes[i].render = () => {};
+      }
+
+      // Active GTAO in Cinematic (targetSamples = 4, needsSwap = true on GTAO, ColorGrade, Output)
+      postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
+      recordedReadBufferSamples.length = 0;
+      for (let frame = 0; frame < 6; frame++) {
+        postfx.composer.render(0.016);
+      }
+      expect(recordedReadBufferSamples).toEqual([4, 4, 4, 4, 4, 4]);
+
+      // Without GTAO (Balanced with aoMode: 'off', targetSamples = 2)
+      postfx.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Balanced, aoMode: 'off' }, caps);
+      recordedReadBufferSamples.length = 0;
+      for (let frame = 0; frame < 6; frame++) {
+        postfx.composer.render(0.016);
+      }
+      expect(recordedReadBufferSamples).toEqual([2, 2, 2, 2, 2, 2]);
+    } finally {
+      postfx.dispose();
+      resetArc098PipelineFlags();
     }
-
-    // Active GTAO in Cinematic (targetSamples = 4, needsSwap = true on GTAO, ColorGrade, Output)
-    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
-    recordedReadBufferSamples.length = 0;
-    for (let frame = 0; frame < 6; frame++) {
-      postfx.composer.render(0.016);
-    }
-    expect(recordedReadBufferSamples).toEqual([4, 4, 4, 4, 4, 4]);
-
-    // Without GTAO (Balanced with aoMode: 'off', targetSamples = 2)
-    postfx.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Balanced, aoMode: 'off' }, caps);
-    recordedReadBufferSamples.length = 0;
-    for (let frame = 0; frame < 6; frame++) {
-      postfx.composer.render(0.016);
-    }
-    expect(recordedReadBufferSamples).toEqual([2, 2, 2, 2, 2, 2]);
-
-    postfx.dispose();
   });
 });
 

@@ -162,6 +162,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     }
     if (activeDiagnosticMode !== 'production') getOrCreateHelper().applyIsolation(activeDiagnosticMode);
     else disposeHelperIfIdle();
+    lighting.invalidateShadowMap?.(renderer);
     if (renderImmediately) {
       if (hasActiveOverride()) applyPostUpdateAndRender();
       else renderIsolated();
@@ -233,10 +234,12 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     swatchesVisible = showSwatches;
     if (enabled) {
       getOrCreateHelper().applyLegacyStudio(swatchesVisible);
+      lighting.invalidateShadowMap?.(renderer);
       applyPostUpdateAndRender();
     } else {
       helper?.restoreLegacyStudio();
       disposeHelperIfIdle();
+      lighting.invalidateShadowMap?.(renderer);
       if (hasActiveOverride()) applyPostUpdateAndRender();
       else renderIsolated();
     }
@@ -256,6 +259,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     helper?.restoreGrayscale();
     disposeHelperIfIdle();
     applyCameraPreset();
+    lighting.invalidateShadowMap?.(renderer);
     renderIsolated();
   };
 
@@ -292,8 +296,11 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       }
       if (grayscaleEnabled) getOrCreateHelper().applyGrayscale();
       disposeHelperIfIdle();
+      lighting.invalidateShadowMap?.(renderer);
     } catch (e: any) {
       errors.push(`Category 4 (Manual Overrides): ${e?.message || String(e)}`);
+    } finally {
+      textureRegistry.setPinnedForSession?.(false);
     }
 
     try { renderIsolated(); } catch (e: any) { errors.push(`Category 6 (Final Render): ${e?.message || String(e)}`); }
@@ -303,6 +310,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   const enterValidationSession = (): Stage1ManualOverrideSnapshot => {
     const snap = getOverrideSnapshot();
     validationSessionActive = true;
+    textureRegistry.setPinnedForSession?.(true);
     try {
       activeView = 'default';
       bloomOverride = null;
@@ -314,6 +322,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       helper?.restoreIsolation();
       helper?.restoreGrayscale();
       applyCameraPreset();
+      lighting.invalidateShadowMap?.(renderer);
       return snap;
     } catch (err) {
       exitValidationSession(snap);
@@ -367,6 +376,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     setViewPreset, setBloomOverride, setNeutralStudioMode, setDiagnosticMode, getDiagnosticMode,
     setNeutralOnlyLightingMode, setGrayscaleMode, isGrayscaleMode, getSceneStats, resetOverrides,
     dispose: () => {
+      if (validationSessionActive) textureRegistry.setPinnedForSession?.(false);
       validationSessionActive = false;
       if (activeRenderGateTokens.size > 0) {
         activeRenderGateTokens.clear();

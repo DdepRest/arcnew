@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-/**
- * Ensures `uv2` exists on any BufferGeometry so PBR `aoMap` samples properly.
- */
+/** Ensures `uv2` exists on any BufferGeometry so PBR `aoMap` samples properly. */
 export function ensureUv2(geo: THREE.BufferGeometry | null | undefined): void {
   if (!geo) return;
   const uv = geo.getAttribute('uv');
@@ -12,11 +10,7 @@ export function ensureUv2(geo: THREE.BufferGeometry | null | undefined): void {
   }
 }
 
-/**
- * Generates clean box-projected world-scale UVs for ExtrudeGeometry and custom solids
- * so beveled edges, sidewalls, and front faces all sample PBR maps at uniform physical scale
- * without stretching.
- */
+/** Box-projected world-scale UVs for ExtrudeGeometry and custom solids. */
 export function applyBoxProjectedUvs(geo: THREE.BufferGeometry, uvScale = 0.35): THREE.BufferGeometry {
   if (!geo.getAttribute('normal')) {
     geo.computeVertexNormals();
@@ -55,10 +49,6 @@ export function applyBoxProjectedUvs(geo: THREE.BufferGeometry, uvScale = 0.35):
   return geo;
 }
 
-/**
- * Creates a centered, beveled curved arc sector plate in the XY plane (extruded along Z).
- * Used for segmented anodized titanium armor plates and recessed bulkhead sectors.
- */
 export function createBeveledArcSector(
   innerR: number,
   outerR: number,
@@ -89,10 +79,6 @@ export function createBeveledArcSector(
   return applyBoxProjectedUvs(geo, 0.24);
 }
 
-/**
- * Creates a centered, beveled tapered trapezoid plate/block in the XY plane (extruded along Z).
- * Ideal for radial load-bearing struts, containment clamp pylons, exhaust cowlings, and bridge arches.
- */
 export function createBeveledTrapezoid(
   bottomW: number,
   topW: number,
@@ -125,9 +111,6 @@ export function createBeveledTrapezoid(
   return applyBoxProjectedUvs(geo, 0.35);
 }
 
-/**
- * Creates a centered, beveled regular hexagon in the XY plane (extruded along Z).
- */
 export function createBeveledHexagon(
   radius: number,
   depth: number,
@@ -157,10 +140,6 @@ export function createBeveledHexagon(
   return applyBoxProjectedUvs(geo, 0.5);
 }
 
-/**
- * Creates a centered, beveled custom polygon prism in the XY plane (extruded along Z).
- * Used for angular industrial nacelles, asymmetric auxiliary pods, structural gussets, and iris blades.
- */
 export function createBeveledPolygon(
   points: Array<[number, number]>,
   depth: number,
@@ -188,9 +167,6 @@ export function createBeveledPolygon(
   return applyBoxProjectedUvs(geo, uvScale);
 }
 
-/**
- * Builds an equilateral triangle path pointing downwards by default (vertices at -90°, 30°, 150°).
- */
 function buildTrianglePoints(radius: number, rotationOffset = -Math.PI / 2): THREE.Vector2[] {
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i < 3; i++) {
@@ -200,9 +176,6 @@ function buildTrianglePoints(radius: number, rotationOffset = -Math.PI / 2): THR
   return pts;
 }
 
-/**
- * Creates a hollow beveled equilateral triangular frame (chassis, precision bezel, ceramic liner, or iris).
- */
 export function createBeveledTriangleFrame(
   outerR: number,
   innerR: number,
@@ -220,7 +193,6 @@ export function createBeveledTriangleFrame(
 
   const innerPts = buildTrianglePoints(innerR, rotationOffset);
   const hole = new THREE.Path();
-  // Reverse winding for hole
   hole.moveTo(innerPts[0].x, innerPts[0].y);
   hole.lineTo(innerPts[2].x, innerPts[2].y);
   hole.lineTo(innerPts[1].x, innerPts[1].y);
@@ -240,9 +212,6 @@ export function createBeveledTriangleFrame(
   return applyBoxProjectedUvs(geo, 0.35);
 }
 
-/**
- * Creates a solid beveled equilateral triangular plate (e.g., recessed cavity floor or optical window).
- */
 export function createBeveledTriangleSolid(
   radius: number,
   depth: number,
@@ -270,27 +239,124 @@ export function createBeveledTriangleSolid(
   return applyBoxProjectedUvs(geo, 0.4);
 }
 
-/**
- * Creates a machined stepped ring via LatheGeometry aligned to the Reactor XY plane (revolved around Z).
- * Profile points are specified as (radius, zHeight).
- */
 export function createChamferedRingLathe(
   profilePoints: Array<[number, number]>,
   radialSegments = 72
 ): THREE.BufferGeometry {
   const pts = profilePoints.map(([r, z]) => new THREE.Vector2(r, z));
   const geo = new THREE.LatheGeometry(pts, radialSegments);
-  // Lathe revolves around Y; rotate X by +PI/2 so Y maps to +Z
   geo.rotateX(Math.PI / 2);
   geo.computeVertexNormals();
   return applyBoxProjectedUvs(geo, 0.22);
 }
 
+function normalizeBatchGeometry(raw: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (!raw.getAttribute('normal')) {
+    raw.computeVertexNormals();
+  }
+  const pos = raw.getAttribute('position');
+  if (pos && !raw.getAttribute('uv')) {
+    applyBoxProjectedUvs(raw, 0.35);
+  } else {
+    ensureUv2(raw);
+  }
+  for (const attrName of Object.keys(raw.attributes)) {
+    if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv' && attrName !== 'uv2') {
+      raw.deleteAttribute(attrName);
+    }
+  }
+  return raw;
+}
+
+function weldMergedGeometry(mergedGeo: THREE.BufferGeometry): THREE.BufferGeometry {
+  try {
+    // mergeVertices hashes position + normal + uv + uv2, preserving hard bevel normals while welding duplicate vertices.
+    const welded = BufferGeometryUtils.mergeVertices(mergedGeo, 1e-4);
+    if (welded && welded !== mergedGeo) {
+      mergedGeo.dispose();
+      ensureUv2(welded);
+      return welded;
+    }
+  } catch {
+    // Fall back safely to unwelded merged geometry if vertex welding fails.
+  }
+  ensureUv2(mergedGeo);
+  return mergedGeo;
+}
+
 /**
- * Merges a batch of static meshes sharing one material into a single draw call.
- * Handles mixed indexed/non-indexed geometries safely, guarantees uv/uv2,
- * bakes matrixWorld, and strictly disposes all intermediate source geometries.
+ * Safely bakes an InstancedMesh into world-transformed BufferGeometries (one per instance),
+ * composing `matrixWorld * instanceMatrix` without disposing the shared source geometry.
  */
+export function bakeInstancedMeshGeometries(
+  instancedMesh: THREE.InstancedMesh,
+  targetParent?: THREE.Object3D | null
+): THREE.BufferGeometry[] {
+  const count = instancedMesh.count;
+  if (!instancedMesh.geometry || count <= 0) return [];
+
+  instancedMesh.updateMatrixWorld(true);
+  targetParent?.updateMatrixWorld(true);
+
+  const invParent = targetParent ? targetParent.matrixWorld.clone().invert() : null;
+  const baseMatrix = invParent
+    ? invParent.multiply(instancedMesh.matrixWorld)
+    : instancedMesh.matrixWorld.clone();
+  const instanceMat = new THREE.Matrix4();
+  const combinedMat = new THREE.Matrix4();
+  const baked: THREE.BufferGeometry[] = [];
+
+  for (let i = 0; i < count; i++) {
+    instancedMesh.getMatrixAt(i, instanceMat);
+    combinedMat.multiplyMatrices(baseMatrix, instanceMat);
+    const cloned = instancedMesh.geometry.clone();
+    cloned.applyMatrix4(combinedMat);
+    baked.push(normalizeBatchGeometry(cloned));
+  }
+  return baked;
+}
+
+/** Bakes static InstancedMeshes sharing one material into a single welded static Mesh, disposing originals. */
+export function mergeBakedInstancedMeshes(
+  instancedMeshes: THREE.InstancedMesh[],
+  material: THREE.Material,
+  targetParent: THREE.Object3D,
+  name: string
+): THREE.Mesh | null {
+  if (instancedMeshes.length === 0) return null;
+  const bakedList: THREE.BufferGeometry[] = [];
+  for (const inst of instancedMeshes) {
+    const geos = bakeInstancedMeshGeometries(inst, targetParent);
+    for (let i = 0; i < geos.length; i++) bakedList.push(geos[i]);
+  }
+  if (bakedList.length === 0) return null;
+  const allIndexed = bakedList.every((g) => Boolean(g.index));
+  const normalized = bakedList.map((g) => {
+    if (!allIndexed && g.index) { const ni = g.toNonIndexed(); g.dispose(); return ni; }
+    return g;
+  });
+  const mergedRaw = BufferGeometryUtils.mergeGeometries(normalized, false);
+  for (let i = 0; i < normalized.length; i++) normalized[i].dispose();
+
+  const disposedOriginals = new Set<THREE.BufferGeometry>();
+  for (const inst of instancedMeshes) {
+    inst.parent?.remove(inst);
+    if (inst.geometry && !disposedOriginals.has(inst.geometry)) {
+      disposedOriginals.add(inst.geometry);
+      inst.geometry.dispose();
+    }
+    inst.dispose?.();
+  }
+  if (!mergedRaw) return null;
+  const mergedMesh = new THREE.Mesh(weldMergedGeometry(mergedRaw), material);
+  mergedMesh.name = name;
+  mergedMesh.updateMatrix();
+  mergedMesh.matrixAutoUpdate = false;
+  targetParent.add(mergedMesh);
+  return mergedMesh;
+}
+
+/** Merges static meshes sharing one material into a single welded draw call, disposing intermediate geometries. */
 export function mergeGeometryBatch(
   meshes: THREE.Mesh[],
   material: THREE.Material,
@@ -298,37 +364,15 @@ export function mergeGeometryBatch(
   name: string
 ): THREE.Mesh | null {
   if (meshes.length === 0) return null;
-
   const allIndexed = meshes.every((m) => Boolean(m.geometry.index));
   const geos: THREE.BufferGeometry[] = [];
   for (const mesh of meshes) {
-    const raw =
-      !allIndexed && mesh.geometry.index
-        ? mesh.geometry.toNonIndexed()
-        : mesh.geometry.clone();
+    const raw = !allIndexed && mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     raw.applyMatrix4(mesh.matrixWorld);
-
-    if (!raw.getAttribute('normal')) {
-      raw.computeVertexNormals();
-    }
-    const pos = raw.getAttribute('position');
-    if (pos && !raw.getAttribute('uv')) {
-      applyBoxProjectedUvs(raw, 0.35);
-    } else {
-      ensureUv2(raw);
-    }
-
-    // Keep only position, normal, uv, uv2 so mergeGeometries never fails on mismatched extras
-    for (const attrName of Object.keys(raw.attributes)) {
-      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv' && attrName !== 'uv2') {
-        raw.deleteAttribute(attrName);
-      }
-    }
-    geos.push(raw);
+    geos.push(normalizeBatchGeometry(raw));
   }
-
-  const mergedGeo = BufferGeometryUtils.mergeGeometries(geos, false);
-  geos.forEach((g) => g.dispose());
+  const mergedRaw = BufferGeometryUtils.mergeGeometries(geos, false);
+  for (let i = 0; i < geos.length; i++) geos[i].dispose();
 
   const disposedOriginals = new Set<THREE.BufferGeometry>();
   for (const mesh of meshes) {
@@ -338,11 +382,8 @@ export function mergeGeometryBatch(
       mesh.geometry.dispose();
     }
   }
-
-  if (!mergedGeo) return null;
-
-  ensureUv2(mergedGeo);
-  const mergedMesh = new THREE.Mesh(mergedGeo, material);
+  if (!mergedRaw) return null;
+  const mergedMesh = new THREE.Mesh(weldMergedGeometry(mergedRaw), material);
   mergedMesh.name = name;
   mergedMesh.updateMatrix();
   mergedMesh.matrixAutoUpdate = false;

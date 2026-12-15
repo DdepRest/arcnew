@@ -155,7 +155,7 @@ export function applyCenteredPlasmaUvs(
       u = 0.5 + x * invSpan;
       v = 0.5 + y * invSpan;
     } else {
-      const r = Math.hypot(x, y);
+      const r = Math.sqrt(x * x + y * y);
       const dirX = r > 1e-5 ? x / r : 1.0;
       const dirY = r > 1e-5 ? y / r : 0.0;
       const radialFrac = Math.min(0.47, Math.max(0.36, (r / safeRadius) * 0.46 - Math.abs(z) * 0.12));
@@ -190,7 +190,9 @@ export function bakeRadialPlasmaVertexColors(
   const colors = new Float32Array(pos.count * 3);
 
   for (let i = 0; i < pos.count; i++) {
-    const r = Math.hypot(pos.getX(i), pos.getY(i));
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const r = Math.sqrt(px * px + py * py);
     const t = Math.min(1, Math.max(0, (r - innerRadius) / span));
     const smoothT = t * t * (3 - 2 * t);
     colors[i * 3] = innerRgb[0] + (outerRgb[0] - innerRgb[0]) * smoothT;
@@ -258,9 +260,11 @@ export function createCorePlasmaController(
   ) => {
     const aniso = Math.max(1, Math.min(config.anisotropy, maxAniso));
     for (const tex of [thermalMap, hotCoreMap, outerEnvelopeMap]) {
-      tex.anisotropy = aniso;
-      tex.minFilter = minFilter;
-      tex.needsUpdate = true;
+      if (tex.anisotropy !== aniso || tex.minFilter !== minFilter) {
+        tex.anisotropy = aniso;
+        tex.minFilter = minFilter;
+        tex.needsUpdate = true;
+      }
     }
     applyMode(resolveCorePlasmaMode(config));
   };

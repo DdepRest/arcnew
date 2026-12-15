@@ -114,7 +114,7 @@ function measureLinearScalarMapStats(tex: THREE.CanvasTexture): {
   let sum = 0;
 
   for (let i = 0; i < pixelCount; i++) {
-    const val = data[i * 4] / 255;
+    const val = data[i * 4 + 1] / 255;
     if (val < min) min = val;
     if (val > max) max = val;
     sum += val;
@@ -418,7 +418,7 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
 
     const disposeCounts = new Map<THREE.Texture, number>();
     const trackTex = (tex?: THREE.Texture) => {
-      if (!tex) return;
+      if (!tex || disposeCounts.has(tex)) return;
       disposeCounts.set(tex, 0);
       const origDispose = tex.dispose.bind(tex);
       tex.dispose = () => {

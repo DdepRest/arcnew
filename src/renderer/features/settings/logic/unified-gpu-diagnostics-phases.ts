@@ -100,59 +100,57 @@ export function createInitialPresetBenchmarks(): UnifiedPresetBenchmarkResult[] 
   return GRAPHICS_PRESET_ORDER.map((presetId) => {
     const cfg = GRAPHICS_PRESETS[presetId];
     return {
-      presetId,
-      labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
-      status: 'SKIPPED',
-      reason: 'Не выполнялось',
-      textureReadiness: 'SKIPPED',
+      presetId, labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
+      status: 'SKIPPED', reason: 'Не выполнялось', textureReadiness: 'SKIPPED',
       requestedTextureResolution: cfg.textureResolution,
-      expectedPbrTier: cfg.textureResolution,
-      activePbrTier: cfg.textureResolution,
-      textureWaitMs: 0,
-      avgFps: null,
-      minFps: null,
-      avgFrameTimeMs: null,
-      p95FrameTimeMs: null,
-      threeUpdateTimeMs: null,
-      drawCalls: null,
-      particleCount: null,
-      sampleCount: 0,
-      renderedFrameDelta: 0,
-      cpuLoadPercent: null,
-      gpuLoadPercent: null,
-      effectiveRenderScale: null,
-      effectiveMsaaSamples: null,
-      effectiveFxaaEnabled: null,
-      effectiveColorBufferPrecision: null,
-      liveAaState: null,
+      expectedPbrTier: cfg.textureResolution, activePbrTier: cfg.textureResolution, textureWaitMs: 0,
+      avgFps: null, minFps: null, avgFrameTimeMs: null, p95FrameTimeMs: null,
+      threeUpdateTimeMs: null, drawCalls: null, particleCount: null,
+      sampleCount: 0, renderedFrameDelta: 0, cpuLoadPercent: null, gpuLoadPercent: null,
+      effectiveRenderScale: null, effectiveMsaaSamples: null, effectiveFxaaEnabled: null,
+      effectiveColorBufferPrecision: null, liveAaState: null,
     };
   });
+}
+
+export function evaluateAntialiasingInvariants(
+  liveAa: {
+    singleResolveMsaa?: boolean;
+    sceneTargetSamples?: number;
+    renderTarget1Samples: number;
+    renderTarget2Samples: number;
+    renderTarget1TextureType: number;
+    renderTarget2TextureType: number;
+    fxaaPassEnabled: boolean;
+  },
+  expectedMsaa: number,
+  expectedTexType: number,
+  expectedFxaa: boolean,
+  runtimeEffectiveMsaa = expectedMsaa
+): boolean {
+  const msaaMatches = liveAa.singleResolveMsaa === true
+    ? (liveAa.sceneTargetSamples ?? 0) === expectedMsaa && liveAa.renderTarget1Samples === 0 && liveAa.renderTarget2Samples === 0
+    : liveAa.renderTarget1Samples === expectedMsaa && liveAa.renderTarget2Samples === expectedMsaa;
+  return (
+    runtimeEffectiveMsaa === expectedMsaa &&
+    msaaMatches &&
+    liveAa.renderTarget1TextureType === expectedTexType &&
+    liveAa.renderTarget2TextureType === expectedTexType &&
+    liveAa.fxaaPassEnabled === expectedFxaa
+  );
 }
 
 export function createInitialAaVerifications(): UnifiedAaVerificationResult[] {
   return GRAPHICS_PRESET_ORDER.map((presetId) => {
     const cfg = GRAPHICS_PRESETS[presetId];
     return {
-      presetId,
-      labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
-      status: 'SKIPPED',
-      reason: 'Не выполнялось',
-      requestedColorBufferPrecision: cfg.colorBufferPrecision,
-      effectiveColorBufferPrecision: cfg.colorBufferPrecision,
-      expectedTextureType: THREE.HalfFloatType,
-      renderTarget1TextureType: null,
-      renderTarget2TextureType: null,
-      requestedMsaaSamples: cfg.msaaSamples,
-      expectedResolvedMsaa: cfg.msaaSamples,
-      runtimeEffectiveMsaa: null,
-      renderTarget1Samples: null,
-      renderTarget2Samples: null,
-      requestedFxaaEnabled: cfg.fxaaEnabled,
-      expectedFxaaEnabled: cfg.fxaaEnabled,
-      actualFxaaPassEnabled: null,
-      hardwareClampedMsaa: false,
-      zeroMsaaAndFxaaDisabled: false,
-      invariantsPassed: false,
+      presetId, labelRu: GRAPHICS_PRESET_META[presetId].titleRu, status: 'SKIPPED', reason: 'Не выполнялось',
+      requestedColorBufferPrecision: cfg.colorBufferPrecision, effectiveColorBufferPrecision: cfg.colorBufferPrecision,
+      expectedTextureType: THREE.HalfFloatType, renderTarget1TextureType: null, renderTarget2TextureType: null,
+      requestedMsaaSamples: cfg.msaaSamples, expectedResolvedMsaa: cfg.msaaSamples, runtimeEffectiveMsaa: null,
+      renderTarget1Samples: null, renderTarget2Samples: null, requestedFxaaEnabled: cfg.fxaaEnabled,
+      expectedFxaaEnabled: cfg.fxaaEnabled, actualFxaaPassEnabled: null, hardwareClampedMsaa: false,
+      zeroMsaaAndFxaaDisabled: false, invariantsPassed: false,
     };
   });
 }
@@ -283,14 +281,14 @@ export async function runPresetBenchmarksAndAaPhase(params: {
     const expectedTexType = expectedHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const liveAa = capturePort.getAntialiasingState();
 
-    // 8. Validate ARC-067 AA invariants
-    const invariantsPassed =
-      runtimeEff.msaaSamples === expectedSanitized.msaaSamples &&
-      liveAa.renderTarget1Samples === expectedSanitized.msaaSamples &&
-      liveAa.renderTarget2Samples === expectedSanitized.msaaSamples &&
-      liveAa.renderTarget1TextureType === expectedTexType &&
-      liveAa.renderTarget2TextureType === expectedTexType &&
-      liveAa.fxaaPassEnabled === expectedFxaa;
+    // 8. Validate ARC-067 / ARC-098 AA invariants (supports both Single-Resolve MSAA and legacy dual-MSAA composer)
+    const invariantsPassed = evaluateAntialiasingInvariants(
+      liveAa,
+      expectedSanitized.msaaSamples,
+      expectedTexType,
+      expectedFxaa,
+      runtimeEff.msaaSamples
+    );
 
     const hardwareClampedMsaa = expectedSanitized.msaaSamples < rawPresetCfg.msaaSamples;
     const zeroMsaaAndFxaaDisabled = expectedSanitized.msaaSamples === 0 && !expectedFxaa;
@@ -386,7 +384,7 @@ export async function runPresetBenchmarksAndAaPhase(params: {
       cpuLoadPercent,
       gpuLoadPercent,
       effectiveRenderScale: runtimeEff.renderScale,
-      effectiveMsaaSamples: liveAa.renderTarget1Samples,
+      effectiveMsaaSamples: liveAa.singleResolveMsaa === true ? (liveAa.sceneTargetSamples ?? 0) : liveAa.renderTarget1Samples,
       effectiveFxaaEnabled: liveAa.fxaaPassEnabled,
       effectiveColorBufferPrecision: expectedHalfFloat ? 'halfFloat' : 'unsignedByte',
       liveAaState: liveAa,

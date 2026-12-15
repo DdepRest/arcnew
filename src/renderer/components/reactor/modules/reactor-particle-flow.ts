@@ -106,6 +106,15 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3.0 - 2.0 * t);
 }
 
+function markContiguousUpdate(attr: THREE.BufferAttribute | undefined, activeCount: number): void {
+  if (!attr || activeCount <= 0) return;
+  const maxElems = attr.count * attr.itemSize;
+  const elemCount = Math.min(maxElems, activeCount * attr.itemSize);
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, elemCount);
+  attr.needsUpdate = true;
+}
+
 function updateAmbientPool(
   sys: THREE.Points | null | undefined, activeCount: number, baseSize: number, sizeBoost: number, baseOpacity: number,
   dt: number, elapsedTime: number, cx: number, cy: number, isListening: boolean, motionScale: number,
@@ -119,6 +128,12 @@ function updateAmbientPool(
   const phases = sys.userData.phases as Float32Array | undefined;
   const freqs = sys.userData.freqs as Float32Array | undefined;
   const ambR = accentColor.r * 0.94 + 0.06, ambG = accentColor.g * 0.94 + 0.06, ambB = accentColor.b * 0.94 + 0.06;
+  const dtMotion = dt * motionScale;
+  const pullNum = (0.14 + smoothTotal * 0.28) * motionScale;
+  const swirlNum = (0.12 + smoothMid * 0.18) * motionScale;
+  const lumAudio = 0.85 + smoothTotal * 0.25 + smoothTreble * 0.25;
+  const t36 = elapsedTime * 0.36;
+  const t30 = elapsedTime * 0.30;
 
   for (let i = 0; i < activeCount; i++) {
     const ix = i * 3;
@@ -126,20 +141,22 @@ function updateAmbientPool(
     const freq = freqs ? freqs[i] : 0.45;
     let px = positions[ix], py = positions[ix + 1];
     const relX = px - cx, relY = py - cy;
-    let rRel = Math.hypot(relX, relY) || 2.5;
+    let rRel = Math.sqrt(relX * relX + relY * relY) || 2.5;
 
     if (isListening) {
-      const pull = ((0.14 + smoothTotal * 0.28) * motionScale) / rRel;
-      const swirl = ((0.12 + smoothMid * 0.18) * motionScale) / rRel;
+      const invR = 1.0 / rRel;
+      const pull = pullNum * invR;
+      const swirl = swirlNum * invR;
       px += (-relX * pull - relY * swirl) * dt;
       py += (-relY * pull + relX * swirl) * dt;
     } else {
-      px += Math.sin(elapsedTime * 0.36 + phase) * 0.14 * dt * motionScale;
-      py += (0.08 + Math.cos(elapsedTime * 0.30 + phase) * 0.10) * dt * motionScale;
+      px += Math.sin(t36 + phase) * 0.14 * dtMotion;
+      py += (0.08 + Math.cos(t30 + phase) * 0.10) * dtMotion;
     }
     if (py > 8.5) py = -8.4; else if (py < -8.5) py = 8.4;
     if (px > 14.7) px = -14.6; else if (px < -14.7) px = 14.6;
-    rRel = Math.hypot(px - cx, py - cy);
+    const dx = px - cx, dy = py - cy;
+    rRel = Math.sqrt(dx * dx + dy * dy);
     if (rRel <= 1.42) {
       const ang = rng() * Math.PI * 2;
       rRel = 6.2 + rng() * 6.5;
@@ -151,12 +168,12 @@ function updateAmbientPool(
       const edgeX = Math.max(0.0, Math.min(1.0, (14.75 - Math.abs(px)) / 1.15));
       const edgeY = Math.max(0.0, Math.min(1.0, (8.52 - Math.abs(py)) / 0.85));
       const shimmer = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(elapsedTime * freq + phase));
-      const lum = shimmer * edgeX * edgeY * evaluateCaptureFade(rRel) * (0.85 + smoothTotal * 0.25 + smoothTreble * 0.25);
+      const lum = shimmer * edgeX * edgeY * evaluateCaptureFade(rRel) * lumAudio;
       colors[ix] = ambR * lum; colors[ix + 1] = ambG * lum; colors[ix + 2] = ambB * lum;
     }
   }
-  posAttr.needsUpdate = true;
-  if (colAttr) colAttr.needsUpdate = true;
+  markContiguousUpdate(posAttr, activeCount);
+  markContiguousUpdate(colAttr, activeCount);
   if (sys.material instanceof THREE.PointsMaterial) {
     sys.material.size = baseSize + sizeBoost;
     sys.material.opacity = Math.min(0.88, baseOpacity * stageRings);
@@ -223,22 +240,31 @@ export function createReactorParticleFlowController(
       const baseG = accentColor.g * 0.96 + 0.04;
       const baseB = accentColor.b * 0.96 + 0.04;
 
+      const dtMotion = dt * motionScale;
+      const streamLumAudio = 0.78 + smoothTotal * 0.52 + smoothBass * 0.42 + smoothMid * 0.32;
+      const listenPullBase = (0.64 + smoothTotal * 1.48 + smoothBass * 0.58) * motionScale;
+      const listenSwirlBase = 0.48 + smoothMid * 0.88 + smoothTotal * 0.25;
+      const listenHeatAudio = 0.45 + smoothTotal * 0.65;
+      const procSwirl = (1.15 + smoothTotal * 0.75 + smoothMid * 0.55) * motionScale;
+      const speakOutBase = (0.58 + smoothBass * 1.55 + smoothMid * 0.85 + smoothTotal * 0.45) * motionScale;
+      const speakSwirl = (0.24 + smoothMid * 0.36) * motionScale;
+
       for (let i = 0; i < ac.stream; i++) {
         const ix = i * 3;
         const phase = phases ? phases[i] : i * 1.13;
         const freq = freqs ? freqs[i] : 0.72;
         let px = positions[ix], py = positions[ix + 1], pz = positions[ix + 2];
-        let rDist = Math.hypot(px, py) || 5.8;
+        let rDist = Math.sqrt(px * px + py * py) || 5.8;
         const invR = 1.0 / rDist;
         const rx = px * invR, ry = py * invR;
 
         if (isListening) {
-          const pull = (0.64 + smoothTotal * 1.48 + smoothBass * 0.58) * (0.75 + 1.35 / Math.max(rDist, 1.35)) * motionScale;
-          const swirl = ((0.48 + smoothMid * 0.88 + smoothTotal * 0.25) * Math.pow(2.4 / Math.max(rDist, 1.4), 0.65) + Math.sin(3.0 * Math.atan2(py, px)) * 0.22) * motionScale;
+          const pull = listenPullBase * (0.75 + 1.35 / Math.max(rDist, 1.35));
+          const swirl = (listenSwirlBase * Math.pow(2.4 / Math.max(rDist, 1.4), 0.65) + Math.sin(3.0 * Math.atan2(py, px)) * 0.22) * motionScale;
           px += (-rx * pull - ry * swirl) * dt;
           py += (-ry * pull + rx * swirl) * dt;
-          pz += (-pz * 0.85 + Math.sin(elapsedTime * 1.8 + phase) * 0.06) * dt * motionScale;
-          rDist = Math.hypot(px, py);
+          pz += (-pz * 0.85 + Math.sin(elapsedTime * 1.8 + phase) * 0.06) * dtMotion;
+          rDist = Math.sqrt(px * px + py * py);
           if (rDist <= 1.42 || rDist > 7.6) {
             if (rDist <= 1.42) absorbedCount++;
             const ang = -Math.PI / 2 + ((i % 3) * Math.PI * 2) / 3 + (rng() - 0.5) * 1.55;
@@ -249,18 +275,16 @@ export function createReactorParticleFlowController(
           }
         } else if (isProcessing) {
           const radial = (1.85 + ((i % 14) / 14) * 3.15 - rDist) * 1.45 * motionScale;
-          const swirl = (1.15 + smoothTotal * 0.75 + smoothMid * 0.55) * motionScale;
-          px += (rx * radial - ry * swirl) * dt;
-          py += (ry * radial + rx * swirl) * dt;
-          pz += Math.sin(elapsedTime * 2.6 + phase) * 0.08 * dt * motionScale;
-          rDist = Math.hypot(px, py);
+          px += (rx * radial - ry * procSwirl) * dt;
+          py += (ry * radial + rx * procSwirl) * dt;
+          pz += Math.sin(elapsedTime * 2.6 + phase) * 0.08 * dtMotion;
+          rDist = Math.sqrt(px * px + py * py);
         } else if (isSpeaking) {
-          const out = (0.58 + smoothBass * 1.55 + smoothMid * 0.85 + smoothTotal * 0.45) * Math.max(0.35, Math.min(1.35, 3.8 * invR)) * motionScale;
-          const swirl = (0.24 + smoothMid * 0.36) * motionScale;
-          px += (rx * out - ry * swirl) * dt;
-          py += (ry * out + rx * swirl) * dt;
-          pz += Math.cos(elapsedTime * 2.2 + phase) * 0.07 * dt * motionScale;
-          rDist = Math.hypot(px, py);
+          const out = speakOutBase * Math.max(0.35, Math.min(1.35, 3.8 * invR));
+          px += (rx * out - ry * speakSwirl) * dt;
+          py += (ry * out + rx * speakSwirl) * dt;
+          pz += Math.cos(elapsedTime * 2.2 + phase) * 0.07 * dtMotion;
+          rDist = Math.sqrt(px * px + py * py);
           if (rDist > 6.8 || rDist <= 1.42) {
             const ang = -Math.PI / 2 + ((i % 3) * Math.PI * 2) / 3 + (rng() - 0.5) * 1.35;
             rDist = 1.68 + rng() * 0.55;
@@ -272,14 +296,14 @@ export function createReactorParticleFlowController(
           const tt = Math.cos(elapsedTime * 13.0 + i * 1.3) * 1.15 * motionScale;
           px += (rx * tr - ry * tt) * dt;
           py += (ry * tr + rx * tt) * dt;
-          rDist = Math.hypot(px, py);
+          rDist = Math.sqrt(px * px + py * py);
         } else {
           const radial = (1.95 + ((i % 18) / 18) * 4.45 - rDist) * 0.06 * motionScale;
           const orbit = (0.18 + 0.14 * Math.sin(phase)) * motionScale;
           px += (rx * radial - ry * orbit) * dt;
           py += (ry * radial + rx * orbit) * dt;
-          pz += Math.sin(elapsedTime * 0.55 + phase) * 0.04 * dt * motionScale;
-          rDist = Math.hypot(px, py);
+          pz += Math.sin(elapsedTime * 0.55 + phase) * 0.04 * dtMotion;
+          rDist = Math.sqrt(px * px + py * py);
         }
 
         if (rDist <= 1.42) {
@@ -293,16 +317,16 @@ export function createReactorParticleFlowController(
         if (colors) {
           const fade = evaluateCaptureFade(rDist) * (1.0 - smoothstep(6.2, 7.2, rDist));
           const wave = 0.5 + 0.5 * Math.sin(elapsedTime * freq + phase);
-          const heat = isListening ? 1.0 + (1.0 - Math.min(1.0, (rDist - 1.42) / 3.2)) * (0.45 + smoothTotal * 0.65) : 1.0;
-          const lum = fade * (0.55 + wave * 0.75) * heat * (0.78 + smoothTotal * 0.52 + smoothBass * 0.42 + smoothMid * 0.32);
+          const heat = isListening ? 1.0 + (1.0 - Math.min(1.0, (rDist - 1.42) / 3.2)) * listenHeatAudio : 1.0;
+          const lum = fade * (0.55 + wave * 0.75) * heat * streamLumAudio;
           const capShift = isListening ? smoothstep(2.8, 1.52, rDist) * 0.28 : 0.0;
           colors[ix] = (baseR + (1.0 - baseR) * capShift) * lum;
           colors[ix + 1] = (baseG + (0.68 - baseG) * capShift) * lum;
           colors[ix + 2] = (baseB + (0.35 - baseB) * capShift) * lum;
         }
       }
-      posAttr.needsUpdate = true;
-      if (colAttr) colAttr.needsUpdate = true;
+      markContiguousUpdate(posAttr, ac.stream);
+      markContiguousUpdate(colAttr, ac.stream);
       if (streamSys.material instanceof THREE.PointsMaterial) {
         streamSys.material.size = (0.38 + smoothBass * 0.12) * listeningSizeMult;
         streamSys.material.opacity = Math.min(0.96, (0.82 + smoothTotal * 0.14) * stageRings);
@@ -318,41 +342,34 @@ export function createReactorParticleFlowController(
       const colors = colAttr ? (colAttr.array as Float32Array) : null;
       const phases = sparksSys.userData.phases as Float32Array | undefined;
       const actMult = (0.85 + smoothTreble * 1.85 + smoothMid * 1.10 + smoothTotal * 0.75) * Math.max(0.35, particleIntensity * signatureEmission * signatureParticleFocus) * motionScale;
-      const hotR = Math.min(1.0, accentColor.r * 0.85 + 0.15);
-      const hotG = Math.min(1.0, accentColor.g * 0.75 + 0.22);
-      const hotB = Math.min(1.0, accentColor.b * 0.75 + 0.12);
-
+      const hotR = Math.min(1.0, accentColor.r * 0.85 + 0.15), hotG = Math.min(1.0, accentColor.g * 0.75 + 0.22), hotB = Math.min(1.0, accentColor.b * 0.75 + 0.12);
+      const rSpdBase = (0.55 + smoothTreble * 1.35 + smoothMid * 0.75) * actMult;
+      const tSpd = (0.85 + smoothTreble * 1.25) * actMult;
+      const dtMotion = dt * motionScale;
+      const sparkLumAudio = 0.72 + smoothTreble * 1.15 + smoothMid * 0.55;
       for (let i = 0; i < ac.sparks; i++) {
-        const ix = i * 3;
-        const phase = phases ? phases[i] : i * 0.91;
+        const ix = i * 3, phase = phases ? phases[i] : i * 0.91;
         let px = positions[ix], py = positions[ix + 1], pz = positions[ix + 2];
-        let rDist = Math.hypot(px, py) || 1.8;
-        const rx = px / rDist, ry = py / rDist;
+        let rDist = Math.sqrt(px * px + py * py) || 1.8;
+        const invR = 1.0 / rDist, rx = px * invR, ry = py * invR;
         const rDir = isListening ? -1.0 : isSpeaking ? 1.15 : 0.35 * Math.sin(elapsedTime * 2.4 + phase);
-        const rSpd = (0.55 + smoothTreble * 1.35 + smoothMid * 0.75) * rDir * actMult;
-        const tSpd = (0.85 + smoothTreble * 1.25) * actMult;
-
-        px += (rx * rSpd - ry * tSpd) * dt;
-        py += (ry * rSpd + rx * tSpd) * dt;
-        pz += Math.sin(elapsedTime * 6.0 + phase) * 0.12 * dt * motionScale;
-        rDist = Math.hypot(px, py);
+        const rSpd = rSpdBase * rDir;
+        px += (rx * rSpd - ry * tSpd) * dt; py += (ry * rSpd + rx * tSpd) * dt;
+        pz += Math.sin(elapsedTime * 6.0 + phase) * 0.12 * dtMotion;
+        rDist = Math.sqrt(px * px + py * py);
         if (rDist <= 1.42 || rDist > 4.25) {
           if (isListening && rDist <= 1.42) absorbedCount++;
           const ang = -Math.PI / 2 + ((i % 3) * Math.PI * 2) / 3 + (rng() - 0.5) * 0.52;
           rDist = isListening ? 3.2 + rng() * 0.95 : 1.68 + rng() * 1.85;
-          px = Math.cos(ang) * rDist;
-          py = Math.sin(ang) * rDist;
-          pz = -0.12 + rng() * 0.36;
+          px = Math.cos(ang) * rDist; py = Math.sin(ang) * rDist; pz = -0.12 + rng() * 0.36;
         }
         positions[ix] = px; positions[ix + 1] = py; positions[ix + 2] = pz;
-
         if (colors) {
-          const lum = evaluateCaptureFade(rDist) * (1.0 - smoothstep(3.65, 4.25, rDist)) * (0.55 + 0.45 * Math.sin(elapsedTime * 9.5 + phase)) * (0.72 + smoothTreble * 1.15 + smoothMid * 0.55);
+          const lum = evaluateCaptureFade(rDist) * (1.0 - smoothstep(3.65, 4.25, rDist)) * (0.55 + 0.45 * Math.sin(elapsedTime * 9.5 + phase)) * sparkLumAudio;
           colors[ix] = hotR * lum; colors[ix + 1] = hotG * lum; colors[ix + 2] = hotB * lum;
         }
       }
-      posAttr.needsUpdate = true;
-      if (colAttr) colAttr.needsUpdate = true;
+      markContiguousUpdate(posAttr, ac.sparks); markContiguousUpdate(colAttr, ac.sparks);
       if (sparksSys.material instanceof THREE.PointsMaterial) {
         sparksSys.material.size = 0.24 + smoothTreble * 0.11;
         sparksSys.material.opacity = Math.min(0.95, (0.76 + smoothTreble * 0.20) * stageRings);
@@ -361,19 +378,11 @@ export function createReactorParticleFlowController(
 
     // LAYER 1: AMBIENT SPATIAL DUST (116 dust + 24 bokeh = 140 in scene space)
     const cx = coreCenterWorld.x, cy = coreCenterWorld.y;
-    updateAmbientPool(
-      particles.dustParticles, ac.dust, 0.26 * listeningSizeMult, (smoothTreble * 0.05) * listeningSizeMult, 0.72 + smoothTotal * 0.12,
-      dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng
-    );
-    updateAmbientPool(
-      particles.bokehSystem, ac.bokeh, 0.76 * listeningSizeMult, (smoothBass * 0.14) * listeningSizeMult, 0.42 + smoothBass * 0.10,
-      dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng
-    );
-
+    updateAmbientPool(particles.dustParticles, ac.dust, 0.26 * listeningSizeMult, (smoothTreble * 0.05) * listeningSizeMult, 0.72 + smoothTotal * 0.12, dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng);
+    updateAmbientPool(particles.bokehSystem, ac.bokeh, 0.76 * listeningSizeMult, (smoothBass * 0.14) * listeningSizeMult, 0.42 + smoothBass * 0.10, dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng);
     const baselineFlux = isListening ? 0.16 + smoothTotal * 0.48 + smoothBass * 0.24 : 0.0;
     reusableResult.absorbedEnergy = Math.min(1.0, baselineFlux + Math.min(1.0, absorbedCount * 0.18));
     return reusableResult;
   };
-
   return { updateFrame };
 }

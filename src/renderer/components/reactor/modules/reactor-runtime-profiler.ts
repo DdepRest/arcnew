@@ -10,6 +10,7 @@ import {
   type EstimateMemoryParams,
   type EstimatedGpuResourceMemory,
   type GpuTimingMode,
+  type ProfilerAntialiasingSummary,
   type ProfilerFrameSampleEvent,
   type ProfilerGpuQueryResolvedEvent,
   type ProfilerRendererInfoSnapshot,
@@ -17,19 +18,21 @@ import {
   type RuntimeProfilerSnapshot,
   type TimingDistribution,
 } from './reactor-runtime-profiler-metrics';
+import type { ActiveLightCounts, ShadowMapTelemetry } from './reactor-lighting';
 
 export {
   estimateGpuResourceMemoryBytes,
-  type EstimateMemoryParams,
-  type EstimatedGpuResourceMemory,
-  type GpuTimingMode,
-  type ProfilerFrameSampleEvent,
-  type ProfilerGpuQueryResolvedEvent,
-  type ProfilerRendererInfoSnapshot,
-  type RuntimeProfilerSampleObservers,
-  type RuntimeProfilerSnapshot,
+  type EstimateMemoryParams, type EstimatedGpuResourceMemory, type GpuTimingMode,
+  type ProfilerAntialiasingSummary, type ProfilerFrameSampleEvent, type ProfilerGpuQueryResolvedEvent,
+  type ProfilerRendererInfoSnapshot, type RuntimeProfilerSampleObservers, type RuntimeProfilerSnapshot,
   type TimingDistribution,
 } from './reactor-runtime-profiler-metrics';
+
+export interface RuntimeProfilerTelemetryProviders {
+  getShadowTelemetry?: () => ShadowMapTelemetry | null;
+  getActiveLightCounts?: () => ActiveLightCounts | null;
+  getAntialiasingSummary?: () => ProfilerAntialiasingSummary | null;
+}
 
 interface DisjointTimerExt { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number; }
 interface InFlightQuery { query: WebGLQuery; issuedAtMs: number; label: string | null; mode: GpuTimingMode; }
@@ -43,6 +46,7 @@ export interface ReactorRuntimeProfiler {
   getGpuTimingMode: () => GpuTimingMode;
   setGpuTimingMode: (mode: GpuTimingMode) => void;
   setSampleObservers: (observers: RuntimeProfilerSampleObservers | null) => void;
+  setTelemetryProviders?: (providers: RuntimeProfilerTelemetryProviders | null) => void;
   setGpuQueryIssuancePaused: (paused: boolean) => void;
   isGpuQueryIssuancePaused: () => boolean;
   getInFlightQueryCount: () => number;
@@ -74,6 +78,7 @@ export function createReactorRuntimeProfiler(
   let gpuTimingMode: GpuTimingMode = 'frame';
   let gpuQueryIssuancePaused = false;
   let sampleObservers: RuntimeProfilerSampleObservers | null = null;
+  let telemetryProviders: RuntimeProfilerTelemetryProviders | null = null;
   let activeQueryOpen = false;
   let activeQueryObj: WebGLQuery | null = null;
   let activeQueryLabel: string | null = null;
@@ -94,10 +99,7 @@ export function createReactorRuntimeProfiler(
   let diagnosticPassTimingsMs: Record<string, number> = {};
   let passDiagCursor = 0;
   let estimatedMemory: EstimatedGpuResourceMemory | null = null;
-
-  const lastRendererInfo: ProfilerRendererInfoSnapshot = {
-    calls: 0, triangles: 0, points: 0, lines: 0, geometries: 0, textures: 0,
-  };
+  const lastRendererInfo: ProfilerRendererInfoSnapshot = { calls: 0, triangles: 0, points: 0, lines: 0, geometries: 0, textures: 0 };
 
   const initExtension = () => {
     ext = null;
@@ -350,21 +352,17 @@ export function createReactorRuntimeProfiler(
       diagnosticPassTimingsMs,
       rendererInfo: lastRendererInfo,
       estimatedResourceMemoryBytes: estimatedMemory,
+      ...(telemetryProviders?.getShadowTelemetry ? { shadowTelemetry: telemetryProviders.getShadowTelemetry() } : {}),
+      ...(telemetryProviders?.getActiveLightCounts ? { activeLightCounts: telemetryProviders.getActiveLightCounts() } : {}),
+      ...(telemetryProviders?.getAntialiasingSummary ? { antialiasingSummary: telemetryProviders.getAntialiasingSummary() } : {}),
     });
 
   const reset = () => {
     discardInFlightQueries();
-    frameIntervalRing.clear();
-    cpuUpdateRing.clear();
-    cpuSubmitRing.clear();
-    gpuTimeRing.clear();
-    lastFrameTimestampMs = null;
-    currentFrameIntervalMs = null;
-    lastGpuTimeMs = null;
-    lastGpuSampleAtMs = null;
-    gpuSampleValid = false;
-    diagnosticPassTimingsMs = {};
-    passDiagCursor = 0;
+    frameIntervalRing.clear(); cpuUpdateRing.clear(); cpuSubmitRing.clear(); gpuTimeRing.clear();
+    lastFrameTimestampMs = null; currentFrameIntervalMs = null;
+    lastGpuTimeMs = null; lastGpuSampleAtMs = null; gpuSampleValid = false;
+    diagnosticPassTimingsMs = {}; passDiagCursor = 0;
   };
 
   return {
@@ -372,26 +370,20 @@ export function createReactorRuntimeProfiler(
     getGpuTimingMode: () => gpuTimingMode,
     setGpuTimingMode,
     setSampleObservers: (obs) => { sampleObservers = obs; },
+    setTelemetryProviders: (providers) => { telemetryProviders = providers; },
     setGpuQueryIssuancePaused: (paused) => { gpuQueryIssuancePaused = Boolean(paused); },
     isGpuQueryIssuancePaused: () => gpuQueryIssuancePaused,
     getInFlightQueryCount: () => inFlight.length,
-    beginMeasuredFrame,
-    beginFrameGpuQuery,
-    endFrameGpuQuery,
-    renderComposerWithPassDiagnostics,
-    endMeasuredFrame,
-    pollGpuQueries,
-    runIsolatedMeasurement,
+    beginMeasuredFrame, beginFrameGpuQuery, endFrameGpuQuery, renderComposerWithPassDiagnostics,
+    endMeasuredFrame, pollGpuQueries, runIsolatedMeasurement,
     setEstimatedResourceMemory: (estimate) => { estimatedMemory = estimate; },
     getSnapshot,
     handleContextLost: () => { contextLost = true; discardInFlightQueries(); gpuSampleValid = false; },
     handleContextRestored: () => {
-      contextLost = false;
-      timerDisabledByError = false;
-      initExtension();
+      contextLost = false; timerDisabledByError = false; initExtension();
       if (renderer?.info) renderer.info.autoReset = false;
     },
     reset,
-    dispose: () => { discardInFlightQueries(); sampleObservers = null; ext = null; gl = null; },
+    dispose: () => { discardInFlightQueries(); sampleObservers = null; telemetryProviders = null; ext = null; gl = null; },
   };
 }

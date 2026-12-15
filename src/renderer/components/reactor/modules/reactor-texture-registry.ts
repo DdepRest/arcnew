@@ -162,125 +162,80 @@ function sampleDecodedChannel(map: DecodedDataMap, u: number, v: number, channel
 }
 
 function makeCanvasTexture(
-  canvas: HTMLCanvasElement,
-  colorSpace: THREE.ColorSpace,
-  repeatX: number,
-  repeatY: number,
-  anisotropy: number,
-  trilinear: boolean
+  canvas: HTMLCanvasElement, colorSpace: THREE.ColorSpace, repeatX: number, repeatY: number, anisotropy: number, trilinear: boolean
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = colorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.generateMipmaps = true;
   tex.minFilter = trilinear ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = anisotropy;
-  tex.needsUpdate = true;
+  tex.magFilter = THREE.LinearFilter; tex.anisotropy = anisotropy; tex.needsUpdate = true;
   return tex;
 }
 
-/**
- * Generates a tangent-space normal canvas from a normalized scalar heightfield [0..1]
- * using a seamless tileable Sobel filter.
- */
+/** Generates a tangent-space normal canvas from a normalized scalar heightfield [0..1] via tileable Sobel. */
 function heightToNormalCanvas(height: Float32Array, size: number, strength: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  const canvas = document.createElement('canvas'); canvas.width = size; canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  const mask = size - 1;
-
+  const img = ctx.createImageData(size, size), data = img.data, mask = size - 1;
   for (let y = 0; y < size; y++) {
-    const ym = (y - 1) & mask;
-    const yp = (y + 1) & mask;
+    const ym = (y - 1) & mask, yp = (y + 1) & mask;
     for (let x = 0; x < size; x++) {
-      const xm = (x - 1) & mask;
-      const xp = (x + 1) & mask;
-
-      const tl = height[ym * size + xm];
-      const t = height[ym * size + x];
-      const tr = height[ym * size + xp];
-      const l = height[y * size + xm];
-      const r = height[y * size + xp];
-      const bl = height[yp * size + xm];
-      const b = height[yp * size + x];
-      const br = height[yp * size + xp];
-
-      const dx = (tr + 2 * r + br) - (tl + 2 * l + bl);
-      const dy = (bl + 2 * b + br) - (tl + 2 * t + tr);
-
-      let nx = -dx * strength;
-      let ny = -dy * strength;
-      let nz = 1.0;
+      const xm = (x - 1) & mask, xp = (x + 1) & mask;
+      const tl = height[ym * size + xm], t = height[ym * size + x], tr = height[ym * size + xp];
+      const l = height[y * size + xm], r = height[y * size + xp];
+      const bl = height[yp * size + xm], b = height[yp * size + x], br = height[yp * size + xp];
+      const dx = (tr + 2 * r + br) - (tl + 2 * l + bl), dy = (bl + 2 * b + br) - (tl + 2 * t + tr);
+      let nx = -dx * strength, ny = -dy * strength, nz = 1.0;
       const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
-      nx *= invLen;
-      ny *= invLen;
-      nz *= invLen;
-
+      nx *= invLen; ny *= invLen; nz *= invLen;
       const idx = (y * size + x) * 4;
-      data[idx] = clampByte((nx * 0.5 + 0.5) * 255);
-      data[idx + 1] = clampByte((ny * 0.5 + 0.5) * 255);
-      data[idx + 2] = clampByte((nz * 0.5 + 0.5) * 255);
-      data[idx + 3] = 255;
+      data[idx] = clampByte((nx * 0.5 + 0.5) * 255); data[idx + 1] = clampByte((ny * 0.5 + 0.5) * 255);
+      data[idx + 2] = clampByte((nz * 0.5 + 0.5) * 255); data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
   return canvas;
 }
 
-/**
- * Writes LINEAR scalar values [0..1] for data maps (roughnessMap, aoMap).
- */
 function scalarToLinearCanvas(values: Float32Array, size: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  const canvas = document.createElement('canvas'); canvas.width = size; canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
+  const img = ctx.createImageData(size, size), data = img.data;
   for (let i = 0; i < size * size; i++) {
-    const byte = clampByte(values[i] * 255);
-    const p = i * 4;
-    data[p] = byte;
-    data[p + 1] = byte;
-    data[p + 2] = byte;
-    data[p + 3] = 255;
+    const byte = clampByte(values[i] * 255), p = i * 4;
+    data[p] = byte; data[p + 1] = byte; data[p + 2] = byte; data[p + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
   return canvas;
 }
 
-/**
- * Writes LINEAR albedo reflectance [0..1] with tint, properly encoded to sRGB
- * via IEC linearToSrgb() so Three.js SRGBColorSpace decodes exact physical reflectance.
- */
-function scalarToSrgbAlbedoCanvas(
-  values: Float32Array,
-  size: number,
-  rTint = 1,
-  gTint = 1,
-  bTint = 1
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+/** Packs AO into Red (Three.js aoMap.r) and Roughness into Green (Three.js roughnessMap.g). */
+function ormToLinearCanvas(ao: Float32Array, roughness: Float32Array, size: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas'); canvas.width = size; canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
+  const img = ctx.createImageData(size, size), data = img.data;
   for (let i = 0; i < size * size; i++) {
-    const lin = values[i];
     const p = i * 4;
+    data[p] = clampByte(ao[i] * 255); data[p + 1] = clampByte(roughness[i] * 255);
+    data[p + 2] = 255; data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/** Writes LINEAR albedo reflectance [0..1] with tint, encoded to sRGB via IEC linearToSrgb(). */
+function scalarToSrgbAlbedoCanvas(values: Float32Array, size: number, rTint = 1, gTint = 1, bTint = 1): HTMLCanvasElement {
+  const canvas = document.createElement('canvas'); canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const img = ctx.createImageData(size, size), data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const lin = values[i], p = i * 4;
     data[p] = clampByte(linearToSrgb(lin * rTint) * 255);
     data[p + 1] = clampByte(linearToSrgb(lin * gTint) * 255);
     data[p + 2] = clampByte(linearToSrgb(lin * bTint) * 255);
@@ -353,12 +308,13 @@ function buildAnodizedSet(
     }
   }
 
+  const orm = makeCanvasTexture(ormToLinearCanvas(ao, rough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear);
   return {
     set: {
       albedo: makeCanvasTexture(scalarToSrgbAlbedoCanvas(albedo, size, 0.95, 0.98, 1.03), THREE.SRGBColorSpace, 2, 2, aniso, trilinear),
       normal: makeCanvasTexture(heightToNormalCanvas(height, size, 0.78), THREE.NoColorSpace, 2, 2, aniso, trilinear),
-      roughness: makeCanvasTexture(scalarToLinearCanvas(rough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
-      ao: makeCanvasTexture(scalarToLinearCanvas(ao, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+      roughness: orm,
+      ao: orm,
     },
     gunmetalRoughness: makeCanvasTexture(scalarToLinearCanvas(gunmetalRough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
     heatTintedRoughness: makeCanvasTexture(scalarToLinearCanvas(heatTintedRough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
@@ -402,11 +358,12 @@ function buildBrushedTitaniumSet(size: number, aniso: number, trilinear: boolean
     }
   }
 
+  const orm = makeCanvasTexture(ormToLinearCanvas(ao, rough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear);
   return {
     albedo: makeCanvasTexture(scalarToSrgbAlbedoCanvas(albedo, size, 0.97, 0.99, 1.02), THREE.SRGBColorSpace, 2, 2, aniso, trilinear),
     normal: makeCanvasTexture(heightToNormalCanvas(height, size, 1.15), THREE.NoColorSpace, 2, 2, aniso, trilinear),
-    roughness: makeCanvasTexture(scalarToLinearCanvas(rough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
-    ao: makeCanvasTexture(scalarToLinearCanvas(ao, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+    roughness: orm,
+    ao: orm,
   };
 }
 
@@ -468,11 +425,12 @@ function buildCarbonTwillSet(
     }
   }
 
+  const orm = makeCanvasTexture(ormToLinearCanvas(ao, rough, size), THREE.NoColorSpace, 4, 4, aniso, trilinear);
   return {
     albedo: makeCanvasTexture(scalarToSrgbAlbedoCanvas(albedo, size, 0.98, 0.99, 1.01), THREE.SRGBColorSpace, 4, 4, aniso, trilinear),
     normal: makeCanvasTexture(heightToNormalCanvas(height, size, 1.55), THREE.NoColorSpace, 4, 4, aniso, trilinear),
-    roughness: makeCanvasTexture(scalarToLinearCanvas(rough, size), THREE.NoColorSpace, 4, 4, aniso, trilinear),
-    ao: makeCanvasTexture(scalarToLinearCanvas(ao, size), THREE.NoColorSpace, 4, 4, aniso, trilinear),
+    roughness: orm,
+    ao: orm,
   };
 }
 
@@ -544,7 +502,9 @@ function disposeChannelSet(set: PbrChannelSet): void {
   try { set.albedo.dispose(); } catch {}
   try { set.normal.dispose(); } catch {}
   try { set.roughness.dispose(); } catch {}
-  try { set.ao?.dispose(); } catch {}
+  if (set.ao && set.ao !== set.roughness) {
+    try { set.ao.dispose(); } catch {}
+  }
 }
 
 function disposeBundle(bundle: ReactorPbrTextureBundle): void {
@@ -562,12 +522,11 @@ function scheduleChunk(fn: () => void): number {
   return setTimeout(fn, 0) as unknown as number;
 }
 
-/**
- * Single-owner Texture Registry managing Hybrid PBR texture tiers (256..2048)
- * with exact sRGB/Linear separation and zero double-dispose leaks.
- */
 export class ReactorTextureRegistry {
   private cache = new Map<PbrTextureTier, ReactorPbrTextureBundle>();
+  private tierUsageOrder: PbrTextureTier[] = [];
+  private readonly maxCachedTiers = 2;
+  private pinnedSessionDepth = 0;
   private activeTier: PbrTextureTier = 256;
   private appliedTier: PbrTextureTier | null = null;
   private pendingTier: PbrTextureTier | null = null;
@@ -582,16 +541,29 @@ export class ReactorTextureRegistry {
     return 256;
   }
 
-  /**
-   * Synchronous fast bootstrap tier (256px) so frame 0 renders immediately,
-   * while kicking off asynchronous preload of local hybrid PBR data PNGs.
-   */
+  private touchTier(tier: PbrTextureTier): void {
+    const idx = this.tierUsageOrder.indexOf(tier);
+    if (idx !== -1) this.tierUsageOrder.splice(idx, 1);
+    this.tierUsageOrder.push(tier);
+  }
+
+  public setPinnedForSession(pinned: boolean): void {
+    this.pinnedSessionDepth = pinned ? this.pinnedSessionDepth + 1 : Math.max(0, this.pinnedSessionDepth - 1);
+  }
+
+  public isPinnedForSession(): boolean {
+    return this.pinnedSessionDepth > 0;
+  }
+
   public getBootstrapBundle(anisotropy = 4, trilinear = true): ReactorPbrTextureBundle {
     void loadLocalDataPng('anodized');
     void loadLocalDataPng('carbon');
 
     const existing = this.cache.get(256);
-    if (existing) return existing;
+    if (existing) {
+      this.touchTier(256);
+      return existing;
+    }
 
     const anodizedPng = decodedAssetCache.get('anodized') ?? null;
     const carbonPng = decodedAssetCache.get('carbon') ?? null;
@@ -608,6 +580,7 @@ export class ReactorTextureRegistry {
       hybridAssetsUsed: Boolean(anodizedPng || carbonPng),
     };
     this.cache.set(256, bundle);
+    this.touchTier(256);
     this.activeTier = 256;
     this.appliedTier = 256;
     return bundle;
@@ -619,10 +592,6 @@ export class ReactorTextureRegistry {
     }
   }
 
-  /**
-   * Asynchronously generates (chunked across idle ticks) or returns cached PBR tier.
-   * Hero surfaces (anodized, brushedTitanium) scale up to 2048px; secondary maps cap at 1024px.
-   */
   public requestTier(
     tier: PbrTextureTier,
     anisotropy: number,
@@ -637,7 +606,8 @@ export class ReactorTextureRegistry {
     if (cached) {
       this.activeTier = tier;
       this.pendingTier = null;
-      this.updateFiltering(anisotropy, trilinear);
+      this.touchTier(tier);
+      this.applyBundleFiltering(cached, anisotropy, trilinear);
       onReady(cached);
       this.appliedTier = tier;
       this.settleWaiters('ready', (w) => w.tier === tier);
@@ -687,6 +657,7 @@ export class ReactorTextureRegistry {
 
           const fullBundle = partial as ReactorPbrTextureBundle;
           this.cache.set(tier, fullBundle);
+          this.touchTier(tier);
           this.activeTier = tier;
           this.pendingTier = null;
           onReady(fullBundle);
@@ -734,29 +705,56 @@ export class ReactorTextureRegistry {
 
   private forEachBundleTexture(bundle: ReactorPbrTextureBundle, fn: (tex: THREE.CanvasTexture) => void): void {
     for (const s of [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper]) {
-      for (const tex of [s.albedo, s.normal, s.roughness, s.ao]) {
-        if (tex) fn(tex);
-      }
+      fn(s.albedo); fn(s.normal); fn(s.roughness);
+      if (s.ao && s.ao !== s.roughness) fn(s.ao);
     }
-    fn(bundle.gunmetalRoughness);
-    fn(bundle.heatTintedRoughness);
+    fn(bundle.gunmetalRoughness); fn(bundle.heatTintedRoughness);
   }
 
-  public updateFiltering(anisotropy: number, trilinear: boolean): void {
+  private applyBundleFiltering(bundle: ReactorPbrTextureBundle, anisotropy: number, trilinear: boolean): void {
     const minFilter = trilinear ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
-    this.cache.forEach((bundle) => {
-      this.forEachBundleTexture(bundle, (tex) => {
-        if (tex.anisotropy !== anisotropy || tex.minFilter !== minFilter) {
-          tex.anisotropy = anisotropy;
-          tex.minFilter = minFilter;
-          tex.needsUpdate = true;
-        }
-      });
+    this.forEachBundleTexture(bundle, (tex) => {
+      if (tex.anisotropy !== anisotropy || tex.minFilter !== minFilter) {
+        tex.anisotropy = anisotropy; tex.minFilter = minFilter; tex.needsUpdate = true;
+      }
     });
   }
 
+  /** Updates filtering on the active tier only; inactive cached tiers update lazily on activation. */
+  public updateFiltering(anisotropy: number, trilinear: boolean): void {
+    const active = this.cache.get(this.activeTier);
+    if (active) this.applyBundleFiltering(active, anisotropy, trilinear);
+  }
+
+  public isBundleReferencedByMaterials(bundle: ReactorPbrTextureBundle, materials?: unknown): boolean {
+    if (!materials || typeof materials !== 'object') return false;
+    const owned = new Set<THREE.Texture>();
+    this.forEachBundleTexture(bundle, (tex) => owned.add(tex));
+    for (const val of Object.values(materials as Record<string, unknown>)) {
+      if (!(val instanceof THREE.Material)) continue;
+      const mat = val as THREE.MeshStandardMaterial;
+      if ((mat.map && owned.has(mat.map)) || (mat.normalMap && owned.has(mat.normalMap)) || (mat.roughnessMap && owned.has(mat.roughnessMap)) || (mat.aoMap && owned.has(mat.aoMap))) return true;
+    }
+    return false;
+  }
+
+  /** Safe max-2-tier LRU eviction: never evicts active/applied/pending/pinned or material-bound tiers. */
+  public evictUnusedTiers(materials?: unknown): PbrTextureTier[] {
+    if (this.disposed || this.pinnedSessionDepth > 0 || this.pendingTier !== null || this.cache.size <= this.maxCachedTiers) return [];
+    const evicted: PbrTextureTier[] = [];
+    for (let i = 0; i < this.tierUsageOrder.length && this.cache.size > this.maxCachedTiers; ) {
+      const candidate = this.tierUsageOrder[i];
+      if (candidate === this.activeTier || candidate === this.appliedTier) { i++; continue; }
+      const bundle = this.cache.get(candidate);
+      if (!bundle) { this.tierUsageOrder.splice(i, 1); continue; }
+      if (this.isBundleReferencedByMaterials(bundle, materials)) { i++; continue; }
+      this.cache.delete(candidate); this.tierUsageOrder.splice(i, 1);
+      disposeBundle(bundle); evicted.push(candidate);
+    }
+    return evicted;
+  }
+
   public getEstimatedTextureMemoryBytes(): number {
-    // Honest estimate: RGBA8 with mipmap chain (~1.333x base level)
     let bytes = 0;
     this.cache.forEach((bundle) => {
       this.forEachBundleTexture(bundle, (tex) => {
@@ -788,9 +786,11 @@ export class ReactorTextureRegistry {
   public disposeAll(): void {
     this.disposed = true;
     this.pendingTier = null;
+    this.pinnedSessionDepth = 0;
     this.generationToken++;
     this.settleWaiters('disposed', () => true);
     this.cache.forEach((bundle) => disposeBundle(bundle));
     this.cache.clear();
+    this.tierUsageOrder.length = 0;
   }
 }

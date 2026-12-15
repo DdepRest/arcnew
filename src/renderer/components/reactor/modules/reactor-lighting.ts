@@ -5,6 +5,24 @@ import type { GpuCapabilities } from './reactor-gpu-capabilities';
 
 let rectAreaLtcInitialized = false;
 
+export interface ShadowMapTelemetry {
+  manualShadowCachingEnabled: boolean;
+  shadowInvalidationRequests: number;
+  shadowMapActualRenders: number;
+  shadowRenderEligibleFrames: number;
+  hookedShadowCasters: number;
+  currentShadowMapSize: number;
+}
+
+export interface ActiveLightCounts {
+  hemisphere: number;
+  directional: number;
+  point: number;
+  rectArea: number;
+  totalVisible: number;
+  totalInScene: number;
+}
+
 export interface ReactorLighting {
   hemiLight: THREE.HemisphereLight;
   keyLight: THREE.DirectionalLight;
@@ -25,14 +43,14 @@ export interface ReactorLighting {
   setManualShadowCaching?: (enabled: boolean, renderer?: THREE.WebGLRenderer) => void;
   isManualShadowCachingEnabled?: () => boolean;
   getCurrentShadowMapSize?: () => number;
+  attachShadowCasterHooks?: (root: THREE.Object3D, getFrameId: () => number) => number;
+  recordShadowEligibleFrame?: (renderer: THREE.WebGLRenderer) => void;
+  getShadowTelemetry?: () => ShadowMapTelemetry;
+  resetShadowTelemetry?: () => void;
+  getActiveLightCounts?: (targetScene?: THREE.Scene) => ActiveLightCounts;
   dispose: () => void;
 }
 
-/**
- * Single source of truth for studio lighting colors, grazing positions, and tier intensities.
- * Both `createReactorLighting()` and `applyGraphicsConfig()` read from this table so initial
- * bootstrap intensities and runtime tier switches never diverge.
- */
 export const STUDIO_LIGHT_PRESETS = {
   hemi: {
     skyColor: 0xcbd3e0,
@@ -62,13 +80,6 @@ export const STUDIO_LIGHT_PRESETS = {
   },
 } as const;
 
-/**
- * Studio 4-source industrial lighting rig:
- *  A. Key Light — directional neutral-warm with controlled PCFSoftShadowMap (Cinematic / Showcase)
- *  B. Fill Light — cool technical Hemisphere + low-right DirectionalLight preserving shadow legibility
- *  C. Rim Light — back-edge accent light separating outer silhouette from deep black space
- *  D. Core Light — local dynamic PointLights inside the chamber reacting to AI state & audio
- */
 export function createReactorLighting(
   scene: THREE.Scene,
   initialColorHex: number
@@ -81,7 +92,6 @@ export function createReactorLighting(
       // Headless or mocked test environment where LTC texture init is unavailable
     }
   }
-  // Restrained neutral hemisphere lifts recessed ceramic cavities out of pure #000000 while keeping deep shadow contrast
   const hemiLight = new THREE.HemisphereLight(
     STUDIO_LIGHT_PRESETS.hemi.skyColor,
     STUDIO_LIGHT_PRESETS.hemi.groundColor,
@@ -89,7 +99,6 @@ export function createReactorLighting(
   );
   scene.add(hemiLight);
 
-  // A. Key Light (sole shadow caster, neutral-warm studio grazing angle to expose machined armor bevels)
   const keyLight = new THREE.DirectionalLight(
     STUDIO_LIGHT_PRESETS.key.color,
     STUDIO_LIGHT_PRESETS.key.intensity.standard
@@ -108,7 +117,6 @@ export function createReactorLighting(
   keyLight.shadow.radius = 2.5;
   scene.add(keyLight);
 
-  // B. Neutral studio Fill Light from lower-right grazing angle (reveals diagonal conduit rails & chamber steps)
   const fillLight = new THREE.DirectionalLight(
     STUDIO_LIGHT_PRESETS.fill.color,
     STUDIO_LIGHT_PRESETS.fill.intensity.standard
@@ -117,7 +125,6 @@ export function createReactorLighting(
   fillLight.castShadow = false;
   scene.add(fillLight);
 
-  // Overhead bevel-grazing light exposing the upper armored power bridge spine & central chamber crown
   const topSpot = new THREE.DirectionalLight(
     STUDIO_LIGHT_PRESETS.topSpot.color,
     STUDIO_LIGHT_PRESETS.topSpot.intensity.standard
@@ -126,7 +133,6 @@ export function createReactorLighting(
   topSpot.castShadow = false;
   scene.add(topSpot);
 
-  // Dedicated cool-neutral back-edge rim light separating outer metallic arcs & clamps without frontal wash
   const neutralRimLight = new THREE.DirectionalLight(
     STUDIO_LIGHT_PRESETS.neutralRim.color,
     STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard
@@ -137,13 +143,11 @@ export function createReactorLighting(
   scene.add(neutralRimLight);
   scene.add(neutralRimLight.target);
 
-  // C. Controlled Back-Rim Light separating outer silhouette and internal turbine layers from deep black space
   const rimLight = new THREE.PointLight(initialColorHex, 0.0, 15.5, 2.0);
   rimLight.position.set(0, 0, -4.2);
   rimLight.castShadow = false;
   scene.add(rimLight);
 
-  // D. Local Core & Chamber Dynamic Lights (primary plasma core glow + localized red illumination on chamber, channels & glass edges)
   const coreLight = new THREE.PointLight(initialColorHex, 0.0, 7.2, 1.55);
   coreLight.position.z = 0.26;
   coreLight.castShadow = false;
@@ -163,12 +167,58 @@ export function createReactorLighting(
 
   let currentShadowMapSize = 0;
   let lastShadowQuality: string | null = null;
-  // Manual shadow map caching stays OFF by default until hardware profiling confirms benefit and zero visual artifacts.
-  let manualShadowCachingEnabled = false;
+  // ARC-098: All shadow casters in SHADOW_CASTER_NAMES are static meshes; manual shadow caching avoids redundant per-frame PCF shadow passes.
+  let manualShadowCachingEnabled = true;
+  let shadowInvalidationRequests = 0;
+  let shadowMapActualRenders = 0;
+  let shadowRenderEligibleFrames = 0;
+  let lastShadowRenderFrameId = -1;
+  const hookedCasters: Array<{
+    obj: THREE.Object3D;
+    original: THREE.Object3D['onAfterShadow'];
+  }> = [];
+
+  const restoreShadowCasterHooks = () => {
+    for (let i = 0; i < hookedCasters.length; i++) {
+      const entry = hookedCasters[i];
+      entry.obj.onAfterShadow = entry.original;
+    }
+    hookedCasters.length = 0;
+  };
+
+  const attachShadowCasterHooks = (root: THREE.Object3D, getFrameId: () => number): number => {
+    restoreShadowCasterHooks();
+    root.traverse((obj) => {
+      if (!obj.castShadow) return;
+      if (!(obj instanceof THREE.Mesh)) return;
+      const original = obj.onAfterShadow;
+      obj.onAfterShadow = function chainedOnAfterShadow(
+        renderer: THREE.WebGLRenderer,
+        renderScene: THREE.Scene,
+        camera: THREE.Camera,
+        shadowCamera: THREE.Camera,
+        geometry: THREE.BufferGeometry,
+        depthMaterial: THREE.Material,
+        group: THREE.Group
+      ) {
+        const frameId = getFrameId();
+        if (frameId !== lastShadowRenderFrameId) {
+          lastShadowRenderFrameId = frameId;
+          shadowMapActualRenders += 1;
+        }
+        if (typeof original === 'function') {
+          original.call(this, renderer, renderScene, camera, shadowCamera, geometry, depthMaterial, group);
+        }
+      };
+      hookedCasters.push({ obj, original });
+    });
+    return hookedCasters.length;
+  };
 
   const invalidateShadowMap = (renderer: THREE.WebGLRenderer) => {
     if (renderer?.shadowMap && renderer.shadowMap.enabled && keyLight.castShadow) {
       renderer.shadowMap.needsUpdate = true;
+      shadowInvalidationRequests += 1;
     }
   };
 
@@ -178,8 +228,58 @@ export function createReactorLighting(
       renderer.shadowMap.autoUpdate = !manualShadowCachingEnabled;
       if (manualShadowCachingEnabled) {
         renderer.shadowMap.needsUpdate = true;
+        shadowInvalidationRequests += 1;
       }
     }
+  };
+
+  const recordShadowEligibleFrame = (renderer: THREE.WebGLRenderer) => {
+    if (
+      renderer?.shadowMap &&
+      renderer.shadowMap.enabled &&
+      keyLight.castShadow &&
+      (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate)
+    ) {
+      shadowRenderEligibleFrames += 1;
+    }
+  };
+
+  const getShadowTelemetry = (): ShadowMapTelemetry => ({
+    manualShadowCachingEnabled,
+    shadowInvalidationRequests,
+    shadowMapActualRenders,
+    shadowRenderEligibleFrames,
+    hookedShadowCasters: hookedCasters.length,
+    currentShadowMapSize,
+  });
+
+  const resetShadowTelemetry = () => {
+    shadowInvalidationRequests = 0;
+    shadowMapActualRenders = 0;
+    shadowRenderEligibleFrames = 0;
+    lastShadowRenderFrameId = -1;
+  };
+
+  const getActiveLightCounts = (targetScene: THREE.Scene = scene): ActiveLightCounts => {
+    const counts: ActiveLightCounts = {
+      hemisphere: 0,
+      directional: 0,
+      point: 0,
+      rectArea: 0,
+      totalVisible: 0,
+      totalInScene: 0,
+    };
+    targetScene.traverse((obj) => {
+      if (!(obj instanceof THREE.Light)) return;
+      counts.totalInScene += 1;
+      if (!obj.visible) return;
+      counts.totalVisible += 1;
+      if (obj instanceof THREE.HemisphereLight) counts.hemisphere += 1;
+      else if (obj instanceof THREE.DirectionalLight) counts.directional += 1;
+      else if (obj instanceof THREE.PointLight) counts.point += 1;
+      else if (obj instanceof THREE.RectAreaLight) counts.rectArea += 1;
+    });
+    return counts;
   };
 
   const applyGraphicsConfig = (
@@ -210,8 +310,10 @@ export function createReactorLighting(
         }
         keyLight.shadow.mapSize.set(safeSize, safeSize);
         renderer.shadowMap.needsUpdate = true;
+        shadowInvalidationRequests += 1;
       } else if (manualShadowCachingEnabled && lastShadowQuality !== quality) {
         renderer.shadowMap.needsUpdate = true;
+        shadowInvalidationRequests += 1;
       }
     } else {
       keyLight.castShadow = false;
@@ -226,71 +328,23 @@ export function createReactorLighting(
     }
     lastShadowQuality = quality;
 
-    // Balance neutral studio key/fill/hemi/topSpot deterministically from STUDIO_LIGHT_PRESETS
-    hemiLight.intensity = isEco
-      ? STUDIO_LIGHT_PRESETS.hemi.intensity.eco
-      : isShadowed
-        ? STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed
-        : STUDIO_LIGHT_PRESETS.hemi.intensity.standard;
-
-    keyLight.intensity = isEco
-      ? STUDIO_LIGHT_PRESETS.key.intensity.eco
-      : isShadowed
-        ? STUDIO_LIGHT_PRESETS.key.intensity.shadowed
-        : STUDIO_LIGHT_PRESETS.key.intensity.standard;
-
-    fillLight.intensity = isEco
-      ? STUDIO_LIGHT_PRESETS.fill.intensity.eco
-      : isShadowed
-        ? STUDIO_LIGHT_PRESETS.fill.intensity.shadowed
-        : config.shadowQuality === 'contact'
-          ? STUDIO_LIGHT_PRESETS.fill.intensity.contact
-          : STUDIO_LIGHT_PRESETS.fill.intensity.standard;
-
+    hemiLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.hemi.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed : STUDIO_LIGHT_PRESETS.hemi.intensity.standard;
+    keyLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.key.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.key.intensity.shadowed : STUDIO_LIGHT_PRESETS.key.intensity.standard;
+    fillLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.fill.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.fill.intensity.shadowed : config.shadowQuality === 'contact' ? STUDIO_LIGHT_PRESETS.fill.intensity.contact : STUDIO_LIGHT_PRESETS.fill.intensity.standard;
     topSpot.visible = true;
-    topSpot.intensity = isEco
-      ? STUDIO_LIGHT_PRESETS.topSpot.intensity.eco
-      : isShadowed
-        ? STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed
-        : STUDIO_LIGHT_PRESETS.topSpot.intensity.standard;
-
+    topSpot.intensity = isEco ? STUDIO_LIGHT_PRESETS.topSpot.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed : STUDIO_LIGHT_PRESETS.topSpot.intensity.standard;
     neutralRimLight.visible = true;
-    neutralRimLight.intensity = isEco
-      ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco
-      : isShadowed
-        ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed
-        : STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard;
+    neutralRimLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed : STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard;
 
     const showRectArea = config.dynamicPointLights === 'full' && !caps?.isSoftwareGl;
-    for (const rl of trenchRectLights) {
-      rl.visible = showRectArea;
-    }
+    for (const rl of trenchRectLights) rl.visible = showRectArea;
   };
 
-  /**
-   * Single-owner disposal: removes and disposes ONLY light resources created and owned by ReactorLighting.
-   * Does not dispose trenchLights, coreSpillLight, vertexLights, or outerClampLights (owned by geometry nodes).
-   */
   const dispose = () => {
-    if (keyLight.shadow?.map) {
-      keyLight.shadow.map.dispose();
-      keyLight.shadow.map = null;
-    }
-    const ownedLights: THREE.Light[] = [
-      hemiLight,
-      keyLight,
-      fillLight,
-      topSpot,
-      neutralRimLight,
-      rimLight,
-      coreLight,
-      innerChamberLight,
-      ...trenchRectLights,
-    ];
-    for (const light of ownedLights) {
-      light.parent?.remove(light);
-      light.dispose?.();
-    }
+    restoreShadowCasterHooks();
+    if (keyLight.shadow?.map) { keyLight.shadow.map.dispose(); keyLight.shadow.map = null; }
+    const ownedLights: THREE.Light[] = [hemiLight, keyLight, fillLight, topSpot, neutralRimLight, rimLight, coreLight, innerChamberLight, ...trenchRectLights];
+    for (const light of ownedLights) { light.parent?.remove(light); light.dispose?.(); }
     keyLight.target?.parent?.remove(keyLight.target);
     topSpot.target?.parent?.remove(topSpot.target);
     neutralRimLight.target?.parent?.remove(neutralRimLight.target);
@@ -298,21 +352,11 @@ export function createReactorLighting(
   };
 
   return {
-    hemiLight,
-    keyLight,
-    fillLight,
-    topSpot,
-    neutralRimLight,
-    rimLight,
-    coreLight,
-    innerChamberLight,
-    trenchLights,
-    trenchRectLights,
-    applyGraphicsConfig,
-    invalidateShadowMap,
-    setManualShadowCaching,
+    hemiLight, keyLight, fillLight, topSpot, neutralRimLight, rimLight, coreLight, innerChamberLight,
+    trenchLights, trenchRectLights, applyGraphicsConfig, invalidateShadowMap, setManualShadowCaching,
     isManualShadowCachingEnabled: () => manualShadowCachingEnabled,
     getCurrentShadowMapSize: () => currentShadowMapSize,
-    dispose,
+    attachShadowCasterHooks, recordShadowEligibleFrame, getShadowTelemetry, resetShadowTelemetry,
+    getActiveLightCounts, dispose,
   };
 }

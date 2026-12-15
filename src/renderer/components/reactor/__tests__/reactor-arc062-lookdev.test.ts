@@ -82,7 +82,7 @@ function measureMeanLinearScalar(tex: THREE.CanvasTexture): number {
   let sum = 0;
   let count = 0;
   for (let i = 0; i < data!.length; i += 4) {
-    sum += data![i] / 255;
+    sum += data![i + 1] / 255;
     count++;
   }
   return sum / Math.max(1, count);

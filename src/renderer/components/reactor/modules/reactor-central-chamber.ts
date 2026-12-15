@@ -123,7 +123,7 @@ export function buildCentralChamber(
     innerChassisGroup.add(edgeGroup);
   }
 
-  // Deep Multi-Tier Hexagonal Vertex Coupler Towers & Diodes (-90°, 30°, 150°)
+  // Deep Multi-Tier Hexagonal Vertex Coupler Towers & Instanced Diodes (-90°, 30°, 150°)
   const portDiodeMeshes: THREE.Mesh[] = [];
   const coreVertexLights: THREE.PointLight[] = [];
   const hexTowerGeo = createBeveledHexagon(0.36, 0.88, 0.04, 0.04);
@@ -131,6 +131,11 @@ export function buildCentralChamber(
   const hexCapGeo = createBeveledHexagon(0.22, 0.14, 0.025, 0.025);
   const hexCopperRingGeo = new THREE.TorusGeometry(0.14, 0.02, 10, 18);
   ensureUv2(hexCopperRingGeo);
+
+  const portDiodeInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.088, 16, 16), materials.coreDiodeMat, 3);
+  portDiodeInst.name = "arc-instanced-port-diodes";
+  portDiodeInst.userData.excludeFromGtao = true;
+  const diodeDummy = new THREE.Object3D();
 
   innerVertices.forEach((v, i) => {
     const cornerGroup = new THREE.Group();
@@ -157,11 +162,14 @@ export function buildCentralChamber(
     cornerGroup.add(copperRing);
     chamberCopper.push(copperRing);
 
-    const diodeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.088, 16, 16), materials.coreDiodeMat);
-    diodeMesh.position.z = 0.35;
-    diodeMesh.name = `arc-inner-port-diode-${i}`;
-    cornerGroup.add(diodeMesh);
-    portDiodeMeshes.push(diodeMesh);
+    const diodeAnchor = new THREE.Object3D();
+    diodeAnchor.position.z = 0.35;
+    diodeAnchor.name = `arc-inner-port-diode-${i}`;
+    cornerGroup.add(diodeAnchor);
+
+    diodeDummy.position.set(v.x, v.y, v.z + 0.35);
+    diodeDummy.updateMatrix();
+    portDiodeInst.setMatrixAt(i, diodeDummy.matrix);
 
     const vertexLight = new THREE.PointLight(materials.currentColor.getHex(), 0.42, 4.8, 1.70);
     vertexLight.position.set(v.x, v.y, v.z + 0.36);
@@ -172,6 +180,12 @@ export function buildCentralChamber(
     innerChassisGroup.add(cornerGroup);
   });
 
+  portDiodeInst.instanceMatrix.needsUpdate = true;
+  portDiodeInst.computeBoundingSphere();
+  portDiodeInst.updateMatrix();
+  portDiodeInst.matrixAutoUpdate = false;
+  innerChassisGroup.add(portDiodeInst);
+  portDiodeMeshes.push(portDiodeInst);
   group.add(innerChassisGroup);
 
   // LAYER 3: Deep Stepped Matte Ceramic Isolation Well, Focus Coils & Iris Guide Rails
@@ -240,9 +254,9 @@ export function buildCentralChamber(
   outerEnvelopeMesh.name = "arc-plasma-outer-envelope";
   outerEnvelopeMesh.position.z = -0.525;
   outerEnvelopeMesh.renderOrder = 1;
+  outerEnvelopeMesh.userData.excludeFromGtao = true;
   group.add(outerEnvelopeMesh);
 
-  // Three Symmetrical Mounting Jaws at 90°, 210°, 330° (r=[0.583..0.860], strictly clear of 0.568 main body)
   const emitterArmGeo = createBeveledTrapezoid(0.19, 0.13, 0.24, 0.064, 0.010, 0.010);
   const coreMountJawGeo = createBeveledTrapezoid(0.14, 0.10, 0.14, 0.056, 0.008, 0.008);
   const coreContactStudGeo = createBeveledTrapezoid(0.054, 0.042, 0.058, 0.044, 0.006, 0.006);
@@ -253,7 +267,6 @@ export function buildCentralChamber(
     addStatic(shell, coreContactStudGeo, materials.copperWinding, chamberCopper, Math.cos(jawA) * 0.618, Math.sin(jawA) * 0.618, -0.435, jawA + Math.PI / 2);
   }
 
-  // Main Plasma Body (r=0.54 -> 69.2% radius / 47.9% area of 0.78 aperture) & White-Hot Singularity Heart (r=0.145)
   const triangularCoreMesh = new THREE.Mesh(
     applyCenteredPlasmaUvs(createBeveledTriangleSolid(0.54, 0.124, 0.014, 0.014), 0.568),
     materials.singularityCoreEmissiveMat
@@ -270,9 +283,9 @@ export function buildCentralChamber(
   whiteHotCoreMesh.name = "arc-plasma-white-core";
   whiteHotCoreMesh.position.z = -0.285;
   whiteHotCoreMesh.renderOrder = 3;
+  whiteHotCoreMesh.userData.excludeFromGtao = true;
   group.add(whiteHotCoreMesh);
 
-  // Front Electromagnetic Containment Field, Inner Wireframe & Single Core Spill Light
   const containmentFieldMesh = new THREE.Mesh(
     bakeRadialPlasmaVertexColors(
       applyCenteredPlasmaUvs(createBeveledTriangleFrame(0.64, 0.45, 0.032, 0.008, 0.008), 0.656),
@@ -283,12 +296,14 @@ export function buildCentralChamber(
   containmentFieldMesh.name = "arc-plasma-containment-field";
   containmentFieldMesh.position.z = -0.190;
   containmentFieldMesh.renderOrder = 4;
+  containmentFieldMesh.userData.excludeFromGtao = true;
   group.add(containmentFieldMesh);
 
   const innerTriWireMesh = new THREE.Mesh(createBeveledTriangleFrame(0.58, 0.48, 0.028, 0.006, 0.006), materials.singularityInnerWireMat);
   innerTriWireMesh.name = "arc-inner-wire-triangle";
   innerTriWireMesh.position.z = -0.125;
   innerTriWireMesh.renderOrder = 5;
+  innerTriWireMesh.userData.excludeFromGtao = true;
   group.add(innerTriWireMesh);
 
   const coreSpillLight = new THREE.PointLight(materials.currentColor.getHex(), 0.0, 5.4, 1.50);
@@ -302,6 +317,7 @@ export function buildCentralChamber(
   glassWindow.name = "arc-chamber-optic-glass";
   glassWindow.position.z = 0.34;
   glassWindow.renderOrder = 6;
+  glassWindow.userData.excludeFromGtao = true;
   glassWindow.updateMatrix();
   glassWindow.matrixAutoUpdate = false;
   group.add(glassWindow);
@@ -312,23 +328,22 @@ export function buildCentralChamber(
     addStatic(clamps, clipGeo, materials.ringFrameMat, chamberRingFrame, Math.cos(a) * 1.54, Math.sin(a) * 1.54, 0.38, a + Math.PI / 2);
   }
 
-  // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly (16:5 engraving in recessed anodized crown channel)
+  // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly
   const lettersGroup = new THREE.Group();
   lettersGroup.name = "arc-central-letters-logo";
   lettersGroup.position.set(0, 0.0, 0.38);
   const hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.3625), materials.arcCenterLogoMat);
-  hudMesh.name = "arc-central-hud-mesh";
-  hudMesh.position.set(0, 1.070, -0.072);
-  hudMesh.renderOrder = 7;
-  lettersGroup.add(hudMesh);
-  group.add(lettersGroup);
+  hudMesh.name = "arc-central-hud-mesh"; hudMesh.position.set(0, 1.070, -0.072); hudMesh.renderOrder = 7;
+  hudMesh.userData.excludeFromGtao = true;
+  lettersGroup.add(hudMesh); group.add(lettersGroup);
 
-  // 3 PIER-SUPPORTED ARMORED RADIAL POWER BRIDGES + 3 PRIMARY RADIAL MODULE ENERGY FEEDERS
-  const conduitsGroup = new THREE.Group();
-  conduitsGroup.name = "arc-corner-conduits-group";
-  const runnersGroup = new THREE.Group();
-  runnersGroup.name = "arc-conduit-runners-group";
-  const runners: THREE.Mesh[] = [];
+  // 3 PIER-SUPPORTED ARMORED RADIAL POWER BRIDGES + INSTANCED CONDUIT RUNNERS
+  const conduitsGroup = new THREE.Group(); conduitsGroup.name = "arc-corner-conduits-group";
+  const runnersGroup = new THREE.Group(); runnersGroup.name = "arc-conduit-runners-group";
+  const runnerInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.064, 12, 12), materials.neonTubeMat, 3);
+  runnerInst.name = "arc-instanced-conduit-runners"; runnerInst.userData.excludeFromGtao = true; runnerInst.frustumCulled = false;
+  const runnerDummy = new THREE.Object3D();
+  const runners: THREE.Mesh[] = [runnerInst];
 
   const termHexGeo = createBeveledHexagon(0.24, 0.28, 0.028, 0.028);
   const termBaseGeo = createBeveledHexagon(0.34, 0.58, 0.036, 0.036);
@@ -341,45 +356,30 @@ export function buildCentralChamber(
   ensureUv2(saddleGeo);
 
   for (let i = 0; i < 3; i++) {
-    const pStart = innerVertices[i].clone();
-    const pEnd = outerVertices[i].clone();
-    const pMid = pStart.clone().lerp(pEnd, 0.5);
-    pMid.z = 0.40;
+    const pStart = innerVertices[i].clone(), pEnd = outerVertices[i].clone();
+    const pMid = pStart.clone().lerp(pEnd, 0.5); pMid.z = 0.40;
     const curve = new THREE.QuadraticBezierCurve3(pStart, pMid, pEnd);
-
     addStatic(conduitsGroup, new THREE.TubeGeometry(curve, 20, 0.064, 8, false), materials.anodizedBlack, chamberAnodized, 0, 0, 0);
     addStatic(conduitsGroup, new THREE.TubeGeometry(curve, 20, 0.017, 8, false), materials.neonTubeMat, chamberNeon, 0, 0, 0);
-
     const midPt = curve.getPoint(0.5);
     addStatic(conduitsGroup, pierGeo, materials.anodizedBlack, chamberAnodized, midPt.x, midPt.y, -0.14, angles[i] + Math.PI / 2);
     addStatic(conduitsGroup, pierCollarGeo, materials.ringFrameMat, chamberRingFrame, midPt.x, midPt.y, 0.24, angles[i] + Math.PI / 2);
-
-    const tangent = curve.getTangent(0.5);
     const bandMesh = new THREE.Mesh(saddleGeo, materials.brushedTitanium);
     bandMesh.position.copy(midPt);
-    bandMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
-    conduitsGroup.add(bandMesh);
-    chamberTitanium.push(bandMesh);
-
+    bandMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangent(0.5));
+    conduitsGroup.add(bandMesh); chamberTitanium.push(bandMesh);
     addStatic(conduitsGroup, termBaseGeo, materials.anodizedBlack, chamberAnodized, pEnd.x, pEnd.y, pEnd.z - 0.34);
     addStatic(conduitsGroup, termHexGeo, materials.ringFrameMat, chamberRingFrame, pEnd.x, pEnd.y, pEnd.z);
-
-    const runnerMesh = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 12), materials.neonTubeMat);
-    runnerMesh.name = `arc-conduit-runner-${i}`;
-    runnerMesh.position.copy(pStart);
-    runnersGroup.add(runnerMesh);
-    runners.push(runnerMesh);
-
-    // Primary Radial Energy Distribution Channel linking central chamber to primary module (r=2.12)
-    const feedA = angles[i] + Math.PI / 3;
-    const rFeed = 1.72;
+    const runnerAnchor = new THREE.Object3D(); runnerAnchor.name = `arc-conduit-runner-${i}`; runnerAnchor.position.copy(pStart);
+    runnersGroup.add(runnerAnchor);
+    runnerDummy.position.copy(pStart); runnerDummy.updateMatrix(); runnerInst.setMatrixAt(i, runnerDummy.matrix);
+    const feedA = angles[i] + Math.PI / 3, rFeed = 1.72;
     addStatic(conduitsGroup, feederHousingGeo, materials.anodizedBlack, chamberAnodized, Math.cos(feedA) * rFeed, Math.sin(feedA) * rFeed, -0.04, feedA - Math.PI / 2);
     addStatic(conduitsGroup, feederFlangeGeo, materials.ringFrameMat, chamberRingFrame, Math.cos(feedA) * 2.12, Math.sin(feedA) * 2.12, 0.04, feedA - Math.PI / 2);
     addStatic(conduitsGroup, feederCoreGeo, materials.neonTubeMat, chamberNeon, Math.cos(feedA) * rFeed, Math.sin(feedA) * rFeed, 0.08, feedA - Math.PI / 2);
   }
-
-  group.add(conduitsGroup);
-  group.add(runnersGroup);
+  runnerInst.instanceMatrix.needsUpdate = true;
+  runnersGroup.add(runnerInst); group.add(conduitsGroup); group.add(runnersGroup);
 
   group.updateMatrixWorld(true);
   mergeGeometryBatch(chamberAnodized, materials.anodizedBlack, group, "arc-merged-chamber-anodizedBlack");

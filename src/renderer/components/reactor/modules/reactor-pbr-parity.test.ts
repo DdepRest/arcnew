@@ -154,14 +154,14 @@ function measureQuantizedLinearAlbedoMean(tex: THREE.CanvasTexture): number {
   return sum / pixelCount;
 }
 
-/** Measures linear scalar map mean (roughnessMap or aoMap) strictly from final 8-bit ImageData. */
-function measureQuantizedScalarMean(tex: THREE.CanvasTexture): number {
+/** Measures linear scalar map mean strictly from final 8-bit ImageData (channel 0=R/AO, 1=G/Roughness). */
+function measureQuantizedScalarMean(tex: THREE.CanvasTexture, channel: 0 | 1 = 1): number {
   const data = (tex.image as any).__imageData as Uint8ClampedArray;
   expect(data).toBeInstanceOf(Uint8ClampedArray);
   const pixelCount = data.length / 4;
   let sum = 0;
   for (let i = 0; i < pixelCount; i++) {
-    sum += data[i * 4] / 255;
+    sum += data[i * 4 + channel] / 255;
   }
   return sum / pixelCount;
 }
@@ -367,10 +367,10 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     for (const key of ['anodized', 'carbon'] as const) {
       const albB = measureQuantizedLinearAlbedoMean(bundleB[key].albedo);
       const albC = measureQuantizedLinearAlbedoMean(bundleC[key].albedo);
-      const rghB = measureQuantizedScalarMean(bundleB[key].roughness);
-      const rghC = measureQuantizedScalarMean(bundleC[key].roughness);
-      const aoB = measureQuantizedScalarMean(bundleB[key].ao!);
-      const aoC = measureQuantizedScalarMean(bundleC[key].ao!);
+      const rghB = measureQuantizedScalarMean(bundleB[key].roughness, 1);
+      const rghC = measureQuantizedScalarMean(bundleC[key].roughness, 1);
+      const aoB = measureQuantizedScalarMean(bundleB[key].ao!, 0);
+      const aoC = measureQuantizedScalarMean(bundleC[key].ao!, 0);
 
       expect(Math.abs(albB - albC), `${key} Path B vs C albedo luma`).toBeLessThanOrEqual(0.002);
       expect(Math.abs(rghB - rghC), `${key} Path B vs C roughness mean`).toBeLessThanOrEqual(0.005);
@@ -395,7 +395,7 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     const matsC = createReactorMaterials('crimson', bundleC);
     const disposed = new Map<THREE.Texture, number>();
     const track = (tex?: THREE.Texture) => {
-      if (!tex) return;
+      if (!tex || disposed.has(tex)) return;
       disposed.set(tex, 0);
       const orig = tex.dispose.bind(tex);
       tex.dispose = () => {

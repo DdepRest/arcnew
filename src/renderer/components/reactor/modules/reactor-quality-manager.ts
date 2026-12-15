@@ -30,14 +30,7 @@ import type {
   QualityManagerStateSnapshot,
 } from './reactor-quality-manager.types';
 
-export type {
-  AdaptiveFrameSampleInput,
-  AdaptiveRuntimeOverrides,
-  BenchmarkExitInstruction,
-  GraphicsQualityManager,
-  IntentionalThrottleReason,
-  QualityManagerStateSnapshot,
-};
+export type { AdaptiveFrameSampleInput, AdaptiveRuntimeOverrides, BenchmarkExitInstruction, GraphicsQualityManager, IntentionalThrottleReason, QualityManagerStateSnapshot };
 
 export function buildOverridesForDegradationStep(
   step: number,
@@ -85,7 +78,7 @@ export function createGraphicsQualityManager(params: {
   let warmupUntilMs = 0;
   let cooldownUntilMs = 0;
   let activeReason: string | null = null;
-
+  let transientPinned = false;
   let prevPmrem: GraphicsConfig['pmremQuality'] | null = null;
   let prevTexKey = '';
 
@@ -123,7 +116,10 @@ export function createGraphicsQualityManager(params: {
     if (forceAll || texKey !== prevTexKey) {
       prevTexKey = texKey;
       textureRegistry.requestTier(targetTier, aniso, effectiveConfig.trilinearFiltering, (bundle) => {
-        if (!disposed) materials.applyPbrBundle(bundle);
+        if (!disposed) {
+          materials.applyPbrBundle(bundle);
+          textureRegistry.evictUnusedTiers?.(materials);
+        }
       });
       textureRegistry.updateFiltering(aniso, effectiveConfig.trilinearFiltering);
     }
@@ -169,6 +165,11 @@ export function createGraphicsQualityManager(params: {
   };
 
   const setTransientDiagnosticConfig = (config: GraphicsConfig | null) => {
+    const nextPinned = config !== null;
+    if (nextPinned !== transientPinned) {
+      transientPinned = nextPinned;
+      textureRegistry.setPinnedForSession?.(nextPinned);
+    }
     transientDiagnosticConfig = config ? cloneGraphicsConfig(config) : null;
     applyAllSubsystems(true);
   };
@@ -362,11 +363,7 @@ export function createGraphicsQualityManager(params: {
   };
 
   return {
-    capabilities,
-    textureRegistry,
-    applyBaseConfig,
-    setShowcaseOverride,
-    setTransientDiagnosticConfig,
+    capabilities, textureRegistry, applyBaseConfig, setShowcaseOverride, setTransientDiagnosticConfig,
     getTransientDiagnosticConfig: () => (transientDiagnosticConfig ? cloneGraphicsConfig(transientDiagnosticConfig) : null),
     setBenchmarkBaseConfig,
     isBenchmarkModeActive: () => benchmarkBaseConfig !== null,
@@ -374,14 +371,9 @@ export function createGraphicsQualityManager(params: {
     exitBenchmarkMode,
     getEnvironmentQuality: () => studioEnv.getCurrentQuality?.() ?? prevPmrem,
     isEnvironmentQualityCached: (q) => studioEnv.isQualityCached?.(q) ?? false,
-    isEnvironmentTextureBound: () => {
-      const tex = studioEnv.getCurrentTexture();
-      return tex !== null && scene.environment === tex;
-    },
+    isEnvironmentTextureBound: () => { const tex = studioEnv.getCurrentTexture(); return tex !== null && scene.environment === tex; },
     getLastPmremApplyReport: () => studioEnv.getLastApplyReport?.() ?? null,
-    getQualityManagerSnapshot,
-    restoreQualityManagerSnapshot,
-    setAdaptiveOverrides,
+    getQualityManagerSnapshot, restoreQualityManagerSnapshot, setAdaptiveOverrides,
     getAdaptiveOverrides: () => ({ ...adaptiveOverrides }),
     getEffectiveConfig: () => cloneGraphicsConfig(effectiveConfig),
     getEffectiveConfigRef: () => effectiveConfig,
@@ -393,6 +385,7 @@ export function createGraphicsQualityManager(params: {
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      if (transientPinned) { transientPinned = false; textureRegistry.setPinnedForSession?.(false); }
       studioEnv.dispose();
     },
   };

@@ -4,6 +4,7 @@ import {
   ensureUv2,
   createBeveledTrapezoid,
   mergeGeometryBatch,
+  mergeBakedInstancedMeshes,
 } from "./reactor-geometry-primitives";
 export { buildTrenches } from "./reactor-geometry-trenches";
 
@@ -128,6 +129,12 @@ export function buildCornerClamps(
   pistonInst.updateMatrix();
   pistonInst.matrixAutoUpdate = false;
   reactorGroup.add(pistonInst);
+  mergeBakedInstancedMeshes(
+    [pistonInst],
+    materials.ringFrameMat,
+    reactorGroup,
+    "arc-merged-clamps-pistons-ringFrameMat"
+  );
 }
 
 export function buildFiberOpticsAndDataModules(
@@ -145,6 +152,31 @@ export function buildFiberOpticsAndDataModules(
   const riserGeo = createBeveledTrapezoid(0.24, 0.20, 0.24, 0.36, 0.016, 0.016);
   const ceramicPadGeo = createBeveledTrapezoid(0.32, 0.26, 0.22, 0.065, 0.012, 0.012);
   const housingGeo = createBeveledTrapezoid(0.30, 0.24, 0.19, 0.11, 0.016, 0.016);
+
+  const screenMat = materials.neonTubeMat.clone();
+  screenMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      "#include <emissivemap_fragment>\n#ifdef USE_INSTANCING_COLOR\ntotalEmissiveRadiance *= vColor;\n#endif"
+    );
+  };
+  screenMat.customProgramCacheKey = () => "arc-instanced-emissive-node-screen-v1";
+
+  const ledMat = materials.criticalWhite.clone();
+  const screenInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.18, 0.048), screenMat, 6);
+  screenInst.name = "arc-instanced-node-screens";
+  screenInst.userData.excludeFromGtao = true;
+  const ledInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.08, 0.024), ledMat, 6);
+  ledInst.name = "arc-instanced-node-leds";
+  ledInst.userData.excludeFromGtao = true;
+
+  const dummyNode = new THREE.Object3D();
+  const dummyPanel = new THREE.Object3D();
+  const dummyLed = new THREE.Object3D();
+  const unitColor = new THREE.Color(1, 1, 1);
+  dummyNode.add(dummyPanel, dummyLed);
+  dummyPanel.position.set(0, 0.025, 0.13);
+  dummyLed.position.set(0, -0.035, 0.13);
 
   for (let i = 0; i < 6; i++) {
     const angle = ((Math.PI * 2) / 6) * i + Math.PI / 6;
@@ -170,19 +202,39 @@ export function buildFiberOpticsAndDataModules(
     moduleGroup.add(box);
     nodeTitaniumMeshes.push(box);
 
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.048), materials.neonTubeMat.clone());
-    panel.name = `arc-node-screen-${i}`;
-    panel.position.set(0, 0.025, 0.13);
-    moduleGroup.add(panel);
+    // Lightweight zero-draw-call named anchors preserving scene hierarchy queries.
+    const panelAnchor = new THREE.Object3D();
+    panelAnchor.name = `arc-node-screen-${i}`;
+    panelAnchor.position.set(0, 0.025, 0.13);
+    moduleGroup.add(panelAnchor);
 
-    const led = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.024), materials.criticalWhite.clone());
-    led.name = `arc-node-led-${i}`;
-    led.position.set(0, -0.035, 0.13);
-    moduleGroup.add(led);
+    const ledAnchor = new THREE.Object3D();
+    ledAnchor.name = `arc-node-led-${i}`;
+    ledAnchor.position.set(0, -0.035, 0.13);
+    moduleGroup.add(ledAnchor);
+
+    dummyNode.position.copy(moduleGroup.position);
+    dummyNode.rotation.copy(moduleGroup.rotation);
+    dummyNode.updateMatrixWorld(true);
+    screenInst.setMatrixAt(i, dummyPanel.matrixWorld);
+    screenInst.setColorAt(i, unitColor);
+    ledInst.setMatrixAt(i, dummyLed.matrixWorld);
 
     signalSystem.add(moduleGroup);
   }
 
+  screenInst.instanceMatrix.needsUpdate = true;
+  if (screenInst.instanceColor) screenInst.instanceColor.needsUpdate = true;
+  screenInst.computeBoundingSphere();
+  screenInst.updateMatrix();
+  screenInst.matrixAutoUpdate = false;
+
+  ledInst.instanceMatrix.needsUpdate = true;
+  ledInst.computeBoundingSphere();
+  ledInst.updateMatrix();
+  ledInst.matrixAutoUpdate = false;
+
+  signalSystem.add(screenInst, ledInst);
   reactorGroup.add(signalSystem);
   reactorGroup.updateMatrixWorld(true);
 

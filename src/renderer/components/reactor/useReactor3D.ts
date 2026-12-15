@@ -145,6 +145,21 @@ export function useReactor3D(
   } | null = null;
 
   const clock = new THREE.Clock();
+  let renderFrameId = 0;
+  const reactorCenterScratch = new THREE.Vector3();
+  const REACTOR_GTAO_BOUNDING_RADIUS = 7.2;
+
+  const updateGtaoScissorForReactor = () => {
+    if (!postfx?.updateGtaoScissor || !geometry?.reactorGroup) return;
+    geometry.reactorGroup.getWorldPosition(reactorCenterScratch);
+    const maxScale = Math.max(
+      geometry.reactorGroup.scale.x,
+      geometry.reactorGroup.scale.y,
+      geometry.reactorGroup.scale.z,
+      0.1
+    );
+    postfx.updateGtaoScissor(reactorCenterScratch, REACTOR_GTAO_BOUNDING_RADIUS * maxScale);
+  };
 
   // ==========================================
   // Audio Polling (FFT Multi-Band Decomposition)
@@ -454,14 +469,20 @@ export function useReactor3D(
     const diagPreOk = stage1Diagnostics ? stage1Diagnostics.applyPreRenderOverrides() : true;
     if (!diagPreOk) return;
 
-    if (sceneRes.reactorTransformChanged && lighting?.isManualShadowCachingEnabled?.()) {
-      lighting.invalidateShadowMap?.(renderer);
+    if (sceneRes.reactorTransformChanged) {
+      if (lighting?.isManualShadowCachingEnabled?.()) {
+        lighting.invalidateShadowMap?.(renderer);
+      }
+      updateGtaoScissorForReactor();
     }
 
     const gl = renderer.getContext();
     if (gl && typeof gl.isContextLost === "function" && gl.isContextLost()) {
       return;
     }
+
+    renderFrameId += 1;
+    lighting?.recordShadowEligibleFrame?.(renderer);
 
     const tSubmitStart = performance.now();
     try {
@@ -878,6 +899,7 @@ export function useReactor3D(
       lighting,
       settingsStore.graphicsQuality
     );
+    lighting.attachShadowCasterHooks?.(geometry.reactorGroup, () => renderFrameId);
 
     particles = createReactorParticles(
       scene,
@@ -911,7 +933,26 @@ export function useReactor3D(
       qualityManager.setShowcaseOverride(true);
     }
 
+    lighting.invalidateShadowMap?.(renderer);
+    updateGtaoScissorForReactor();
+
     runtimeProfiler = createReactorRuntimeProfiler(renderer);
+    runtimeProfiler.setTelemetryProviders?.({
+      getShadowTelemetry: () => lighting?.getShadowTelemetry?.() ?? null,
+      getActiveLightCounts: () => (scene ? lighting?.getActiveLightCounts?.(scene) ?? null : null),
+      getAntialiasingSummary: () => {
+        const aa = postfx?.getAntialiasingState?.();
+        if (!aa) return null;
+        return {
+          singleResolveMsaa: Boolean(aa.singleResolveMsaa),
+          requestedMsaaSamples: aa.requestedMsaaSamples ?? 0,
+          runtimeEffectiveMsaa: aa.runtimeEffectiveMsaa ?? aa.sceneTargetSamples ?? aa.renderTarget2Samples,
+          sceneTargetSamples: aa.sceneTargetSamples ?? aa.renderTarget2Samples,
+          composerReadSamples: aa.renderTarget1Samples,
+          composerWriteSamples: aa.renderTarget2Samples,
+        };
+      },
+    });
 
     syncAdaptiveTelemetry(null);
 
@@ -1130,6 +1171,7 @@ export function useReactor3D(
       const w = Math.max(container.value.clientWidth || window.innerWidth, 300);
       const h = Math.max(container.value.clientHeight || window.innerHeight, 300);
       postfx.updateSize(w, h);
+      updateGtaoScissorForReactor();
     });
     resizeObserver.observe(container.value);
 

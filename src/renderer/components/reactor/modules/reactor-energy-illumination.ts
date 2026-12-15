@@ -94,18 +94,22 @@ function pickBandDriver(idx: number, smoothBass: number, smoothMid: number, smoo
 
 function updatePointLight(
   light: THREE.Light | null | undefined,
-  enabled: boolean,
+  tierEnabled: boolean,
+  glowActive: boolean,
   color: THREE.Color,
   targetIntensity: number,
   lerpAlpha: number
 ): void {
   if (!light) return;
-  if (light.visible !== enabled) light.visible = enabled;
-  if (!enabled) {
-    light.intensity = 0.0;
+  const shouldBeVisible = tierEnabled && glowActive;
+  if (light.visible !== shouldBeVisible) light.visible = shouldBeVisible;
+  if (!shouldBeVisible) {
+    if (light.intensity !== 0.0) light.intensity = 0.0;
     return;
   }
-  light.color.copy(color);
+  if (light.color.r !== color.r || light.color.g !== color.g || light.color.b !== color.b) {
+    light.color.copy(color);
+  }
   light.intensity += (targetIntensity - light.intensity) * lerpAlpha;
 }
 
@@ -244,28 +248,28 @@ export function createReactorEnergyIlluminationController(params: {
       maxCore,
       (baseCore + reservoir * 0.42 + smoothBass * 0.34 + smoothTotal * 0.24 + coreIntensity * 0.20) * stageCenter
     );
-    updatePointLight(lighting.coreLight, isGlowActive, activeColor, targetCore, lerpAlpha);
+    updatePointLight(lighting.coreLight, true, isGlowActive, activeColor, targetCore, lerpAlpha);
 
-    const spillEnabled = isGlowActive && !isEco && gfx?.glslPlasmaShader !== false;
+    const spillTierEnabled = !isEco && gfx?.glslPlasmaShader !== false;
     spillColorWork.copy(activeColor).lerp(warmSpillTint, 0.22);
     const isCineSpill = isFull || gfx?.pmremQuality === 'high';
     const targetSpill = Math.min(
       isCineSpill ? 3.25 : 2.60,
       ((isCineSpill ? 2.05 : 1.62) + coreIntensity * 0.38 + reservoir * 0.48 + smoothBass * 0.34 + smoothTotal * 0.26) * stageCenter
     );
-    updatePointLight(sceneRefs.coreSpillLight, spillEnabled, spillColorWork, targetSpill, lerpAlpha);
+    updatePointLight(sceneRefs.coreSpillLight, spillTierEnabled, isGlowActive, spillColorWork, targetSpill, lerpAlpha);
 
     const targetChamber = Math.min(
       isFull ? 2.35 : 1.98,
       ((isFull ? 1.42 : 1.18) + reservoir * 0.36 + smoothMid * 0.32 + smoothBass * 0.24) * stageTrench
     );
-    updatePointLight(lighting.innerChamberLight, isGlowActive && !isEco, activeColor, targetChamber, lerpAlpha);
+    updatePointLight(lighting.innerChamberLight, !isEco, isGlowActive, activeColor, targetChamber, lerpAlpha);
 
     const targetRim = Math.min(
       isFull ? 1.28 : 1.10,
       ((isFull ? 0.74 : 0.64) + smoothBass * 0.34 + reservoir * 0.18) * stageRings
     );
-    updatePointLight(lighting.rimLight, isGlowActive && !isEco, activeColor, targetRim, lerpAlpha);
+    updatePointLight(lighting.rimLight, !isEco, isGlowActive, activeColor, targetRim, lerpAlpha);
 
     const showStandardLights = enablePerimeterLightOverride !== undefined ? enablePerimeterLightOverride : !isEco;
     const trenchFocus = Math.max(0.45, zoneFocus?.trench ?? 0.72);
@@ -280,7 +284,7 @@ export function createReactorEnergyIlluminationController(params: {
             (0.75 + 0.25 * trenchFocus) *
             stageTrench
         );
-        updatePointLight(trenchLights[idx], isGlowActive && showStandardLights, activeColor, targetTrench, lerpAlpha);
+        updatePointLight(trenchLights[idx], showStandardLights, isGlowActive, activeColor, targetTrench, lerpAlpha);
       }
     }
 
@@ -289,7 +293,7 @@ export function createReactorEnergyIlluminationController(params: {
       for (let idx = 0; idx < trenchRectLights.length; idx++) {
         const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
         const targetRect = Math.min(3.15, (1.68 + bandVal * 0.82 + reservoir * 0.46 + smoothTotal * 0.30) * stageTrench);
-        updatePointLight(trenchRectLights[idx], isGlowActive && isFull, activeColor, targetRect, lerpAlpha);
+        updatePointLight(trenchRectLights[idx], isFull, isGlowActive, activeColor, targetRect, lerpAlpha);
       }
     }
 
@@ -299,13 +303,13 @@ export function createReactorEnergyIlluminationController(params: {
         isFull ? 1.50 : 1.15,
         ((isFull ? 0.74 : 0.54) + smoothMid * 0.38 + reservoir * 0.28 + coreIntensity * 0.18) * glowFactor
       );
-      updatePointLight(sceneRefs.vertexLights[i], isGlowActive && showStandardLights, activeColor, targetV, lerpAlpha);
+      updatePointLight(sceneRefs.vertexLights[i], showStandardLights, isGlowActive, activeColor, targetV, lerpAlpha);
 
       const targetC = Math.min(
         isFull ? 1.45 : 1.05,
         ((isFull ? 0.70 : 0.48) + smoothTreble * 0.36 + smoothBass * 0.26 + reservoir * 0.24 + coreIntensity * 0.16) * glowFactor
       );
-      updatePointLight(sceneRefs.outerClampLights[i], isGlowActive && showStandardLights, activeColor, targetC, lerpAlpha);
+      updatePointLight(sceneRefs.outerClampLights[i], showStandardLights, isGlowActive, activeColor, targetC, lerpAlpha);
     }
 
     // 4. Localized Aperture Volumetric Rays

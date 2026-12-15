@@ -260,62 +260,35 @@ export function createReactorMaterials(
 
   const arcCenterLogoMat = createArcCenterLogoMaterial(arcCenterLogoMaps);
 
-  /**
-   * Binds calibrated PBR maps.
-   * CRITICAL: Sets `roughness = 1.0` so Three.js uses the physical roughnessMap directly
-   * (preventing roughness*roughnessMap double-multiplication mirror artifacts),
-   * and sets `color = 0xffffff` on albedo-mapped materials so sRGB albedo maps stay calibrated.
-   * Dark Gunmetal (`ringFrameMat`) shares `bundle.anodized.normal` & `bundle.anodized.roughness`
-   * (0.34..0.42 ultra-smooth satin finish) while keeping its dedicated dark-steel color `0x4c5666`.
-   */
+  const bindMaterialMaps = (
+    mat: THREE.MeshStandardMaterial,
+    slots: { map?: THREE.Texture | null; normalMap?: THREE.Texture | null; roughnessMap?: THREE.Texture | null; aoMap?: THREE.Texture | null }
+  ) => {
+    let defineChanged = false;
+    for (const key of ['map', 'normalMap', 'roughnessMap', 'aoMap'] as const) {
+      if (!(key in slots)) continue;
+      const next = slots[key] ?? null;
+      if (Boolean(mat[key]) !== Boolean(next)) defineChanged = true;
+      mat[key] = next;
+    }
+    if (defineChanged) mat.needsUpdate = true;
+  };
+
   const applyPbrBundle = (bundle: ReactorPbrTextureBundle) => {
-    anodizedBlack.color.setHex(0xffffff);
-    anodizedBlack.roughness = 1.0;
-    anodizedBlack.map = bundle.anodized.albedo;
-    anodizedBlack.normalMap = bundle.anodized.normal;
-    anodizedBlack.roughnessMap = bundle.anodized.roughness;
-    anodizedBlack.aoMap = bundle.anodized.ao ?? null;
-    anodizedBlack.needsUpdate = true;
-
-    brushedTitanium.color.setHex(0xffffff);
-    brushedTitanium.roughness = 1.0;
-    brushedTitanium.map = bundle.brushedTitanium.albedo;
-    brushedTitanium.normalMap = bundle.brushedTitanium.normal;
-    brushedTitanium.roughnessMap = bundle.brushedTitanium.roughness;
-    brushedTitanium.aoMap = bundle.brushedTitanium.ao ?? null;
-    brushedTitanium.needsUpdate = true;
-
+    anodizedBlack.color.setHex(0xffffff); anodizedBlack.roughness = 1.0;
+    bindMaterialMaps(anodizedBlack, { map: bundle.anodized.albedo, normalMap: bundle.anodized.normal, roughnessMap: bundle.anodized.roughness, aoMap: bundle.anodized.ao ?? null });
+    brushedTitanium.color.setHex(0xffffff); brushedTitanium.roughness = 1.0;
+    bindMaterialMaps(brushedTitanium, { map: bundle.brushedTitanium.albedo, normalMap: bundle.brushedTitanium.normal, roughnessMap: bundle.brushedTitanium.roughness, aoMap: bundle.brushedTitanium.ao ?? null });
     ringFrameMat.roughness = 1.0;
-    ringFrameMat.normalMap = bundle.anodized.normal;
-    ringFrameMat.roughnessMap = bundle.gunmetalRoughness;
-    ringFrameMat.needsUpdate = true;
-
-    darkCarbon.color.setHex(0xffffff);
-    darkCarbon.roughness = 1.0;
-    darkCarbon.map = bundle.carbon.albedo;
-    darkCarbon.normalMap = bundle.carbon.normal;
-    darkCarbon.roughnessMap = bundle.carbon.roughness;
-    darkCarbon.aoMap = bundle.carbon.ao ?? null;
-    darkCarbon.needsUpdate = true;
-
-    darkCeramic.color.setHex(0xffffff);
-    darkCeramic.roughness = 1.0;
-    darkCeramic.map = bundle.ceramic.albedo;
-    darkCeramic.normalMap = bundle.ceramic.normal;
-    darkCeramic.roughnessMap = bundle.ceramic.roughness;
-    darkCeramic.needsUpdate = true;
-
-    copperWinding.color.setHex(0xffffff);
-    copperWinding.roughness = 1.0;
-    copperWinding.map = bundle.copper.albedo;
-    copperWinding.normalMap = bundle.copper.normal;
-    copperWinding.roughnessMap = bundle.copper.roughness;
-    copperWinding.needsUpdate = true;
-
+    bindMaterialMaps(ringFrameMat, { normalMap: bundle.anodized.normal, roughnessMap: bundle.gunmetalRoughness });
+    darkCarbon.color.setHex(0xffffff); darkCarbon.roughness = 1.0;
+    bindMaterialMaps(darkCarbon, { map: bundle.carbon.albedo, normalMap: bundle.carbon.normal, roughnessMap: bundle.carbon.roughness, aoMap: bundle.carbon.ao ?? null });
+    darkCeramic.color.setHex(0xffffff); darkCeramic.roughness = 1.0;
+    bindMaterialMaps(darkCeramic, { map: bundle.ceramic.albedo, normalMap: bundle.ceramic.normal, roughnessMap: bundle.ceramic.roughness });
+    copperWinding.color.setHex(0xffffff); copperWinding.roughness = 1.0;
+    bindMaterialMaps(copperWinding, { map: bundle.copper.albedo, normalMap: bundle.copper.normal, roughnessMap: bundle.copper.roughness });
     heatTintedMetal.roughness = 1.0;
-    heatTintedMetal.normalMap = bundle.anodized.normal;
-    heatTintedMetal.roughnessMap = bundle.heatTintedRoughness;
-    heatTintedMetal.needsUpdate = true;
+    bindMaterialMaps(heatTintedMetal, { normalMap: bundle.anodized.normal, roughnessMap: bundle.heatTintedRoughness });
   };
 
   if (initialPbrBundle) applyPbrBundle(initialPbrBundle);
@@ -327,11 +300,10 @@ export function createReactorMaterials(
       ? THREE.LinearMipmapLinearFilter
       : THREE.LinearMipmapNearestFilter;
 
-    for (const tex of [holoReticleMap, triangularReticleMap, plasmaEnergyMap]) {
-      if (!tex || (tex.anisotropy === aniso && tex.minFilter === minFilter)) continue;
-      tex.anisotropy = aniso;
-      tex.minFilter = minFilter;
-      tex.needsUpdate = true;
+    if (plasmaEnergyMap && (plasmaEnergyMap.anisotropy !== aniso || plasmaEnergyMap.minFilter !== minFilter)) {
+      plasmaEnergyMap.anisotropy = aniso;
+      plasmaEnergyMap.minFilter = minFilter;
+      plasmaEnergyMap.needsUpdate = true;
     }
     const logoAniso = Math.min(maxHwAniso, Math.max(4, aniso));
     for (const tex of [arcCenterLogoMaps.albedo, arcCenterLogoMaps.normal, arcCenterLogoMaps.roughness]) {

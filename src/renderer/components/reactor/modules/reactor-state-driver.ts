@@ -255,8 +255,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   let hudLensMesh: THREE.Mesh | null = null;
   let coreSpillLight: THREE.PointLight | null = null;
   let volumetricRaysMesh: THREE.Mesh | null = null;
-  const conduitRunners: THREE.Mesh[] = [];
-  const portDiodes: THREE.Mesh[] = [];
+  const conduitRunners: THREE.Object3D[] = [];
+  let conduitRunnersInst: THREE.InstancedMesh | null = null;
+  const conduitRunnerPrevU = new Float32Array(3);
+  const conduitRunnerMatrix = new THREE.Matrix4();
+  const portDiodes: THREE.Object3D[] = [];
+  let portDiodesInst: THREE.InstancedMesh | null = null;
+  let nodeScreensInst: THREE.InstancedMesh | null = null;
+  let nodeLedsInst: THREE.InstancedMesh | null = null;
+  const tempNodeScreenColor = new THREE.Color();
   const bearingIndicators: THREE.Mesh[] = [];
   const innerEdgeTubes: THREE.Mesh[] = [];
   let secondaryConduitIndicatorMesh: THREE.Mesh | null = null;
@@ -313,14 +320,26 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     if (child.name === "arc-core-hud-lens") hudLensMesh = child as THREE.Mesh;
     if (child.name === "arc-core-spill-light") coreSpillLight = child as THREE.PointLight;
     if (child.name === "arc-core-volumetric-rays") volumetricRaysMesh = child as THREE.Mesh;
-    if (child.name.startsWith("arc-conduit-runner-")) conduitRunners.push(child as THREE.Mesh);
+    if (child.name === "arc-instanced-conduit-runners" && child instanceof THREE.InstancedMesh) {
+      conduitRunnersInst = child;
+    }
+    if (child.name.startsWith("arc-conduit-runner-")) conduitRunners.push(child);
     if (child.name.startsWith("arc-inner-plasma-tube-")) {
       const idx = parseInt(child.name.replace("arc-inner-plasma-tube-", ""), 10);
       innerEdgeTubes[idx] = child as THREE.Mesh;
     }
+    if (child.name === "arc-instanced-port-diodes" && child instanceof THREE.InstancedMesh) {
+      portDiodesInst = child;
+    }
     if (child.name.startsWith("arc-inner-port-diode-")) {
       const idx = parseInt(child.name.replace("arc-inner-port-diode-", ""), 10);
-      portDiodes[idx] = child as THREE.Mesh;
+      portDiodes[idx] = child;
+    }
+    if (child.name === "arc-instanced-node-screens" && child instanceof THREE.InstancedMesh) {
+      nodeScreensInst = child;
+    }
+    if (child.name === "arc-instanced-node-leds" && child instanceof THREE.InstancedMesh) {
+      nodeLedsInst = child;
     }
     if (child.name === "arc-bearing-indicators-ring") {
       bearingIndicators[0] = child as THREE.Mesh;
@@ -345,12 +364,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     if (child.name.startsWith("arc-process-node-")) processNodes.push(child as THREE.Group);
   });
 
-  processNodes.forEach((node, idx) => {
+  for (let idx = 0; idx < processNodes.length; idx++) {
+    const node = processNodes[idx];
+    const scr = node.getObjectByName(`arc-node-screen-${idx}`);
+    const ld = node.getObjectByName(`arc-node-led-${idx}`);
     processNodeCache.push({
-      screen: node.getObjectByName(`arc-node-screen-${idx}`) as THREE.Mesh,
-      led: node.getObjectByName(`arc-node-led-${idx}`) as THREE.Mesh,
+      screen: scr instanceof THREE.Mesh ? scr : null,
+      led: ld instanceof THREE.Mesh ? ld : null,
     });
-  });
+  }
 
   const energyIllumination = createReactorEnergyIlluminationController({
     materials,
@@ -453,7 +475,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     });
   };
 
-  let cachedVpKey = '';
+  let cachedVpValid = false;
+  let cachedVpWinW = 0;
+  let cachedVpWinH = 0;
+  let cachedVpCamZ = 0;
+  let cachedVpFov = 0;
+  let cachedVpAspect = 0;
+  let cachedVpCenterX = Number.NaN;
+  let cachedVpCenterY = Number.NaN;
+  let cachedVpScale = Number.NaN;
   let cachedVpResult = { x: 0, y: 0, scale: 1 };
   const getCachedViewportTransform = (
     centerProp?: { x: number; y: number },
@@ -461,9 +491,32 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   ) => {
     const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const winH = typeof window !== 'undefined' ? window.innerHeight : 720;
-    const key = `${winW}:${winH}:${camera.position.z.toFixed(2)}:${camera.fov.toFixed(2)}:${camera.aspect.toFixed(4)}:${centerProp?.x ?? 'n'}:${centerProp?.y ?? 'n'}:${scaleProp ?? 'n'}`;
-    if (key !== cachedVpKey) {
-      cachedVpKey = key;
+    const camZ = camera.position.z;
+    const fov = camera.fov;
+    const aspect = camera.aspect;
+    const cx = centerProp ? centerProp.x : Number.NaN;
+    const cy = centerProp ? centerProp.y : Number.NaN;
+    const sc = scaleProp !== undefined ? scaleProp : Number.NaN;
+    const changed =
+      !cachedVpValid ||
+      winW !== cachedVpWinW ||
+      winH !== cachedVpWinH ||
+      Math.abs(camZ - cachedVpCamZ) > 1e-4 ||
+      Math.abs(fov - cachedVpFov) > 1e-4 ||
+      Math.abs(aspect - cachedVpAspect) > 1e-5 ||
+      (Number.isNaN(cx) !== Number.isNaN(cachedVpCenterX) || cx !== cachedVpCenterX) ||
+      (Number.isNaN(cy) !== Number.isNaN(cachedVpCenterY) || cy !== cachedVpCenterY) ||
+      (Number.isNaN(sc) !== Number.isNaN(cachedVpScale) || sc !== cachedVpScale);
+    if (changed) {
+      cachedVpValid = true;
+      cachedVpWinW = winW;
+      cachedVpWinH = winH;
+      cachedVpCamZ = camZ;
+      cachedVpFov = fov;
+      cachedVpAspect = aspect;
+      cachedVpCenterX = cx;
+      cachedVpCenterY = cy;
+      cachedVpScale = sc;
       cachedVpResult = computeViewportTransform(centerProp, scaleProp);
     }
     return cachedVpResult;
@@ -1097,11 +1150,13 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         }
       }
 
-      // Deterministic Conduit Curves & Outward Energy Flow ("Питает большой треугольник")
-      conduitRunners.forEach((runner, i) => {
-        const pStart = CONDUIT_PORT_STARTS[i % 3];
-        const pEnd = CONDUIT_EXT_ENDS[i % 3];
-        const pMid = CONDUIT_MID_POINTS[i % 3];
+      // Deterministic Conduit Curves & Outward Energy Flow (instanced with zero per-frame allocations)
+      const runnerCount = conduitRunnersInst ? conduitRunnersInst.count : conduitRunners.length;
+      for (let i = 0; i < runnerCount; i++) {
+        const slot = i % 3;
+        const pStart = CONDUIT_PORT_STARTS[slot];
+        const pEnd = CONDUIT_EXT_ENDS[slot];
+        const pMid = CONDUIT_MID_POINTS[slot];
 
         const u = computeConduitRunnerProgress(
           state,
@@ -1113,39 +1168,44 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
           prefersReducedMotion
         );
 
-        // Quadratic Bezier Evaluation without allocations
-        const w0 = (1.0 - u) * (1.0 - u);
-        const w1 = 2.0 * (1.0 - u) * u;
+        const oneMinusU = 1.0 - u;
+        const w0 = oneMinusU * oneMinusU;
+        const w1 = 2.0 * oneMinusU * u;
         const w2 = u * u;
 
         const posX = w0 * pStart.x + w1 * pMid.x + w2 * pEnd.x;
         const posY = w0 * pStart.y + w1 * pMid.y + w2 * pEnd.y;
         const posZ = w0 * pStart.z + w1 * pMid.z + w2 * pEnd.z;
 
-        runner.position.set(posX, posY, posZ);
-
-        // Track pulse progression and trigger physical energy injection to the outer ring!
-        if (!runner.userData) {
-          runner.userData = {};
+        if (conduitRunnersInst) {
+          conduitRunnerMatrix.makeTranslation(posX, posY, posZ);
+          conduitRunnersInst.setMatrixAt(i, conduitRunnerMatrix);
         }
-        const prevU = typeof runner.userData.uVal === "number" ? runner.userData.uVal : 0;
-        runner.userData.uVal = u;
+        const anchor = conduitRunners[i];
+        if (anchor) anchor.position.set(posX, posY, posZ);
 
+        const prevU = conduitRunnerPrevU[slot];
+        conduitRunnerPrevU[slot] = u;
         if (u >= 0.95 && prevU < 0.95) {
-          triggerOutwardEnergyPulse(i % 3);
+          triggerOutwardEnergyPulse(slot);
         }
 
-        // Cause and Effect Diode activation trigger
-        if (u <= 0.15 && portDiodes[i % 3]) {
-          // Energy arriving at central vertex port -> crisp diode glow
-          const diodeMat = portDiodes[i % 3].material;
+        if (u <= 0.15) {
+          const diodeMat = portDiodesInst
+            ? portDiodesInst.material
+            : portDiodes[slot] instanceof THREE.Mesh
+              ? (portDiodes[slot] as THREE.Mesh).material
+              : null;
           if (diodeMat instanceof THREE.MeshStandardMaterial) {
             diodeMat.emissiveIntensity = isGlowActive
               ? 1.55 * currentSignature.glowIntensity * stageTrench * bloomOffEmissiveBoost
               : 0.0;
           }
         }
-      });
+      }
+      if (conduitRunnersInst) {
+        conduitRunnersInst.instanceMatrix.needsUpdate = true;
+      }
     }
 
     // 6. Stage 2 3-Tier Containment System Animation
@@ -1174,42 +1234,65 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     geometry.plasmaFilaments.rotation.z += 0.9 * midTurbineSpeed * delta;
 
     // 8. Plasma Filaments & Energy Rods
-    energyRods.forEach((rod, idx) => {
+    for (let idx = 0; idx < energyRods.length; idx++) {
       const rodPulse = Math.sin(elapsedTime * 12 + idx * 1.5) * 0.15 + 0.85;
-      rod.scale.setScalar(rodPulse + smoothTreble * 0.3);
-    });
+      energyRods[idx].scale.setScalar(rodPulse + smoothTreble * 0.3);
+    }
 
-    // 9. Stage 6 Process Nodes & Signals (Using cached mesh references with isolated material clones)
-    processNodes.forEach((_, idx) => {
-      const cached = processNodeCache[idx];
-      const nodePulse = Math.sin(elapsedTime * 4.0 + idx * 1.2) * 0.2 + 0.8;
-
-      if (cached?.screen && cached.screen.material instanceof THREE.MeshStandardMaterial) {
-        cached.screen.material.color.copy(tempTrenchColor);
-        cached.screen.material.emissive.copy(activeColor);
-        cached.screen.material.emissiveIntensity = isGlowActive
-          ? (0.95 + currentVisuals.signalIntensity * nodePulse * 0.34) * currentSignature.glowIntensity * stageOuter * bloomOffEmissiveBoost
-          : 0.0;
+    // 9. Stage 6 Process Nodes & Signals (Instanced screens & LEDs with legacy per-mesh fallback)
+    const outerEmissiveGain = currentSignature.glowIntensity * stageOuter * bloomOffEmissiveBoost;
+    if (nodeScreensInst && nodeScreensInst.material instanceof THREE.MeshStandardMaterial) {
+      nodeScreensInst.material.color.copy(tempTrenchColor);
+      nodeScreensInst.material.emissive.copy(activeColor);
+      nodeScreensInst.material.emissiveIntensity = isGlowActive ? outerEmissiveGain : 0.0;
+      for (let idx = 0; idx < nodeScreensInst.count; idx++) {
+        const nodePulse = Math.sin(elapsedTime * 4.0 + idx * 1.2) * 0.2 + 0.8;
+        const scale = isGlowActive ? 0.95 + currentVisuals.signalIntensity * nodePulse * 0.34 : 0.0;
+        tempNodeScreenColor.setRGB(scale, scale, scale);
+        nodeScreensInst.setColorAt(idx, tempNodeScreenColor);
       }
-      if (cached?.led && cached.led.material instanceof THREE.MeshStandardMaterial) {
-        cached.led.material.emissive.copy(activeColor);
-        cached.led.material.emissiveIntensity = isGlowActive
-          ? (0.90 + smoothTreble * 0.45) * currentSignature.glowIntensity * stageOuter * bloomOffEmissiveBoost
-          : 0.0;
+      if (nodeScreensInst.instanceColor) nodeScreensInst.instanceColor.needsUpdate = true;
+    }
+    if (nodeLedsInst && nodeLedsInst.material instanceof THREE.MeshStandardMaterial) {
+      nodeLedsInst.material.emissive.copy(activeColor);
+      nodeLedsInst.material.emissiveIntensity = isGlowActive
+        ? (0.90 + smoothTreble * 0.45) * outerEmissiveGain
+        : 0.0;
+    }
+    if (!nodeScreensInst || !nodeLedsInst) {
+      for (let idx = 0; idx < processNodeCache.length; idx++) {
+        const cached = processNodeCache[idx];
+        const nodePulse = Math.sin(elapsedTime * 4.0 + idx * 1.2) * 0.2 + 0.8;
+        if (!nodeScreensInst && cached?.screen && cached.screen.material instanceof THREE.MeshStandardMaterial) {
+          cached.screen.material.color.copy(tempTrenchColor);
+          cached.screen.material.emissive.copy(activeColor);
+          cached.screen.material.emissiveIntensity = isGlowActive
+            ? (0.95 + currentVisuals.signalIntensity * nodePulse * 0.34) * outerEmissiveGain
+            : 0.0;
+        }
+        if (!nodeLedsInst && cached?.led && cached.led.material instanceof THREE.MeshStandardMaterial) {
+          cached.led.material.emissive.copy(activeColor);
+          cached.led.material.emissiveIntensity = isGlowActive
+            ? (0.90 + smoothTreble * 0.45) * outerEmissiveGain
+            : 0.0;
+        }
       }
-    });
+    }
 
-    // 10. Outer Ring Energy Runners update (Organic Ignition, Circulation, and Dissipation)
+    // 10. Outer Ring Energy Runners update (index loops; zero closures)
     const runnerSpeedMult = computeRunnerSpeedMultiplier(ramUsage, smoothTotal);
     let ringSpeedFactor = (0.5 + currentVisuals.ringSpeed * 0.5) * (0.8 + runnerSpeedMult * 0.3) * currentSignature.runnerSpeed;
     if (isHighCompute) ringSpeedFactor *= 0.5;
 
-    let activeRunnerCount = geometry.lightRunners.reduce((acc, r) => {
-      const st = r.group.userData.state;
-      return st === "active" || st === "igniting" ? acc + 1 : acc;
-    }, 0);
+    const lightRunnersList = geometry.lightRunners;
+    let activeRunnerCount = 0;
+    for (let i = 0; i < lightRunnersList.length; i++) {
+      const st = lightRunnersList[i].group.userData.state;
+      if (st === "active" || st === "igniting") activeRunnerCount++;
+    }
 
-    geometry.lightRunners.forEach((runner, idx) => {
+    for (let idx = 0; idx < lightRunnersList.length; idx++) {
+      const runner = lightRunnersList[idx];
       const uData = runner.group.userData;
 
       // 1. Spontaneous State Machine (dormant -> igniting -> active -> dissipating -> dormant)
@@ -1299,7 +1382,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         runner.glowMat.emissiveIntensity = intensity * 0.44;
         runner.glowMat.opacity = Math.min(0.36, curOpacity * 0.38 * stageRings);
       }
-    });
+    }
 
     // 11. Quantum Bits & Data Motes (pDensity 100 = 100% full pool; >100 boosts brightness & energy)
     const pDensity = gfx ? gfx.particleDensity : 100;
@@ -1307,7 +1390,8 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     const pBoost = 1.0 + Math.max(0.0, (pDensity - 100) / 100) * 0.45;
 
     if (pDensity > 0) {
-      quantumBits.forEach((child) => {
+      for (let i = 0; i < quantumBits.length; i++) {
+        const child = quantumBits[i];
         child.userData.angle += delta * child.userData.speed * (1.0 + smoothTotal * 3.0);
         const r = child.userData.baseRadius;
         child.position.x = Math.cos(child.userData.angle) * r;
@@ -1318,7 +1402,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         } else {
           child.position.z += (baseZ - child.position.z) * 0.1;
         }
-      });
+      }
     }
 
     if (particles.containmentLattice) {
