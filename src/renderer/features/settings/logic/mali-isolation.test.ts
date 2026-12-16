@@ -38,6 +38,7 @@ import {
 import {
   cancelMaliBottleneckIsolation,
   copyMaliReportMarkdown,
+  isValidActiveRenderSample,
   runMaliBottleneckIsolation,
 } from '../composables/useMaliBottleneckIsolation';
 
@@ -574,6 +575,430 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       clearInterval(pump);
       unregBridge();
       unregPort();
+    }
+  });
+
+  function registerHarness(overrides: {
+    initialTimingMode?: 'frame' | 'pass_diagnostic';
+    omitSetTimingMode?: boolean;
+    noopTimingSwitch?: boolean;
+    omitSubscribeSamples?: boolean;
+    throwOnAcquireGate?: boolean;
+    throwOnRestoreQm?: boolean;
+    throwOnGateActiveCheck?: boolean;
+    onSubscribe?: (subscribeCount: number) => void;
+    onCreate?: (ctx: { listeners: Set<(ev: any) => void>; qm: ReturnType<typeof createGraphicsQualityManager> }) => void;
+  } = {}) {
+    const caps = createMaliCaps();
+    const qm = createGraphicsQualityManager({
+      renderer: {} as THREE.WebGLRenderer,
+      scene: new THREE.Scene(),
+      materials: { applyPbrBundle: vi.fn(), applyGraphicsConfig: vi.fn() } as any,
+      lighting: { applyGraphicsConfig: vi.fn() } as any,
+      postfx: { applyGraphicsConfig: vi.fn(), setAdaptiveOverrides: vi.fn() } as any,
+      textureRegistry: {
+        mapRequestedResolutionToTier: (res: number) => (res <= 512 ? 512 : res <= 1024 ? 1024 : 2048),
+        requestTier: vi.fn(),
+        updateFiltering: vi.fn(),
+      } as any,
+      studioEnv: { applyQuality: vi.fn(), getCurrentTexture: () => null, dispose: vi.fn() },
+      initialConfig: cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra),
+      capabilities: caps,
+    });
+
+    let timingMode: 'frame' | 'pass_diagnostic' = overrides.initialTimingMode ?? 'pass_diagnostic';
+    let gateCount = 0;
+    let subscribeCount = 0;
+    const listeners = new Set<(ev: any) => void>();
+    const setTimingSpy = vi.fn((m: 'frame' | 'pass_diagnostic') => {
+      if (!overrides.noopTimingSwitch) timingMode = m;
+    });
+    const setTransientSpy = vi.fn((cfg: any) => qm.setTransientDiagnosticConfig(cfg));
+    const acquireGateSpy = vi.fn(() => {
+      if (overrides.throwOnAcquireGate) throw new Error('Simulated render gate acquisition failure');
+      gateCount++;
+      return () => { gateCount = Math.max(0, gateCount - 1); };
+    });
+
+    const unregBridge = registerReactorGpuAuditBridge({
+      vendor: caps.vendor, renderer: caps.rendererName, powerPreference: 'high-performance', capabilities: caps,
+      getEffectiveConfig: () => qm.getEffectiveConfig(),
+      getEffectiveRenderScale: () => qm.getEffectiveConfig().renderScale,
+      getPixelRatio: () => 1.15,
+      getAdaptiveOverrides: () => qm.getAdaptiveOverrides(),
+      getRuntimeDimensions: () => ({ drawingBufferWidth: 1150, drawingBufferHeight: 920, canvasWidth: 1000, canvasHeight: 800, bloomTargetWidth: 575, bloomTargetHeight: 460 }),
+      getWebglState: () => 'available',
+      getInfo: () => ({ calls: 158, triangles: 14000, points: 450, lines: 0, frame: 100, geometries: 12, textures: 14 }),
+      getRuntimeProfilerSnapshot: () => ({
+        gpuTimerSupported: false, gpuTimingMode: timingMode, gpuSampleValid: false, gpuSampleAgeMs: null,
+        lastGpuTimeMs: null, achievedAppFps: 7,
+        rawActiveFrameInterval: { avg: 140, p50: 140, p95: null, p99: null, sampleCount: 30 },
+        boundedFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 30 },
+        allRawIntervalCount: 30, allLongStallCount: 30, hiddenIntervalCount: 0, droppedIntervalCount: 0, throttledIntervalCount: 0,
+        rawFrameIntervalCount: 30, activeLongStallCount: 30,
+        cpuUpdate: { avg: 5, p50: 5, p95: null, p99: null, sampleCount: 30 },
+        cpuSubmit: { avg: 12, p50: 12, p95: null, p99: null, sampleCount: 30 },
+        gpuTime: { avg: null, p50: null, p95: null, p99: null, sampleCount: 0 },
+        diagnosticPassTimingsMs: {}, rendererInfo: { calls: 158, triangles: 14000, points: 450, lines: 0, geometries: 12, textures: 14 },
+        estimatedResourceMemoryBytes: null,
+      }),
+      ...(overrides.omitSetTimingMode ? {} : { setGpuTimingMode: setTimingSpy }),
+      getEnabledPassLabels: () => ['ArcMsaaScenePass', 'GTAOPass', 'UnrealBloomPass'],
+    });
+
+    const unregPort = registerReactorValidationCapturePort({
+      acquireValidationRenderGate: acquireGateSpy,
+      isValidationRenderGateActive: () => {
+        if (overrides.throwOnGateActiveCheck) throw new Error('Simulated unhandled restoration exception');
+        return gateCount > 0;
+      },
+      acquireQualityWatcherSuppression: () => () => {},
+      isQualityWatcherSuppressed: () => false,
+      setTransientDiagnosticConfig: setTransientSpy,
+      getTransientDiagnosticConfig: () => qm.getTransientDiagnosticConfig(),
+      getQualityManagerSnapshot: () => qm.getQualityManagerSnapshot(),
+      restoreQualityManagerSnapshot: (s) => {
+        if (overrides.throwOnRestoreQm) throw new Error('Simulated QualityManager restoration failure');
+        qm.restoreQualityManagerSnapshot(s);
+      },
+      getEffectiveGraphicsConfig: () => qm.getEffectiveConfig(),
+      getGpuCapabilities: () => caps,
+      getAntialiasingState: () => ({ renderTarget1Samples: 0, renderTarget2Samples: 0, renderTarget1TextureType: THREE.HalfFloatType, renderTarget2TextureType: THREE.HalfFloatType, fxaaPassEnabled: false }),
+      getActivePbrTier: () => 2048,
+      getExpectedPbrTier: () => 2048,
+      enterValidationSession: () => ({} as any),
+      applyValidationStageMode: () => {},
+      captureValidationSnapshot: () => ({} as any),
+      exitValidationSession: () => ({ ok: true, errors: [] }),
+      isValidationIsolationActive: () => false,
+      isLazyIsolationHelperAllocated: () => false,
+      ...(overrides.omitSubscribeSamples
+        ? {}
+        : {
+            subscribeDiagnosticFrameSamples: (l: (ev: any) => void) => {
+              subscribeCount++;
+              overrides.onSubscribe?.(subscribeCount);
+              listeners.add(l);
+              return () => { listeners.delete(l); };
+            },
+          }),
+      getDiagnosticFrameSampleSubscriberCount: () => listeners.size,
+      getEffectiveDpr: () => 1.15,
+    });
+
+    overrides.onCreate?.({ listeners, qm });
+
+    return {
+      qm,
+      listeners,
+      getTimingMode: () => timingMode,
+      isGateActive: () => gateCount > 0,
+      setTimingSpy,
+      setTransientSpy,
+      acquireGateSpy,
+      cleanup: () => { unregBridge(); unregPort(); },
+    };
+  }
+
+  it('Regression 1: Showcase active and initially unpaused remains active and unpaused after diagnostic completion', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    settingsStore.requestShowcaseStart('settings');
+    expect(settingsStore.showcaseActive).toBe(true);
+    expect(settingsStore.isShowcasePaused).toBe(false);
+
+    const h = registerHarness({ initialTimingMode: 'pass_diagnostic' });
+    let sawPausedDuringRun = false;
+    const pump = setInterval(() => {
+      if (settingsStore.isShowcasePaused) sawPausedDuringRun = true;
+      recordReactorCompletedFrame();
+      const ev = makeSample(140);
+      for (const l of Array.from(h.listeners)) l(ev);
+    }, 2);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4,
+        stepWarmupMinFrames: 2, stepWarmupMinMs: 4,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 300,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 300,
+        variantIds: ['V4'],
+      });
+      expect(sawPausedDuringRun).toBe(true);
+      expect(report?.runState).toBe('completed');
+      expect(report?.restorationStatus).toBe('PASS');
+      expect(settingsStore.showcaseActive).toBe(true);
+      expect(settingsStore.isShowcasePaused).toBe(false);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      clearInterval(pump);
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
+      h.cleanup();
+    }
+  });
+
+  it('Regression 2: Showcase active and pre-paused via external token preserves external pause during and after run', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    settingsStore.requestShowcaseStart('settings');
+    const releasePreExistingToken = settingsStore.acquireShowcasePauseToken();
+    expect(settingsStore.showcaseActive).toBe(true);
+    expect(settingsStore.isShowcasePaused).toBe(true);
+
+    const h = registerHarness({ initialTimingMode: 'frame' });
+    const pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      const ev = makeSample(140);
+      for (const l of Array.from(h.listeners)) l(ev);
+    }, 2);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4,
+        stepWarmupMinFrames: 2, stepWarmupMinMs: 4,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 300,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 300,
+        variantIds: ['V4'],
+      });
+      expect(report?.runState).toBe('completed');
+      expect(report?.restorationStatus).toBe('PASS');
+      expect(settingsStore.showcaseActive).toBe(true);
+      expect(settingsStore.isShowcasePaused).toBe(true);
+
+      releasePreExistingToken();
+      expect(settingsStore.isShowcasePaused).toBe(false);
+    } finally {
+      clearInterval(pump);
+      releasePreExistingToken();
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
+      h.cleanup();
+    }
+  });
+
+  it('Regression 3a: Setup exception after partial resource acquisition triggers complete R1-R8 restoration', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const ecoStore = useEcoStore();
+    settingsStore.requestShowcaseStart('settings');
+
+    const h = registerHarness({ initialTimingMode: 'pass_diagnostic', throwOnAcquireGate: true });
+    try {
+      const report = await runMaliBottleneckIsolation({ variantIds: ['V4'] });
+      expect(report?.runState).toBe('failed');
+      expect(report?.outcomeStatus).toBe('aborted_or_failed');
+      expect(report?.restorationSteps).toHaveLength(8);
+      expect(report?.restorationStatus).toBe('PASS');
+      expect(h.getTimingMode()).toBe('pass_diagnostic');
+      expect(uiStore.activeTab).toBe('settings');
+      expect(settingsStore.showcaseActive).toBe(true);
+      expect(settingsStore.isShowcasePaused).toBe(false);
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(h.isGateActive()).toBe(false);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
+      h.cleanup();
+    }
+  });
+
+  it('Regression 3b: Restoration failure reports restorationStatus FAIL and failed runState while releasing resources', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const ecoStore = useEcoStore();
+
+    const h = registerHarness({ initialTimingMode: 'pass_diagnostic', throwOnRestoreQm: true });
+    const pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      const ev = makeSample(140);
+      for (const l of Array.from(h.listeners)) l(ev);
+    }, 2);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4,
+        stepWarmupMinFrames: 2, stepWarmupMinMs: 4,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 300,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 300,
+        variantIds: ['V4'],
+      });
+      expect(report?.runState).toBe('failed');
+      expect(report?.outcomeStatus).toBe('aborted_or_failed');
+      expect(report?.restorationStatus).toBe('FAIL');
+      expect(report?.restorationErrors.some((e) => e.includes('QualityManager restoration failure'))).toBe(true);
+      expect(h.getTimingMode()).toBe('pass_diagnostic');
+      expect(uiStore.activeTab).toBe('settings');
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(h.isGateActive()).toBe(false);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      clearInterval(pump);
+      h.cleanup();
+    }
+  });
+
+  it('Regression 3c: Unhandled exception inside executeTransactionalRestorationR1ToR8 reports restorationStatus FAIL and releases all tokens/lock via fallback cleanup', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const ecoStore = useEcoStore();
+    settingsStore.requestShowcaseStart('settings');
+
+    const h = registerHarness({ initialTimingMode: 'pass_diagnostic', throwOnGateActiveCheck: true });
+    const pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      const ev = makeSample(140);
+      for (const l of Array.from(h.listeners)) l(ev);
+    }, 2);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4,
+        stepWarmupMinFrames: 2, stepWarmupMinMs: 4,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 300,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 300,
+        variantIds: ['V4'],
+      });
+      expect(report?.runState).toBe('failed');
+      expect(report?.outcomeStatus).toBe('aborted_or_failed');
+      expect(report?.restorationStatus).toBe('FAIL');
+      expect(report?.restorationErrors.some((e) => e.includes('Simulated unhandled restoration exception'))).toBe(true);
+      expect(h.getTimingMode()).toBe('pass_diagnostic');
+      expect(uiStore.activeTab).toBe('settings');
+      expect(settingsStore.isShowcasePaused).toBe(false);
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(h.isGateActive()).toBe(false);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      clearInterval(pump);
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
+      h.cleanup();
+    }
+  });
+
+  it('Regression 4: Preflight fails cleanly without mutating state when subscribeDiagnosticFrameSamples is unavailable', async () => {
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const ecoStore = useEcoStore();
+    const h = registerHarness({ initialTimingMode: 'frame', omitSubscribeSamples: true });
+
+    try {
+      const report = await runMaliBottleneckIsolation({ variantIds: ['V4'] });
+      expect(report?.runState).toBe('failed');
+      expect(report?.outcomeStatus).toBe('aborted_or_failed');
+      expect(report?.abortReason).toContain('subscribeDiagnosticFrameSamples');
+      expect(h.setTimingSpy).not.toHaveBeenCalled();
+      expect(h.setTransientSpy).not.toHaveBeenCalled();
+      expect(h.acquireGateSpy).not.toHaveBeenCalled();
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(uiStore.activeTab).toBe('settings');
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('Regression 5: Unavailable setGpuTimingMode fails preflight cleanly, and ineffective mode switch enters restoration with zero measurements', async () => {
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const ecoStore = useEcoStore();
+
+    // 5a: pass_diagnostic with missing setGpuTimingMode -> side-effect-free preflight failure
+    const hMissing = registerHarness({ initialTimingMode: 'pass_diagnostic', omitSetTimingMode: true });
+    try {
+      const rMissing = await runMaliBottleneckIsolation({ variantIds: ['V4'] });
+      expect(rMissing?.runState).toBe('failed');
+      expect(rMissing?.outcomeStatus).toBe('aborted_or_failed');
+      expect(rMissing?.abortReason).toContain('setGpuTimingMode');
+      expect(hMissing.setTransientSpy).not.toHaveBeenCalled();
+      expect(hMissing.acquireGateSpy).not.toHaveBeenCalled();
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(uiStore.activeTab).toBe('settings');
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      hMissing.cleanup();
+    }
+
+    // 5b: pass_diagnostic with no-op setGpuTimingMode -> read-back !== 'frame' enters R1-R8 restoration cleanly
+    const hNoop = registerHarness({ initialTimingMode: 'pass_diagnostic', noopTimingSwitch: true });
+    try {
+      const rNoop = await runMaliBottleneckIsolation({ variantIds: ['V4'] });
+      expect(rNoop?.runState).toBe('failed');
+      expect(rNoop?.outcomeStatus).toBe('aborted_or_failed');
+      expect(rNoop?.steps).toHaveLength(0);
+      expect(rNoop?.environment.runtimeGpuTimingModeDuringRun).toBeNull();
+      expect(rNoop?.restorationSteps).toHaveLength(8);
+      expect(rNoop?.restorationStatus).toBe('PASS');
+      expect(hNoop.getTimingMode()).toBe('pass_diagnostic');
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(uiStore.activeTab).toBe('settings');
+      expect(hNoop.isGateActive()).toBe(false);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      hNoop.cleanup();
+    }
+  });
+
+  it('Regression 6: Excluded or invalid sample events never count toward warm-up frames; waits for required valid active frame samples', async () => {
+    expect(isValidActiveRenderSample(makeSample(140, { reason: 'page_hidden' }))).toBe(false);
+    expect(isValidActiveRenderSample(makeSample(140, { reason: 'scheduler_paused' }))).toBe(false);
+    expect(isValidActiveRenderSample(makeSample(140, { reason: 'intentional_throttle' }))).toBe(false);
+    expect(isValidActiveRenderSample({ ...makeSample(140), gpuTimingMode: 'pass_diagnostic' })).toBe(false);
+    expect(isValidActiveRenderSample(makeSample(140, { valid: false }))).toBe(false);
+    expect(isValidActiveRenderSample(makeSample(0, { valid: true, reason: null }))).toBe(false);
+    expect(isValidActiveRenderSample(makeSample(135))).toBe(true);
+
+    let tick = 0;
+    let tickAtB0MeasurementSubscribe = 0;
+    const h = registerHarness({
+      initialTimingMode: 'frame',
+      onSubscribe: (subCount) => {
+        if (subCount === 2) tickAtB0MeasurementSubscribe = tick;
+      },
+    });
+    const pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      tick++;
+      if (tick <= 2) {
+        for (const l of Array.from(h.listeners)) l(makeSample(140, { reason: 'page_hidden' }));
+      } else if (tick <= 4) {
+        for (const l of Array.from(h.listeners)) l(makeSample(140, { reason: 'scheduler_paused' }));
+      } else if (tick <= 6) {
+        for (const l of Array.from(h.listeners)) l(makeSample(140, { reason: 'intentional_throttle' }));
+      } else if (tick <= 8) {
+        for (const l of Array.from(h.listeners)) l({ ...makeSample(140), gpuTimingMode: 'pass_diagnostic' });
+      } else if (tick <= 10) {
+        for (const l of Array.from(h.listeners)) l(makeSample(140, { valid: false }));
+      } else if (tick <= 12) {
+        for (const l of Array.from(h.listeners)) l(makeSample(0, { valid: true, reason: null }));
+      } else {
+        for (const l of Array.from(h.listeners)) l(makeSample(135));
+      }
+    }, 3);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 4, b0WarmupMinMs: 5,
+        stepWarmupMinFrames: 2, stepWarmupMinMs: 5,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 600,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 600,
+        variantIds: ['V4'],
+      });
+      expect(report?.runState).toBe('completed');
+      expect(report?.steps).toHaveLength(3);
+      const b0 = report!.steps[0];
+      expect(b0.warmupFrames).toBeGreaterThanOrEqual(4);
+      expect(tickAtB0MeasurementSubscribe).toBeGreaterThanOrEqual(16); // 12 invalid ticks + >=4 valid active 'frame' ticks
+      expect(b0.sampleCount).toBeGreaterThanOrEqual(5);
+    } finally {
+      clearInterval(pump);
+      h.cleanup();
     }
   });
 });
