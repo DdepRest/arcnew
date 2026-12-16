@@ -280,6 +280,10 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       const report = await runMaliBottleneckIsolation();
       expect(report?.runState).toBe('failed');
       expect(report?.outcomeStatus).toBe('aborted_or_failed');
+      expect(report?.restorationSteps).toEqual([]);
+      expect(report?.restorationStatus).toBe('FAIL');
+      expect(report?.restorationErrors.join(' ')).toContain('R1-R8 restoration was not executed');
+      expect(report?.warnings.join(' ')).toContain('R1-R8 restoration was not executed');
       expect(getDiagnosticLockOwner()).toBeNull();
       expect(setTimingSpy).not.toHaveBeenCalled();
       expect(setTransientSpy).not.toHaveBeenCalled();
@@ -646,6 +650,11 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       getEnabledPassLabels: () => ['ArcMsaaScenePass', 'GTAOPass', 'UnrealBloomPass'],
     });
 
+    const restoreQmSpy = vi.fn((s: any) => {
+      if (overrides.throwOnRestoreQm) throw new Error('Simulated QualityManager restoration failure');
+      qm.restoreQualityManagerSnapshot(s);
+    });
+
     const unregPort = registerReactorValidationCapturePort({
       acquireValidationRenderGate: acquireGateSpy,
       isValidationRenderGateActive: () => {
@@ -657,10 +666,7 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       setTransientDiagnosticConfig: setTransientSpy,
       getTransientDiagnosticConfig: () => qm.getTransientDiagnosticConfig(),
       getQualityManagerSnapshot: () => qm.getQualityManagerSnapshot(),
-      restoreQualityManagerSnapshot: (s) => {
-        if (overrides.throwOnRestoreQm) throw new Error('Simulated QualityManager restoration failure');
-        qm.restoreQualityManagerSnapshot(s);
-      },
+      restoreQualityManagerSnapshot: restoreQmSpy,
       getEffectiveGraphicsConfig: () => qm.getEffectiveConfig(),
       getGpuCapabilities: () => caps,
       getAntialiasingState: () => ({ renderTarget1Samples: 0, renderTarget2Samples: 0, renderTarget1TextureType: THREE.HalfFloatType, renderTarget2TextureType: THREE.HalfFloatType, fxaaPassEnabled: false }),
@@ -693,9 +699,11 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       listeners,
       getTimingMode: () => timingMode,
       isGateActive: () => gateCount > 0,
+      getSubscribeCount: () => subscribeCount,
       setTimingSpy,
       setTransientSpy,
       acquireGateSpy,
+      restoreQmSpy,
       cleanup: () => { unregBridge(); unregPort(); },
     };
   }
@@ -893,6 +901,9 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       expect(report?.runState).toBe('failed');
       expect(report?.outcomeStatus).toBe('aborted_or_failed');
       expect(report?.abortReason).toContain('subscribeDiagnosticFrameSamples');
+      expect(report?.restorationSteps).toEqual([]);
+      expect(report?.restorationStatus).toBe('FAIL');
+      expect(report?.restorationErrors.join(' ')).toContain('R1-R8 restoration was not executed');
       expect(h.setTimingSpy).not.toHaveBeenCalled();
       expect(h.setTransientSpy).not.toHaveBeenCalled();
       expect(h.acquireGateSpy).not.toHaveBeenCalled();
@@ -916,6 +927,9 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       expect(rMissing?.runState).toBe('failed');
       expect(rMissing?.outcomeStatus).toBe('aborted_or_failed');
       expect(rMissing?.abortReason).toContain('setGpuTimingMode');
+      expect(rMissing?.restorationSteps).toEqual([]);
+      expect(rMissing?.restorationStatus).toBe('FAIL');
+      expect(rMissing?.restorationErrors.join(' ')).toContain('R1-R8 restoration was not executed');
       expect(hMissing.setTransientSpy).not.toHaveBeenCalled();
       expect(hMissing.acquireGateSpy).not.toHaveBeenCalled();
       expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
@@ -998,6 +1012,69 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       expect(b0.sampleCount).toBeGreaterThanOrEqual(5);
     } finally {
       clearInterval(pump);
+      h.cleanup();
+    }
+  });
+
+  it('Regression 7: Warm-up timeout aborts step before measurement starts, skips subsequent variants, and executes R1-R8 restoration once', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const ecoStore = useEcoStore();
+    settingsStore.requestShowcaseStart('settings');
+
+    const h = registerHarness({ initialTimingMode: 'pass_diagnostic' });
+    let tick = 0;
+    const pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      tick++;
+      // Emit only 2 valid samples total (below b0WarmupMinFrames=6), mixed with excluded/invalid/non-frame/zero-interval events
+      if (tick === 1 || tick === 3) {
+        for (const l of Array.from(h.listeners)) l(makeSample(135));
+      } else if (tick % 5 === 0) {
+        for (const l of Array.from(h.listeners)) l(makeSample(140, { reason: 'page_hidden' }));
+      } else if (tick % 5 === 2) {
+        for (const l of Array.from(h.listeners)) l({ ...makeSample(140), gpuTimingMode: 'pass_diagnostic' });
+      } else if (tick % 5 === 4) {
+        for (const l of Array.from(h.listeners)) l(makeSample(140, { valid: false }));
+      } else {
+        for (const l of Array.from(h.listeners)) l(makeSample(0, { valid: true, reason: null }));
+      }
+    }, 3);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 6, b0WarmupMinMs: 5,
+        stepWarmupMinFrames: 4, stepWarmupMinMs: 5,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 100,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 30,
+        variantIds: ['V4', 'V8'],
+      });
+      expect(report?.runState).toBe('failed');
+      expect(report?.outcomeStatus).toBe('aborted_or_failed');
+      expect(report?.abortReason).toContain('Warm-up timed out');
+      // Only warm-up on B0 subscribed; measurement subscription was never started and no OFAT variants ran
+      expect(h.getSubscribeCount()).toBe(1);
+      expect(report?.steps).toEqual([]);
+      expect(report?.screeningResults).toEqual([]);
+      expect(report?.rankedConfirmedBottlenecks).toEqual([]);
+      // R1-R8 executed exactly once and passed cleanly
+      expect(report?.restorationSteps).toHaveLength(8);
+      expect(report?.restorationStatus).toBe('PASS');
+      expect(h.restoreQmSpy).toHaveBeenCalledTimes(1);
+      expect(h.setTimingSpy.mock.calls).toEqual([['frame'], ['pass_diagnostic']]);
+      expect(h.getTimingMode()).toBe('pass_diagnostic');
+      expect(uiStore.activeTab).toBe('settings');
+      expect(settingsStore.showcaseActive).toBe(true);
+      expect(settingsStore.isShowcasePaused).toBe(false);
+      expect(ecoStore.isDiagnosticEcoOverrideActive).toBe(false);
+      expect(h.isGateActive()).toBe(false);
+      expect(h.listeners.size).toBe(0);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      clearInterval(pump);
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
       h.cleanup();
     }
   });

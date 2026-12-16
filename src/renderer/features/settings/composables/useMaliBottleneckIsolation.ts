@@ -98,6 +98,9 @@ async function runSingleMeasurementStep(params: {
   const textureReadiness = capturePort.getActivePbrTier() === expectedTier ? 'READY' : 'TIMEOUT';
   const warmFramesTarget = isB0 ? opts.b0WarmupMinFrames : opts.stepWarmupMinFrames, warmMsTarget = isB0 ? opts.b0WarmupMinMs : opts.stepWarmupMinMs;
   const warmupRes = await collectSamplesUntil({ capturePort, minValidSamples: warmFramesTarget, minDurationMs: warmMsTarget, maxDurationMs: warmMsTarget + opts.frameTimeoutMs, signal, setActiveCleanup });
+  if (warmupRes.validCount < warmFramesTarget) {
+    throw new Error(`Warm-up timed out on step ${stepId}: collected ${warmupRes.validCount}/${warmFramesTarget} valid active render samples before measurement.`);
+  }
   const startSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
   const measRes = await collectSamplesUntil({ capturePort, minValidSamples: opts.minValidSamples, minDurationMs: opts.measureMinMs, maxDurationMs: opts.measureMaxMs, signal, setActiveCleanup });
   const endSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null, dims = gpuBridge.getRuntimeDimensions?.() ?? null;
@@ -176,7 +179,13 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
         totalDurationMs: Math.max(0, Math.round(performance.now() - startedAtMs)), abortReason: preflightFailure,
         gpuBridge, initialTimingMode, savedConfig: settingsStore.graphicsConfig, savedPreset: settingsStore.graphicsPreset,
       });
-      if (getDiagnosticLockOwner() !== null) failReport.restorationStatus = 'FAIL';
+      const lockMsg = getDiagnosticLockOwner() !== null ? ` Diagnostic lock remained held by ${String(getDiagnosticLockOwner())}.` : '';
+      const notExecutedMsg = `R1-R8 restoration was not executed because preflight stopped before diagnostic transaction mutation.${lockMsg}`;
+      failReport.restorationStatus = 'FAIL';
+      failReport.restorationSteps = [];
+      failReport.restorationErrors = [notExecutedMsg];
+      failReport.warnings = [preflightFailure, notExecutedMsg];
+      lastActionError.value = preflightFailure;
       lastReport.value = failReport; runState.value = 'failed';
       progressState.value = { runState: 'failed', phaseLabel: preflightFailure, currentStepId: null, currentStepIndex: 0, totalStepsPlanned: 0, progressPercent: 0, elapsedMs: 0 };
       return failReport;
@@ -314,11 +323,12 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
       restorationAttempted && restoration.restorationStatus === 'PASS' && restoration.restorationErrors.length === 0 &&
       restoration.restorationSteps.length === 8 && restoration.restorationSteps.every((s) => s.status === 'PASS') ? 'PASS' : 'FAIL';
 
-    const ranked = buildRankedConfirmedBottlenecks(screeningResults, confirmatoryResults);
+    const ranked = hasTechError || wasCancelled ? [] : buildRankedConfirmedBottlenecks(screeningResults, confirmatoryResults);
     let finalState: MaliRunState = 'completed', outcomeStatus: MaliReportOutcomeStatus = 'no_significant_bottleneck_confirmed';
     if (verifiedRestorationStatus === 'FAIL' || hasTechError) { finalState = 'failed'; outcomeStatus = 'aborted_or_failed'; }
     else if (wasCancelled) { finalState = 'cancelled'; outcomeStatus = 'cancelled'; }
     else if (ranked.length > 0) outcomeStatus = 'completed_with_confirmed_bottleneck';
+    if (finalState === 'failed' && abortReason) lastActionError.value = abortReason;
 
     const report: MaliIsolationReport = {
       schemaVersion: MALI_ISOLATION_SCHEMA_VERSION, reportId, generatedAtIso, totalDurationMs: Math.max(0, Math.round(performance.now() - startedAtMs)),
