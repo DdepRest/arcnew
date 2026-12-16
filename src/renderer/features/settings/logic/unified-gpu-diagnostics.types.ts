@@ -5,6 +5,8 @@ import type {
   ReactorValidationCapturePort,
   Stage1ManualOverrideSnapshot,
 } from '../../../components/reactor/modules/reactor-diagnostics-types';
+import type { GpuTimingMode } from '../../../components/reactor/modules/reactor-runtime-profiler';
+import type { DiagnosticLockOwner } from './diagnostic-execution-lock';
 import type { DiagnosticStageMode } from '../composables/useRenderBottleneckDiag';
 import type {
   AdaptiveRuntimeState,
@@ -42,7 +44,9 @@ export interface UserDiagnosticStateSnapshot {
   qualityManagerSnapshot: QualityManagerStateSnapshot;
   hadPreRunStage1ManualOverrides: boolean;
   baselineRawListenerCount: number;
+  baselineSampleSubscriberCount: number;
   baselinePendingFrameWaiterCount: number;
+  initialGpuTimingMode?: GpuTimingMode | null;
   uiActiveTab: TabName;
   activeBottleneckStage: DiagnosticStageMode;
   ecoOverrideActiveAtStart: boolean;
@@ -105,6 +109,8 @@ export interface TransactionalRestorationContext {
   clearReleaseValidationGate: () => void;
   getReleaseEcoOverride: () => (() => void) | null;
   clearReleaseEcoOverride: () => void;
+  lockOwner?: DiagnosticLockOwner;
+  gpuTimingModeToRestore?: GpuTimingMode | null;
   warnings: string[];
 }
 

@@ -1303,6 +1303,27 @@ export function useReactor3D(
           }
         };
       },
+      getMemoryTargetInfo: () =>
+        activePostfx.getMemoryTargetInfo?.() ?? {
+          composerWidth: 0,
+          composerHeight: 0,
+          composerSamples: 0,
+          composerIsHalfFloat: false,
+          singleResolveMsaa: false,
+          sceneMsaaWidth: 0,
+          sceneMsaaHeight: 0,
+          sceneMsaaSamples: 0,
+          emergencyDepthFallbackActive: false,
+          gtaoEnabled: false,
+          gtaoWidth: 0,
+          gtaoHeight: 0,
+          bloomEnabled: false,
+          bloomWidth: 0,
+          bloomHeight: 0,
+          bokehAllocated: false,
+        },
+      getEffectiveDpr: () => activePostfx.getEffectiveDpr(),
+      getDiagnosticFrameSampleSubscriberCount: () => diagnosticSampleSubscribers.size,
     };
 
     unregisterValidationCapturePort = registerReactorValidationCapturePort(validationCapturePort);

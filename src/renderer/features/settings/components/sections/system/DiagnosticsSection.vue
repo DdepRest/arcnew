@@ -17,6 +17,7 @@
 
     <div class="flex flex-col gap-7">
       <UnifiedGpuDiagnosticsCard />
+      <MaliBottleneckIsolationCard />
 
       <DiagnosticsRenderBenchmarkGroup
         :isDiagLocked="isDiagLocked"
@@ -125,6 +126,7 @@ import { usePerformanceTest } from '../../../composables/usePerformanceTest';
 import { useRenderBottleneckDiag } from '../../../composables/useRenderBottleneckDiag';
 import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
 import UnifiedGpuDiagnosticsCard from './UnifiedGpuDiagnosticsCard.vue';
+import MaliBottleneckIsolationCard from './MaliBottleneckIsolationCard.vue';
 import DiagnosticsRenderBenchmarkGroup from './DiagnosticsRenderBenchmarkGroup.vue';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';

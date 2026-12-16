@@ -3,7 +3,10 @@ import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import type { AdaptiveRuntimeOverrides, QualityManagerStateSnapshot } from './reactor-quality-manager';
 import type { Stage1DiagnosticMode } from './reactor-neutral-only-diagnostic';
 import type { PbrTextureTier } from './reactor-texture-registry';
-import type { ReactorPostFxAntialiasingState } from './reactor-postfx';
+import type {
+  ReactorPostFxAntialiasingState,
+  ReactorPostFxMemoryInfo,
+} from './reactor-postfx';
 import type {
   ActiveRenderExclusionReason,
   GpuTimingMode,
@@ -64,6 +67,9 @@ export interface ReactorValidationCapturePort {
   subscribeDiagnosticFrameSamples?: (
     listener: (sample: DiagnosticFrameSampleEvent) => void
   ) => () => void;
+  getMemoryTargetInfo?: () => ReactorPostFxMemoryInfo;
+  getEffectiveDpr?: () => number;
+  getDiagnosticFrameSampleSubscriberCount?: () => number;
 }
 
 export interface Stage1ManualOverrideSnapshot {

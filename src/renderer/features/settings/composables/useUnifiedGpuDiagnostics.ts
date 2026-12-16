@@ -168,7 +168,9 @@ export async function runUnifiedGpuDiagnostics(
         qualityManagerSnapshot: capturePort.getQualityManagerSnapshot(),
         hadPreRunStage1ManualOverrides: capturePort.isValidationIsolationActive(),
         baselineRawListenerCount: getRegisteredBottleneckRawSampleListenerCount(),
+        baselineSampleSubscriberCount: capturePort?.getDiagnosticFrameSampleSubscriberCount?.() ?? 0,
         baselinePendingFrameWaiterCount: getPendingReactorFrameWaiterCount(),
+        initialGpuTimingMode: gpuBridge?.getRuntimeProfilerSnapshot?.()?.gpuTimingMode ?? null,
         uiActiveTab: uiStore.activeTab,
         activeBottleneckStage: getActiveBottleneckStage(),
         ecoOverrideActiveAtStart: Boolean(ecoStore.isDiagnosticEcoOverrideActive),
@@ -300,13 +302,13 @@ export async function runUnifiedGpuDiagnostics(
         const { restorationSteps, restorationErrors, restorationStatus, safetyOverrideReason } =
           executeTransactionalRestorationR1ToR8({
             snapshot, capturePort: capturePort ?? null, gpuBridge: gpuBridge ?? null, settingsStore, uiStore, ecoStore,
-            getActiveRawListenerCleanup: () => activeRawListenerCleanup.current, clearActiveRawListenerCleanup: () => { activeRawListenerCleanup.current = null; },
-            getActiveValidationSnapshot: () => activeValidationSnapshot, clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
-            getReleaseShowcasePauseToken: () => releaseShowcasePauseToken, clearReleaseShowcasePauseToken: () => { releaseShowcasePauseToken = null; },
-            getReleaseValidationGate: () => releaseValidationGate, clearReleaseValidationGate: () => { releaseValidationGate = null; },
-            getReleaseEcoOverride: () => releaseEcoOverride, clearReleaseEcoOverride: () => { releaseEcoOverride = null; },
-            warnings,
-          });
+        getActiveRawListenerCleanup: () => activeRawListenerCleanup.current, clearActiveRawListenerCleanup: () => { activeRawListenerCleanup.current = null; },
+        getActiveValidationSnapshot: () => activeValidationSnapshot, clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
+        getReleaseShowcasePauseToken: () => releaseShowcasePauseToken, clearReleaseShowcasePauseToken: () => { releaseShowcasePauseToken = null; },
+        getReleaseValidationGate: () => releaseValidationGate, clearReleaseValidationGate: () => { releaseValidationGate = null; },
+        getReleaseEcoOverride: () => releaseEcoOverride, clearReleaseEcoOverride: () => { releaseEcoOverride = null; },
+        lockOwner: 'unified-gpu-diag', gpuTimingModeToRestore: snapshot?.initialGpuTimingMode ?? null, warnings,
+      });
         r7Reached = true;
 
         setPhase('phase-6-restoration', restorationStatus, performance.now() - p6Start,

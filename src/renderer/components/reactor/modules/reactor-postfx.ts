@@ -35,7 +35,10 @@ export interface ReactorPostFxAntialiasingState {
 
 export interface ReactorPostFxMemoryInfo {
   composerWidth: number; composerHeight: number; composerSamples: number; composerIsHalfFloat: boolean;
-  singleResolveMsaa?: boolean; gtaoEnabled: boolean; gtaoWidth: number; gtaoHeight: number;
+  singleResolveMsaa?: boolean;
+  sceneMsaaWidth: number; sceneMsaaHeight: number; sceneMsaaSamples: number;
+  emergencyDepthFallbackActive: boolean;
+  gtaoEnabled: boolean; gtaoWidth: number; gtaoHeight: number;
   bloomEnabled: boolean; bloomWidth: number; bloomHeight: number; bokehAllocated: boolean;
 }
 
@@ -373,16 +376,23 @@ export function createReactorPostFX(
         singleResolveMsaa: useSingleResolveMsaa,
       };
     },
-    getMemoryTargetInfo: () => ({
-      composerWidth: Math.max(1, Math.round(currentWidth * effectiveDpr)),
-      composerHeight: Math.max(1, Math.round(currentHeight * effectiveDpr)),
-      composerSamples: msaaScenePass ? msaaScenePass.getSceneTargetSamples() : Number(composer.renderTarget1?.samples ?? 0),
-      composerIsHalfFloat: composer.renderTarget1?.texture?.type === THREE.HalfFloatType,
-      singleResolveMsaa: useSingleResolveMsaa,
-      gtaoEnabled: Boolean(gtaoPass?.enabled), gtaoWidth: lastGtaoW, gtaoHeight: lastGtaoH,
-      bloomEnabled: Boolean(bloomPass.enabled), bloomWidth: lastBloomW, bloomHeight: lastBloomH,
-      bokehAllocated: bokehPass !== null,
-    }),
+    getMemoryTargetInfo: () => {
+      const sceneMsaaTarget = msaaScenePass?.getSceneMsaaTarget() ?? null;
+      return {
+        composerWidth: Math.max(1, Math.round(currentWidth * effectiveDpr)),
+        composerHeight: Math.max(1, Math.round(currentHeight * effectiveDpr)),
+        composerSamples: msaaScenePass ? msaaScenePass.getSceneTargetSamples() : Number(composer.renderTarget1?.samples ?? 0),
+        composerIsHalfFloat: composer.renderTarget1?.texture?.type === THREE.HalfFloatType,
+        singleResolveMsaa: useSingleResolveMsaa,
+        sceneMsaaWidth: sceneMsaaTarget ? sceneMsaaTarget.width : 0,
+        sceneMsaaHeight: sceneMsaaTarget ? sceneMsaaTarget.height : 0,
+        sceneMsaaSamples: msaaScenePass ? msaaScenePass.getSceneTargetSamples() : 0,
+        emergencyDepthFallbackActive: msaaScenePass?.isEmergencyDepthFallbackActive() ?? false,
+        gtaoEnabled: Boolean(gtaoPass?.enabled), gtaoWidth: lastGtaoW, gtaoHeight: lastGtaoH,
+        bloomEnabled: Boolean(bloomPass.enabled), bloomWidth: lastBloomW, bloomHeight: lastBloomH,
+        bokehAllocated: bokehPass !== null,
+      };
+    },
     getEnabledPassLabels: () => { const p = composer.passes || []; return resolveComposerPassLabels(p).filter((_, i) => Boolean(p[i]?.enabled)); },
     dispose,
   };

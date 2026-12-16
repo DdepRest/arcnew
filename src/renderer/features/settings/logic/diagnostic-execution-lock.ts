@@ -4,7 +4,8 @@ export type DiagnosticLockOwner =
   | 'arc065'
   | 'preset-benchmark'
   | 'bottleneck-sweep'
-  | 'unified-gpu-diag';
+  | 'unified-gpu-diag'
+  | 'mali-isolation-diag';
 
 let currentLockOwner: DiagnosticLockOwner | null = null;
 const lockOwnerRef = ref<DiagnosticLockOwner | null>(null);
@@ -46,5 +47,16 @@ export function releaseDiagnosticExecutionLock(
  */
 export function getDiagnosticLockOwner(): DiagnosticLockOwner | null {
   return currentLockOwner;
+}
+
+/**
+ * Returns true when the active lock owner requires transient graphics isolation
+ * (blocking user-triggered store mutations and sync watcher persistence while allowing
+ * programmatic restoration via restoreDiagnosticStateSnapshot).
+ */
+export function isTransientGraphicsLockOwner(
+  owner: DiagnosticLockOwner | null = getDiagnosticLockOwner()
+): boolean {
+  return owner === 'unified-gpu-diag' || owner === 'mali-isolation-diag';
 }
 

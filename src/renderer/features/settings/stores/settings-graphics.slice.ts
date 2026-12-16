@@ -6,7 +6,7 @@ import {
   type PerfTargetFps,
 } from '../../../../shared/config/perf-config';
 import { useUIStore } from '../../../stores/ui.store';
-import { getDiagnosticLockOwner } from '../logic/diagnostic-execution-lock';
+import { isTransientGraphicsLockOwner } from '../logic/diagnostic-execution-lock';
 import {
   GRAPHICS_PRESETS,
   GRAPHICS_STORAGE_KEYS,
@@ -169,7 +169,7 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
   };
 
   function applyGraphicsPreset(preset: GraphicsPreset, options?: { markUserSelected?: boolean }) {
-    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
+    if (isTransientGraphicsLockOwner()) return;
     const safePreset = resolveValidGraphicsPreset(preset);
     isSyncingGraphics = true;
     graphicsPreset.value = safePreset;
@@ -184,12 +184,12 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
   }
 
   function resetGraphicsPresetToDefault() {
-    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
+    if (isTransientGraphicsLockOwner()) return;
     applyGraphicsPreset(graphicsPreset.value);
   }
 
   function updateGraphicsParam<K extends keyof GraphicsConfig>(key: K, value: GraphicsConfig[K]) {
-    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
+    if (isTransientGraphicsLockOwner()) return;
     isSyncingGraphics = true;
     const baseCfg = graphicsConfig.value && typeof graphicsConfig.value === 'object'
       ? graphicsConfig.value
@@ -245,7 +245,7 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
   }
 
   function requestShowcaseStart(fromTab?: TabName) {
-    if (getDiagnosticLockOwner() === 'unified-gpu-diag' || showcaseActive.value) return;
+    if (isTransientGraphicsLockOwner() || showcaseActive.value) return;
     showcasePreviousTab.value = fromTab ?? null;
     showcaseRemainingSec.value = 120;
     showcaseActive.value = true;
@@ -254,7 +254,7 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
   }
 
   function requestShowcaseStop(options?: { forceSystemStop?: boolean; restorePreviousTab?: boolean }): boolean {
-    if (getDiagnosticLockOwner() === 'unified-gpu-diag' && !options?.forceSystemStop) return false;
+    if (isTransientGraphicsLockOwner() && !options?.forceSystemStop) return false;
     clearShowcaseTimer();
     if (options?.forceSystemStop) {
       showcaseEmergencyStopGeneration += 1;
@@ -299,28 +299,26 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
     }
   }
 
-  watch(
-    graphicsQuality,
-    (newVal, oldVal) => {
-      if (isSyncingGraphics || newVal === oldVal) return;
-      if (newVal !== presetToLegacyQuality(graphicsPreset.value, graphicsConfig.value)) {
-        applyGraphicsPreset(legacyQualityToPreset(newVal));
-      }
-      triggerSyncToast(`Качество графики: ${graphicsPreset.value}`, () => { graphicsQuality.value = oldVal; });
-    },
-    { flush: 'sync' }
-  );
+  function rollbackIfTransientLocked<T>(target: { value: T }, previous: T): boolean {
+    if (!isTransientGraphicsLockOwner()) return false;
+    isSyncingGraphics = true;
+    try { target.value = previous; } finally { isSyncingGraphics = false; }
+    return true;
+  }
 
-  watch(
-    renderScale,
-    (newScale) => {
-      if (isSyncingGraphics) return;
-      if (graphicsConfig.value.renderScale !== newScale) {
-        updateGraphicsParam('renderScale', newScale);
-      }
-    },
-    { flush: 'sync' }
-  );
+  watch(graphicsQuality, (newVal, oldVal) => {
+    if (isSyncingGraphics || newVal === oldVal || rollbackIfTransientLocked(graphicsQuality, oldVal)) return;
+    if (newVal !== presetToLegacyQuality(graphicsPreset.value, graphicsConfig.value)) {
+      applyGraphicsPreset(legacyQualityToPreset(newVal));
+    }
+    triggerSyncToast(`Качество графики: ${graphicsPreset.value}`, () => { graphicsQuality.value = oldVal; });
+  }, { flush: 'sync' });
+
+  watch(renderScale, (newScale, oldScale) => {
+    if (isSyncingGraphics || (newScale !== oldScale && rollbackIfTransientLocked(renderScale, oldScale))) return;
+    if (isTransientGraphicsLockOwner()) return;
+    if (graphicsConfig.value.renderScale !== newScale) updateGraphicsParam('renderScale', newScale);
+  }, { flush: 'sync' });
 
   let isHydratingPerfConfig = false;
   let hasUserModifiedPerfConfig = false;
