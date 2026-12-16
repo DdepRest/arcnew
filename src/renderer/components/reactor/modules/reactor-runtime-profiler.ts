@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import {
   FloatRingBuffer,
+  RING_CAPACITY,
   buildRuntimeProfilerSnapshot,
-  dispatchResolvedGpuQuery,
-  emitDisjointQueryEvents,
   estimateGpuResourceMemoryBytes,
   executeComposerPassDiagnostics,
+  nearestRankPercentile,
+  type ActiveRenderExclusionReason,
   type EstimateMemoryParams,
   type EstimatedGpuResourceMemory,
   type GpuTimingMode,
@@ -18,15 +19,27 @@ import {
   type RuntimeProfilerSnapshot,
   type TimingDistribution,
 } from './reactor-runtime-profiler-metrics';
+import {
+  ProfilerIntervalTracker,
+  dispatchResolvedGpuQuery,
+  emitDisjointQueryEvents,
+  fanOutGpuQueryObserver,
+  type AbortFrameReason,
+  type BeginMeasuredFrameContext,
+} from './reactor-runtime-profiler-intervals';
 import type { ActiveLightCounts, ShadowMapTelemetry } from './reactor-lighting';
 
 export {
+  RING_CAPACITY,
   estimateGpuResourceMemoryBytes,
+  nearestRankPercentile,
+  type ActiveRenderExclusionReason,
   type EstimateMemoryParams, type EstimatedGpuResourceMemory, type GpuTimingMode,
   type ProfilerAntialiasingSummary, type ProfilerFrameSampleEvent, type ProfilerGpuQueryResolvedEvent,
   type ProfilerRendererInfoSnapshot, type RuntimeProfilerSampleObservers, type RuntimeProfilerSnapshot,
   type TimingDistribution,
 } from './reactor-runtime-profiler-metrics';
+export type { AbortFrameReason, BeginMeasuredFrameContext } from './reactor-runtime-profiler-intervals';
 
 export interface RuntimeProfilerTelemetryProviders {
   getShadowTelemetry?: () => ShadowMapTelemetry | null;
@@ -38,7 +51,6 @@ interface DisjointTimerExt { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number;
 interface InFlightQuery { query: WebGLQuery; issuedAtMs: number; label: string | null; mode: GpuTimingMode; }
 
 const MAX_IN_FLIGHT_QUERIES = 6;
-const MAX_VALID_FRAME_INTERVAL_MS = 500;
 const GPU_SAMPLE_MAX_AGE_MS = 1000;
 
 export interface ReactorRuntimeProfiler {
@@ -46,11 +58,16 @@ export interface ReactorRuntimeProfiler {
   getGpuTimingMode: () => GpuTimingMode;
   setGpuTimingMode: (mode: GpuTimingMode) => void;
   setSampleObservers: (observers: RuntimeProfilerSampleObservers | null) => void;
+  addSampleObserver: (observers: RuntimeProfilerSampleObservers) => () => void;
   setTelemetryProviders?: (providers: RuntimeProfilerTelemetryProviders | null) => void;
   setGpuQueryIssuancePaused: (paused: boolean) => void;
   isGpuQueryIssuancePaused: () => boolean;
   getInFlightQueryCount: () => number;
-  beginMeasuredFrame: (nowMs: number) => void;
+  notifyHiddenPeriod: () => void;
+  notifySchedulerPaused: () => void;
+  notifyPacerThrottled: () => void;
+  beginMeasuredFrame: (nowMs: number, context?: BeginMeasuredFrameContext) => void;
+  abortMeasuredFrame: (reason?: AbortFrameReason) => void;
   beginFrameGpuQuery: (nowMs: number) => void;
   endFrameGpuQuery: () => void;
   renderComposerWithPassDiagnostics: (composer: EffectComposer, renderer: THREE.WebGLRenderer, nowMs: number, deltaSec?: number) => void;
@@ -78,17 +95,18 @@ export function createReactorRuntimeProfiler(
   let gpuTimingMode: GpuTimingMode = 'frame';
   let gpuQueryIssuancePaused = false;
   let sampleObservers: RuntimeProfilerSampleObservers | null = null;
+  const additiveObservers = new Set<RuntimeProfilerSampleObservers>();
   let telemetryProviders: RuntimeProfilerTelemetryProviders | null = null;
   let activeQueryOpen = false;
   let activeQueryObj: WebGLQuery | null = null;
   let activeQueryLabel: string | null = null;
   let activeQueryMode: GpuTimingMode = 'frame';
   let activeQueryIssuedAtMs = 0;
-  let lastFrameTimestampMs: number | null = null;
-  let currentFrameIntervalMs: number | null = null;
+  const intervalTracker = new ProfilerIntervalTracker();
 
   const inFlight: InFlightQuery[] = [];
-  const frameIntervalRing = new FloatRingBuffer();
+  const rawActiveFrameIntervalRing = new FloatRingBuffer();
+  const boundedFrameIntervalRing = new FloatRingBuffer();
   const cpuUpdateRing = new FloatRingBuffer();
   const cpuSubmitRing = new FloatRingBuffer();
   const gpuTimeRing = new FloatRingBuffer();
@@ -102,23 +120,16 @@ export function createReactorRuntimeProfiler(
   const lastRendererInfo: ProfilerRendererInfoSnapshot = { calls: 0, triangles: 0, points: 0, lines: 0, geometries: 0, textures: 0 };
 
   const initExtension = () => {
-    ext = null;
-    gl = null;
+    ext = null; gl = null;
     if (timerDisabledByError) return;
     try {
       const rawGl = typeof renderer.getContext === 'function' ? renderer.getContext() : null;
       const isWebGL2 = Boolean(renderer.capabilities?.isWebGL2);
       if (rawGl && isWebGL2 && typeof (rawGl as WebGL2RenderingContext).createQuery === 'function') {
         const found = rawGl.getExtension('EXT_disjoint_timer_query_webgl2') as DisjointTimerExt | null;
-        if (found) {
-          gl = rawGl as WebGL2RenderingContext;
-          ext = found;
-        }
+        if (found) { gl = rawGl as WebGL2RenderingContext; ext = found; }
       }
-    } catch {
-      ext = null;
-      gl = null;
-    }
+    } catch { ext = null; gl = null; }
   };
 
   initExtension();
@@ -127,21 +138,17 @@ export function createReactorRuntimeProfiler(
   const canIssueQuery = (): boolean =>
     !timerDisabledByError && !contextLost && !gpuQueryIssuancePaused && isolatedDepth === 0 && gl !== null && ext !== null;
 
+  const closeActiveQuery = (deleteIfPossible: boolean) => {
+    if (activeQueryOpen && gl && ext) { try { gl.endQuery(ext.TIME_ELAPSED_EXT); } catch {} }
+    if (deleteIfPossible && activeQueryObj && gl) { try { gl.deleteQuery(activeQueryObj); } catch {} }
+    activeQueryOpen = false; activeQueryObj = null; activeQueryLabel = null;
+  };
+
   const discardInFlightQueries = () => {
-    if (activeQueryOpen && gl && ext) {
-      try { gl.endQuery(ext.TIME_ELAPSED_EXT); } catch {}
-    }
-    if (activeQueryObj && gl) {
-      try { gl.deleteQuery(activeQueryObj); } catch {}
-    }
-    activeQueryOpen = false;
-    activeQueryObj = null;
-    activeQueryLabel = null;
+    closeActiveQuery(!contextLost);
     while (inFlight.length > 0) {
       const item = inFlight.pop()!;
-      if (gl && !contextLost) {
-        try { gl.deleteQuery(item.query); } catch {}
-      }
+      if (gl && !contextLost) { try { gl.deleteQuery(item.query); } catch {} }
     }
   };
 
@@ -152,16 +159,11 @@ export function createReactorRuntimeProfiler(
       if (!q) return false;
       const issuedAtMs = getClockMs();
       gl!.beginQuery(ext!.TIME_ELAPSED_EXT, q);
-      activeQueryOpen = true;
-      activeQueryObj = q;
-      activeQueryLabel = label;
-      activeQueryMode = gpuTimingMode;
-      activeQueryIssuedAtMs = issuedAtMs;
+      activeQueryOpen = true; activeQueryObj = q; activeQueryLabel = label;
+      activeQueryMode = gpuTimingMode; activeQueryIssuedAtMs = issuedAtMs;
       return true;
     } catch {
-      timerDisabledByError = true;
-      discardInFlightQueries();
-      return false;
+      timerDisabledByError = true; discardInFlightQueries(); return false;
     }
   };
 
@@ -169,59 +171,41 @@ export function createReactorRuntimeProfiler(
     if (!activeQueryOpen || !activeQueryObj || !gl || !ext) return;
     try {
       gl.endQuery(ext.TIME_ELAPSED_EXT);
-      inFlight.push({
-        query: activeQueryObj,
-        issuedAtMs: activeQueryIssuedAtMs,
-        label: activeQueryLabel,
-        mode: activeQueryMode,
-      });
+      inFlight.push({ query: activeQueryObj, issuedAtMs: activeQueryIssuedAtMs, label: activeQueryLabel, mode: activeQueryMode });
     } catch {
       timerDisabledByError = true;
       try { gl.deleteQuery(activeQueryObj); } catch {}
     } finally {
-      activeQueryOpen = false;
-      activeQueryObj = null;
-      activeQueryLabel = null;
+      activeQueryOpen = false; activeQueryObj = null; activeQueryLabel = null;
     }
   };
 
   const pollGpuQueries = (nowMs: number) => {
     if (!gl || !ext || contextLost || timerDisabledByError || inFlight.length === 0) return;
     try {
-      const disjoint = Boolean(gl.getParameter(ext.GPU_DISJOINT_EXT));
-      if (disjoint) {
+      const gpuObs = fanOutGpuQueryObserver(sampleObservers, additiveObservers);
+      if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
         const affected = inFlight.slice();
         discardInFlightQueries();
         gpuSampleValid = false;
-        emitDisjointQueryEvents(affected, getClockMs(), sampleObservers?.onGpuQueryResolved);
+        emitDisjointQueryEvents(affected, getClockMs(), gpuObs);
         return;
       }
       while (inFlight.length > 0) {
         const head = inFlight[0];
-        const available = Boolean(gl.getQueryParameter(head.query, gl.QUERY_RESULT_AVAILABLE));
-        if (!available) break;
+        if (!gl.getQueryParameter(head.query, gl.QUERY_RESULT_AVAILABLE)) break;
         inFlight.shift();
         const ns = Number(gl.getQueryParameter(head.query, gl.QUERY_RESULT));
         try { gl.deleteQuery(head.query); } catch {}
         dispatchResolvedGpuQuery({
-          head,
-          ns,
-          resolvedAtMs: getClockMs(),
-          currentMode: gpuTimingMode,
+          head, ns, resolvedAtMs: getClockMs(), currentMode: gpuTimingMode,
           onValidPass: (label, ms) => { diagnosticPassTimingsMs[label] = ms; },
-          onValidFrame: (ms) => {
-            gpuTimeRing.push(ms);
-            lastGpuTimeMs = ms;
-            lastGpuSampleAtMs = nowMs;
-            gpuSampleValid = true;
-          },
-          observer: sampleObservers?.onGpuQueryResolved,
+          onValidFrame: (ms) => { gpuTimeRing.push(ms); lastGpuTimeMs = ms; lastGpuSampleAtMs = nowMs; gpuSampleValid = true; },
+          observer: gpuObs,
         });
       }
     } catch {
-      timerDisabledByError = true;
-      gpuSampleValid = false;
-      discardInFlightQueries();
+      timerDisabledByError = true; gpuSampleValid = false; discardInFlightQueries();
     }
   };
 
@@ -229,38 +213,24 @@ export function createReactorRuntimeProfiler(
     if (gpuTimingMode === mode) return;
     discardInFlightQueries();
     gpuTimingMode = mode;
-    lastFrameTimestampMs = null;
-    currentFrameIntervalMs = null;
+    intervalTracker.clearPendingAndAnchor();
+    passDiagCursor = 0; gpuSampleValid = false;
     if (mode === 'pass_diagnostic') {
-      diagnosticPassTimingsMs = {};
-      passDiagCursor = 0;
-      lastGpuTimeMs = null;
-      lastGpuSampleAtMs = null;
-      gpuSampleValid = false;
-    } else {
-      passDiagCursor = 0;
-      gpuSampleValid = false;
+      diagnosticPassTimingsMs = {}; lastGpuTimeMs = null; lastGpuSampleAtMs = null;
     }
   };
 
-  const beginMeasuredFrame = (nowMs: number) => {
-    if (gpuTimingMode === 'frame') {
-      currentFrameIntervalMs = null;
-      if (lastFrameTimestampMs !== null) {
-        const dt = nowMs - lastFrameTimestampMs;
-        if (dt > 0.5 && dt <= MAX_VALID_FRAME_INTERVAL_MS) {
-          frameIntervalRing.push(dt);
-          currentFrameIntervalMs = dt;
-        }
-      }
-      lastFrameTimestampMs = nowMs;
-    } else {
-      currentFrameIntervalMs = null;
-    }
+  const beginMeasuredFrame = (_nowMs: number, context?: BeginMeasuredFrameContext) => {
+    if (gpuTimingMode === 'frame') intervalTracker.markAttemptContext(context);
     if (renderer?.info) {
       renderer.info.autoReset = false;
       if (typeof renderer.info.reset === 'function') renderer.info.reset();
     }
+  };
+
+  const abortMeasuredFrame = (reason: AbortFrameReason = 'scheduler_paused') => {
+    closeActiveQuery(!contextLost);
+    if (gpuTimingMode === 'frame') intervalTracker.markAborted(reason);
   };
 
   const beginFrameGpuQuery = (nowMs: number) => {
@@ -269,27 +239,16 @@ export function createReactorRuntimeProfiler(
     beginQueryInternal(null);
   };
 
-  const endFrameGpuQuery = () => {
-    if (gpuTimingMode !== 'frame') return;
-    endQueryInternal();
-  };
+  const endFrameGpuQuery = () => { if (gpuTimingMode === 'frame') endQueryInternal(); };
 
   const renderComposerWithPassDiagnostics = (
-    composer: EffectComposer,
-    targetRenderer: THREE.WebGLRenderer,
-    nowMs: number,
-    deltaSec = 1 / 60
+    composer: EffectComposer, targetRenderer: THREE.WebGLRenderer, nowMs: number, deltaSec = 1 / 60
   ) => {
     pollGpuQueries(nowMs);
     passDiagCursor = executeComposerPassDiagnostics({
-      composer,
-      targetRenderer,
-      deltaSec,
-      isPassDiagnosticMode: gpuTimingMode === 'pass_diagnostic',
-      availableQuerySlots: MAX_IN_FLIGHT_QUERIES - inFlight.length,
-      passDiagCursor,
-      beginPassQuery: (label) => beginQueryInternal(label),
-      endPassQuery: endQueryInternal,
+      composer, targetRenderer, deltaSec, isPassDiagnosticMode: gpuTimingMode === 'pass_diagnostic',
+      availableQuerySlots: MAX_IN_FLIGHT_QUERIES - inFlight.length, passDiagCursor,
+      beginPassQuery: (label) => beginQueryInternal(label), endPassQuery: endQueryInternal,
     });
     pollGpuQueries(nowMs);
   };
@@ -306,16 +265,19 @@ export function createReactorRuntimeProfiler(
       lastRendererInfo.textures = renderer.info.memory.textures;
     }
     if (gpuTimingMode === 'frame') {
+      const interval = intervalTracker.completeFrame(nowMs, rawActiveFrameIntervalRing, boundedFrameIntervalRing);
       cpuUpdateRing.push(cpuUpdateMs);
       cpuSubmitRing.push(cpuSubmitMs);
-      sampleObservers?.onFrameSample?.({
-        nowMs,
-        gpuTimingMode: 'frame',
-        frameIntervalMs: currentFrameIntervalMs,
-        cpuUpdateMs,
-        cpuSubmitMs,
-        rendererInfo: { ...lastRendererInfo },
-      });
+      const event: ProfilerFrameSampleEvent = {
+        nowMs, gpuTimingMode: 'frame',
+        rawFrameIntervalMs: interval.rawFrameIntervalMs,
+        boundedFrameIntervalMs: interval.boundedFrameIntervalMs,
+        frameIntervalMs: interval.boundedFrameIntervalMs,
+        activeRenderExclusionReason: interval.activeRenderExclusionReason,
+        cpuUpdateMs, cpuSubmitMs, rendererInfo: { ...lastRendererInfo },
+      };
+      sampleObservers?.onFrameSample?.(event);
+      for (const obs of Array.from(additiveObservers)) obs.onFrameSample?.(event);
     }
     pollGpuQueries(nowMs);
   };
@@ -325,65 +287,66 @@ export function createReactorRuntimeProfiler(
     const prevAutoReset = r ? renderer.info.autoReset : true;
     const prev = r ? { calls: r.calls, triangles: r.triangles, points: r.points, lines: r.lines, frame: r.frame } : null;
     isolatedDepth++;
-    try {
-      return fn();
-    } finally {
+    try { return fn(); } finally {
       isolatedDepth = Math.max(0, isolatedDepth - 1);
-      if (r && prev) {
-        renderer.info.autoReset = prevAutoReset;
-        Object.assign(r, prev);
-      }
+      if (r && prev) { renderer.info.autoReset = prevAutoReset; Object.assign(r, prev); }
     }
   };
 
-  const getSnapshot = (nowMs = getClockMs()): RuntimeProfilerSnapshot =>
-    buildRuntimeProfilerSnapshot({
-      gpuTimerSupported: ext !== null && !timerDisabledByError,
-      gpuTimingMode,
-      gpuSampleValid,
-      lastGpuTimeMs,
-      lastGpuSampleAtMs,
-      nowMs,
-      gpuSampleMaxAgeMs: GPU_SAMPLE_MAX_AGE_MS,
-      frameInterval: frameIntervalRing.summarize(),
-      cpuUpdate: cpuUpdateRing.summarize(),
-      cpuSubmit: cpuSubmitRing.summarize(),
-      gpuTime: gpuTimeRing.summarize(),
-      diagnosticPassTimingsMs,
-      rendererInfo: lastRendererInfo,
-      estimatedResourceMemoryBytes: estimatedMemory,
-      ...(telemetryProviders?.getShadowTelemetry ? { shadowTelemetry: telemetryProviders.getShadowTelemetry() } : {}),
-      ...(telemetryProviders?.getActiveLightCounts ? { activeLightCounts: telemetryProviders.getActiveLightCounts() } : {}),
-      ...(telemetryProviders?.getAntialiasingSummary ? { antialiasingSummary: telemetryProviders.getAntialiasingSummary() } : {}),
-    });
+  const getSnapshot = (nowMs = getClockMs()): RuntimeProfilerSnapshot => buildRuntimeProfilerSnapshot({
+    gpuTimerSupported: ext !== null && !timerDisabledByError, gpuTimingMode, gpuSampleValid,
+    lastGpuTimeMs, lastGpuSampleAtMs, nowMs, gpuSampleMaxAgeMs: GPU_SAMPLE_MAX_AGE_MS,
+    rawActiveFrameInterval: rawActiveFrameIntervalRing.summarize(),
+    boundedFrameInterval: boundedFrameIntervalRing.summarize(),
+    intervalCounters: intervalTracker.getCounters(),
+    cpuUpdate: cpuUpdateRing.summarize(), cpuSubmit: cpuSubmitRing.summarize(), gpuTime: gpuTimeRing.summarize(),
+    diagnosticPassTimingsMs, rendererInfo: lastRendererInfo, estimatedResourceMemoryBytes: estimatedMemory,
+    ...(telemetryProviders?.getShadowTelemetry ? { shadowTelemetry: telemetryProviders.getShadowTelemetry() } : {}),
+    ...(telemetryProviders?.getActiveLightCounts ? { activeLightCounts: telemetryProviders.getActiveLightCounts() } : {}),
+    ...(telemetryProviders?.getAntialiasingSummary ? { antialiasingSummary: telemetryProviders.getAntialiasingSummary() } : {}),
+  });
 
   const reset = () => {
     discardInFlightQueries();
-    frameIntervalRing.clear(); cpuUpdateRing.clear(); cpuSubmitRing.clear(); gpuTimeRing.clear();
-    lastFrameTimestampMs = null; currentFrameIntervalMs = null;
+    rawActiveFrameIntervalRing.clear(); boundedFrameIntervalRing.clear();
+    cpuUpdateRing.clear(); cpuSubmitRing.clear(); gpuTimeRing.clear();
+    intervalTracker.resetAll();
     lastGpuTimeMs = null; lastGpuSampleAtMs = null; gpuSampleValid = false;
     diagnosticPassTimingsMs = {}; passDiagCursor = 0;
   };
 
   return {
     get gpuTimerSupported() { return ext !== null && !timerDisabledByError; },
-    getGpuTimingMode: () => gpuTimingMode,
-    setGpuTimingMode,
+    getGpuTimingMode: () => gpuTimingMode, setGpuTimingMode,
     setSampleObservers: (obs) => { sampleObservers = obs; },
+    addSampleObserver: (obs) => {
+      additiveObservers.add(obs);
+      let removed = false;
+      return () => { if (!removed) { removed = true; additiveObservers.delete(obs); } };
+    },
     setTelemetryProviders: (providers) => { telemetryProviders = providers; },
     setGpuQueryIssuancePaused: (paused) => { gpuQueryIssuancePaused = Boolean(paused); },
     isGpuQueryIssuancePaused: () => gpuQueryIssuancePaused,
     getInFlightQueryCount: () => inFlight.length,
-    beginMeasuredFrame, beginFrameGpuQuery, endFrameGpuQuery, renderComposerWithPassDiagnostics,
+    notifyHiddenPeriod: () => { if (gpuTimingMode === 'frame') intervalTracker.pendingCrossedHidden = true; },
+    notifySchedulerPaused: () => { if (gpuTimingMode === 'frame') intervalTracker.pendingCrossedPaused = true; },
+    notifyPacerThrottled: () => { if (gpuTimingMode === 'frame') intervalTracker.pendingCrossedThrottled = true; },
+    beginMeasuredFrame, abortMeasuredFrame, beginFrameGpuQuery, endFrameGpuQuery, renderComposerWithPassDiagnostics,
     endMeasuredFrame, pollGpuQueries, runIsolatedMeasurement,
     setEstimatedResourceMemory: (estimate) => { estimatedMemory = estimate; },
     getSnapshot,
-    handleContextLost: () => { contextLost = true; discardInFlightQueries(); gpuSampleValid = false; },
+    handleContextLost: () => {
+      contextLost = true; discardInFlightQueries(); gpuSampleValid = false;
+      if (gpuTimingMode === 'frame') intervalTracker.markAborted('context_lost');
+    },
     handleContextRestored: () => {
       contextLost = false; timerDisabledByError = false; initExtension();
       if (renderer?.info) renderer.info.autoReset = false;
     },
     reset,
-    dispose: () => { discardInFlightQueries(); sampleObservers = null; telemetryProviders = null; ext = null; gl = null; },
+    dispose: () => {
+      discardInFlightQueries(); sampleObservers = null; additiveObservers.clear();
+      telemetryProviders = null; ext = null; gl = null;
+    },
   };
 }

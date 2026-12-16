@@ -219,7 +219,7 @@ export class ArcOutputColorGradePass extends Pass {
     this.material.needsUpdate = true;
   }
 
-  public render(
+  public override render(
     renderer: THREE.WebGLRenderer,
     writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
@@ -246,7 +246,7 @@ export class ArcOutputColorGradePass extends Pass {
     }
   }
 
-  public dispose(): void {
+  public override dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.material.dispose();
@@ -334,8 +334,12 @@ export function mapBaseBloomStrength(uiStrengthPct: number): number {
   return (clamped / 100) * 0.24;
 }
 
-export function resolveEffectiveFxaa(fxaaEnabled: boolean, _resolvedMsaaSamples = 0): boolean {
-  return Boolean(fxaaEnabled);
+export function resolveEffectiveFxaa(
+  fxaaEnabled: boolean,
+  resolvedMsaaSamples = 0,
+  requestedMsaaSamples = resolvedMsaaSamples
+): boolean {
+  return Boolean(fxaaEnabled) || (requestedMsaaSamples > 0 && resolvedMsaaSamples === 0);
 }
 
 const INTEGRATED_GPU_PATTERN = /intel|uhd|iris|hd graphics|vega\s*\d|radeon\s*\(tm\)\s*graphics|adreno|mali/i;

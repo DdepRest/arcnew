@@ -17,20 +17,54 @@ export interface LocalModelLatencyMetrics {
 }
 
 export interface SystemMetrics {
-  cpuLoad: number;
-  memoryUsage: number;
-  temperature: number;
-  networkRx?: number;
-  networkTx?: number;
-  uptime: number;
-  memoryUsedMb?: number;
-  memoryTotalMb?: number;
-  vramUsedMb?: number;
-  vramTotalMb?: number;
-  cpuTemperature?: number;
-  gpuTemperature?: number;
-  gpuLoad?: number;
+  cpuLoad: number | null;
+  memoryUsage: number | null;
+  temperature: number | null;
+  networkRx?: number | null;
+  networkTx?: number | null;
+  uptime: number | null;
+  memoryUsedMb?: number | null;
+  memoryTotalMb?: number | null;
+  vramUsedMb?: number | null;
+  vramTotalMb?: number | null;
+  cpuTemperature?: number | null;
+  gpuTemperature?: number | null;
+  gpuLoad?: number | null;
   modelLatency?: LocalModelLatencyMetrics;
+}
+
+function normalizeFiniteMetric(
+  value: unknown,
+  options?: { positiveOnly?: boolean }
+): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (options?.positiveOnly && value <= 0) return null;
+  return value;
+}
+
+export function normalizeFetchedSystemMetrics(
+  fetched: unknown,
+  currentModelLatency?: LocalModelLatencyMetrics
+): SystemMetrics {
+  const raw = fetched && typeof fetched === 'object' ? (fetched as Record<string, unknown>) : {};
+  const cpuTemp = normalizeFiniteMetric(raw.cpuTemperature);
+  const temp = normalizeFiniteMetric(raw.temperature) ?? cpuTemp;
+  return {
+    cpuLoad: normalizeFiniteMetric(raw.cpuLoad),
+    memoryUsage: normalizeFiniteMetric(raw.memoryUsage),
+    temperature: temp,
+    networkRx: normalizeFiniteMetric(raw.networkRx),
+    networkTx: normalizeFiniteMetric(raw.networkTx),
+    uptime: normalizeFiniteMetric(raw.uptime),
+    memoryUsedMb: normalizeFiniteMetric(raw.memoryUsedMb),
+    memoryTotalMb: normalizeFiniteMetric(raw.memoryTotalMb, { positiveOnly: true }),
+    vramUsedMb: normalizeFiniteMetric(raw.vramUsedMb),
+    vramTotalMb: normalizeFiniteMetric(raw.vramTotalMb, { positiveOnly: true }),
+    cpuTemperature: cpuTemp ?? temp,
+    gpuTemperature: normalizeFiniteMetric(raw.gpuTemperature),
+    gpuLoad: normalizeFiniteMetric(raw.gpuLoad),
+    modelLatency: currentModelLatency,
+  };
 }
 
 export interface SystemInfo {
@@ -50,19 +84,24 @@ export interface SystemInfo {
 export const useSystemStore = defineStore('system', {
   state: () => ({
     metrics: {
-      cpuLoad: 0,
-      memoryUsage: 0,
-      temperature: 42,
-      cpuTemperature: 42,
-      gpuTemperature: 46,
-      uptime: 0,
-      vramUsedMb: 0,
-      vramTotalMb: 8192,
+      cpuLoad: null,
+      memoryUsage: null,
+      temperature: null,
+      cpuTemperature: null,
+      gpuTemperature: null,
+      gpuLoad: null,
+      uptime: null,
+      memoryUsedMb: null,
+      memoryTotalMb: null,
+      vramUsedMb: null,
+      vramTotalMb: null,
+      networkRx: null,
+      networkTx: null,
       modelLatency: {
-        ttftMs: 120,
-        tokensPerSec: 38.5,
-        avgDurationMs: 410,
-        lastRequestDurationMs: 380,
+        ttftMs: null,
+        tokensPerSec: null,
+        avgDurationMs: null,
+        lastRequestDurationMs: null,
         totalRequests: 0
       }
     } as SystemMetrics,
@@ -182,11 +221,7 @@ export const useSystemStore = defineStore('system', {
     async fetchMetricsNow() {
       if (!window.api) return;
       const fetched = await window.api.getSystemMetrics();
-      this.metrics = {
-        ...this.metrics,
-        ...fetched,
-        modelLatency: this.metrics.modelLatency
-      };
+      this.metrics = normalizeFetchedSystemMetrics(fetched, this.metrics.modelLatency);
       await this.refreshModulesStatus();
     },
     async startPolling() {
@@ -219,11 +254,7 @@ export const useSystemStore = defineStore('system', {
         if (now - lastPollTime >= interval) {
           lastPollTime = now;
           const fetched = await window.api.getSystemMetrics();
-          this.metrics = {
-            ...this.metrics,
-            ...fetched,
-            modelLatency: this.metrics.modelLatency
-          };
+          this.metrics = normalizeFetchedSystemMetrics(fetched, this.metrics.modelLatency);
           await this.refreshModulesStatus();
         }
       }, 1000);

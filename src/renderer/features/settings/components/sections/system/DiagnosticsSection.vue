@@ -38,7 +38,7 @@
         indexLabel="02"
         title="Мониторинг вычислительных ресурсов"
         description="Живая телеметрия нагрузки процессора, оперативной памяти и процесса приложения"
-        :badgeText="hasLiveMetrics ? `CPU ${cpuPercent}% · RAM ${ramPercent}%` : 'Ожидание замера'"
+        :badgeText="hasLiveMetrics ? `CPU ${cpuPercent !== null ? `${cpuPercent}%` : '—'} · RAM ${ramPercent !== null ? `${ramPercent}%` : '—'}` : 'Ожидание замера'"
       >
         <SettingsBlock title="Текущее состояние системы" subtitle="Живая телеметрия ресурсов">
           <SettingsRow
@@ -49,8 +49,8 @@
             data-search="текущее состояние системы cpu ram память нагрузка процесс rss"
           >
             <div class="flex flex-wrap items-center gap-2 shrink-0 font-mono text-xs tabular-nums">
-              <span class="px-2.5 py-1 rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)]">CPU {{ hasLiveMetrics ? `${cpuPercent}%` : '—' }}</span>
-              <span class="px-2.5 py-1 rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)]">RAM {{ hasLiveMetrics ? `${ramPercent}%` : '—' }}</span>
+              <span class="px-2.5 py-1 rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)]">CPU {{ cpuPercent !== null ? `${cpuPercent}%` : '—' }}</span>
+              <span class="px-2.5 py-1 rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)]">RAM {{ ramPercent !== null ? `${ramPercent}%` : '—' }}</span>
               <span class="px-2.5 py-1 rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)]">RSS {{ processRssText }}</span>
             </div>
           </SettingsRow>
@@ -150,15 +150,23 @@ const {
 const isDiagLocked = computed(() => isSweepRunning.value || activeDiagnosticLockOwner.value !== null);
 
 const isCopied = ref(false);
-const hasLiveMetrics = computed(() => Boolean(systemStore.metrics));
-const cpuPercent = computed<number | null>(() => hasLiveMetrics.value ? Math.round(systemStore.metrics?.cpuLoad ?? 0) : null);
-const ramPercent = computed<number | null>(() => hasLiveMetrics.value ? Math.round(systemStore.metrics?.memoryUsage ?? 0) : null);
+const cpuPercent = computed<number | null>(() => {
+  const v = systemStore.metrics?.cpuLoad;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
+});
+const ramPercent = computed<number | null>(() => {
+  const v = systemStore.metrics?.memoryUsage;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
+});
+const hasLiveMetrics = computed(() => systemStore.isReady && (cpuPercent.value !== null || ramPercent.value !== null));
 const processRssText = computed(() => {
   const usedMb = systemStore.metrics?.memoryUsedMb;
-  return typeof usedMb === 'number' && usedMb > 0 ? `${(usedMb / 1024).toFixed(1)} ГБ` : 'Н/Д';
+  return typeof usedMb === 'number' && Number.isFinite(usedMb) && usedMb > 0 ? `${(usedMb / 1024).toFixed(1)} ГБ` : 'Н/Д';
 });
 const telemetryTechText = computed(() =>
-  hasLiveMetrics.value ? `CPU: ${cpuPercent.value}% · RAM: ${ramPercent.value}% · Process RSS: ${processRssText.value}` : 'Ожидание живых метрик от systemStore'
+  hasLiveMetrics.value
+    ? `CPU: ${cpuPercent.value !== null ? `${cpuPercent.value}%` : '—'} · RAM: ${ramPercent.value !== null ? `${ramPercent.value}%` : '—'} · Process RSS: ${processRssText.value}`
+    : 'Ожидание живых метрик от systemStore'
 );
 
 const headerStatus = computed(() => {

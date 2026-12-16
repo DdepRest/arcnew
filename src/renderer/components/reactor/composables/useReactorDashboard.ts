@@ -24,7 +24,7 @@ export function useReactorDashboard() {
   const visualizerMode = ref<VisualizerMode>('harmonics');
   const activeTab = ref<DashboardTab>('overview');
   const isPinging = ref(false);
-  const lastPingLatency = ref(18);
+  const lastPingLatency = ref<number | null>(null);
   const animTime = ref(0);
 
   let animationFrameId: number | null = null;
@@ -88,44 +88,47 @@ export function useReactorDashboard() {
     });
   }
 
-  // Derived metrics
-  const cpuPercent = computed(() => {
-    const val = metrics.value?.cpuLoad ?? profilerStats.value?.cpuLoad ?? 18;
-    return Math.max(0, Math.min(100, Math.round(val)));
+  // Derived metrics (null when not yet measured)
+  const cpuPercent = computed<number | null>(() => {
+    const val = metrics.value?.cpuLoad ?? profilerStats.value?.cpuLoad ?? null;
+    return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : null;
   });
 
-  const ramPercent = computed(() => {
-    const val = metrics.value?.memoryUsage ?? profilerStats.value?.ramLoad ?? 34;
-    return Math.max(0, Math.min(100, Math.round(val)));
+  const ramPercent = computed<number | null>(() => {
+    const val = metrics.value?.memoryUsage ?? profilerStats.value?.ramLoad ?? null;
+    return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : null;
   });
 
-  const fpsValue = computed(() => {
-    return profilerStats.value?.fps ?? 60;
+  const fpsValue = computed<number | null>(() => {
+    const val = profilerStats.value?.fps ?? null;
+    return typeof val === 'number' && Number.isFinite(val) ? val : null;
   });
 
-  const frameTimeValue = computed(() => {
-    return profilerStats.value?.frameTime ?? 16.6;
+  const frameTimeValue = computed<number | null>(() => {
+    const val = profilerStats.value?.frameTime ?? null;
+    return typeof val === 'number' && Number.isFinite(val) ? val : null;
   });
 
-  const tempValue = computed(() => {
+  const tempValue = computed<number | null>(() => {
     const temp = metrics.value?.temperature;
-    return temp && temp > 0 ? Math.round(temp) : 41;
+    return typeof temp === 'number' && Number.isFinite(temp) && temp > 0 ? Math.round(temp) : null;
   });
 
-  const compositeLoad = computed(() => {
+  const compositeLoad = computed<number | null>(() => {
     const cpu = cpuPercent.value;
     const ram = ramPercent.value;
+    if (cpu === null && ram === null) return null;
     const stateBonus = reactorState.value === 'processing' ? 25 : reactorState.value === 'speaking' ? 15 : 0;
-    return Math.min(100, Math.round(cpu * 0.5 + ram * 0.3 + stateBonus));
+    return Math.min(100, Math.round((cpu ?? 0) * 0.5 + (ram ?? 0) * 0.3 + stateBonus));
   });
 
   // Dynamic visualizer speed & pulse calculations
   const loadSpeed = computed(() => {
-    return computeLoadDrivenSpeed(cpuPercent.value, 1.0);
+    return computeLoadDrivenSpeed(cpuPercent.value ?? 0, 1.0);
   });
 
   const ramPulse = computed(() => {
-    return computeRamGlowPulse(ramPercent.value, 1.0);
+    return computeRamGlowPulse(ramPercent.value ?? 0, 1.0);
   });
 
   // State presentation
@@ -175,7 +178,7 @@ export function useReactorDashboard() {
   // Dynamic SVG Waveform points calculation
   const waveformPath = computed(() => {
     const t = animTime.value;
-    const loadMult = (cpuPercent.value / 100) * 12 + 4;
+    const loadMult = ((cpuPercent.value ?? 0) / 100) * 12 + 4;
     const width = 280;
     const height = 60;
     const midY = height / 2;

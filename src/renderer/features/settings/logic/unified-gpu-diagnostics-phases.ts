@@ -6,17 +6,15 @@ import {
   cloneGraphicsConfig,
 } from './graphics-presets';
 import {
-  registerBottleneckRawSampleListener,
-  type RawBottleneckFrameSample,
-} from '../composables/useRenderBottleneckDiag';
-import {
   DiagnosticAbortError,
   getReactorCompletedFrameCount,
   waitForCompletedReactorFrames,
 } from '../../../components/reactor/modules/reactor-stage1-diagnostics-registry';
 import { sanitizeConfigForCapabilities } from '../../../components/reactor/modules/reactor-gpu-capabilities';
 import { resolveEffectiveFxaa } from '../../../components/reactor/modules/reactor-postfx-shaders';
+import { nearestRankPercentile } from '../../../components/reactor/modules/reactor-runtime-profiler-metrics';
 import type {
+  DiagnosticFrameSampleEvent,
   ReactorValidationCapturePort,
   ReactorGpuAuditBridge,
   Stage1DiagnosticMode,
@@ -53,46 +51,25 @@ export const LIGHTING_STAGE_DEFS: Array<{
   { stageId: 'production-grayscale', index: 5, labelRu: 'Stage 5 · Production Grayscale Albedo', diagnosticMode: 'production', grayscaleEnabled: true },
 ];
 
-/**
- * AbortSignal-aware timer wait that rejects immediately with `DiagnosticAbortError`
- * when `signal` is or becomes aborted, cleaning up its timer and listener on every exit path.
- */
 export function waitAbortableMs(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(new DiagnosticAbortError('Diagnostic timer wait aborted'));
-  }
+  if (signal?.aborted) return Promise.reject(new DiagnosticAbortError('Diagnostic timer wait aborted'));
   const duration = Math.max(0, Number.isFinite(ms) ? ms : 0);
   return new Promise<void>((resolve, reject) => {
     let timerId: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
-
     const onAbort = () => {
       if (settled) return;
       cleanup();
       reject(new DiagnosticAbortError('Diagnostic timer wait aborted'));
     };
-
     const cleanup = () => {
       if (settled) return;
       settled = true;
-      if (timerId !== null) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-      if (signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
+      if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+      signal?.removeEventListener('abort', onAbort);
     };
-
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    timerId = setTimeout(() => {
-      if (settled) return;
-      cleanup();
-      resolve();
-    }, duration);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timerId = setTimeout(() => { if (!settled) { cleanup(); resolve(); } }, duration);
   });
 }
 
@@ -104,10 +81,14 @@ export function createInitialPresetBenchmarks(): UnifiedPresetBenchmarkResult[] 
       status: 'SKIPPED', reason: 'Не выполнялось', textureReadiness: 'SKIPPED',
       requestedTextureResolution: cfg.textureResolution,
       expectedPbrTier: cfg.textureResolution, activePbrTier: cfg.textureResolution, textureWaitMs: 0,
-      avgFps: null, minFps: null, avgFrameTimeMs: null, p95FrameTimeMs: null,
+      avgFps: null, minFps: null, avgFrameTimeMs: null, p95FrameTimeMs: null, p99FrameTimeMs: null,
       threeUpdateTimeMs: null, drawCalls: null, particleCount: null,
-      sampleCount: 0, renderedFrameDelta: 0, cpuLoadPercent: null, gpuLoadPercent: null,
-      effectiveRenderScale: null, effectiveMsaaSamples: null, effectiveFxaaEnabled: null,
+      sampleCount: 0, renderedFrameDelta: 0,
+      allRawIntervalCount: 0, allLongStallCount: 0, hiddenIntervalCount: 0,
+      droppedIntervalCount: 0, throttledIntervalCount: 0, rawFrameIntervalCount: 0, activeLongStallCount: 0,
+      cpuLoadPercent: null, gpuLoadPercent: null,
+      effectiveRenderScale: null, requestedMsaaSamples: cfg.msaaSamples,
+      effectiveMsaaSamples: null, effectiveFxaaEnabled: null, fxaaFallbackActive: false,
       effectiveColorBufferPrecision: null, liveAaState: null,
     };
   });
@@ -157,35 +138,17 @@ export function createInitialAaVerifications(): UnifiedAaVerificationResult[] {
 
 export function createInitialLightingStages(): UnifiedLightingStageResult[] {
   return LIGHTING_STAGE_DEFS.map((s) => ({
-    stageId: s.stageId,
-    index: s.index,
-    labelRu: s.labelRu,
-    diagnosticMode: s.diagnosticMode,
-    grayscaleEnabled: s.grayscaleEnabled,
-    status: 'SKIPPED',
-    reason: 'Не выполнялось',
-    checkpointAPassed: false,
-    checkpointBPassed: false,
-    checkpointCPassed: false,
-    configDriftDetected: false,
-    baselineFingerprintMatch: false,
-    completedFramesDelta: 0,
-    durationMs: 0,
-    bloomPassEnabled: null,
-    bloomPassStrength: null,
-    hasSceneEnvironment: null,
-    drawingBufferWidth: null,
-    drawingBufferHeight: null,
-    sceneCalls: null,
-    sceneTriangles: null,
-    composerTotalCalls: null,
-    activeDirectionalLights: null,
-    activeHemisphereLights: null,
-    activeSpotLights: null,
-    activePointLights: null,
-    activePbrTier: null,
-    pbrAudit: [],
-    screenshotDataUrl: null,
+    stageId: s.stageId, index: s.index, labelRu: s.labelRu,
+    diagnosticMode: s.diagnosticMode, grayscaleEnabled: s.grayscaleEnabled,
+    status: 'SKIPPED', reason: 'Не выполнялось',
+    checkpointAPassed: false, checkpointBPassed: false, checkpointCPassed: false,
+    configDriftDetected: false, baselineFingerprintMatch: false,
+    completedFramesDelta: 0, durationMs: 0,
+    bloomPassEnabled: null, bloomPassStrength: null, hasSceneEnvironment: null,
+    drawingBufferWidth: null, drawingBufferHeight: null,
+    sceneCalls: null, sceneTriangles: null, composerTotalCalls: null,
+    activeDirectionalLights: null, activeHemisphereLights: null, activeSpotLights: null, activePointLights: null,
+    activePbrTier: null, pbrAudit: [], screenshotDataUrl: null,
   }));
 }
 
@@ -205,64 +168,40 @@ export async function runPresetBenchmarksAndAaPhase(params: {
   setActiveRawListenerCleanup: (fn: (() => void) | null) => void;
 }): Promise<void> {
   const {
-    capturePort,
-    gpuBridge,
-    presetBenchmarks,
-    aaVerifications,
-    presetPostPbrFrames,
-    presetStabilizationMs,
-    presetMeasurementMs,
-    pbrTimeoutMs,
-    pbrPollIntervalMs,
-    frameTimeoutMs,
-    signal,
-    onProgress,
-    setActiveRawListenerCleanup,
+    capturePort, gpuBridge, presetBenchmarks, aaVerifications,
+    presetPostPbrFrames, presetStabilizationMs, presetMeasurementMs,
+    pbrTimeoutMs, pbrPollIntervalMs, frameTimeoutMs, signal, onProgress, setActiveRawListenerCleanup,
   } = params;
   const caps = gpuBridge.capabilities;
 
   for (let i = 0; i < GRAPHICS_PRESET_ORDER.length; i++) {
-    if (signal.aborted) {
-      throw new DiagnosticAbortError('Cancelled by user');
-    }
+    if (signal.aborted) throw new DiagnosticAbortError('Cancelled by user');
     const presetId = GRAPHICS_PRESET_ORDER[i];
     onProgress(
       `Фаза 3: Профиль ${GRAPHICS_PRESET_META[presetId].titleRu} (${i + 1}/5)...`,
       20 + Math.round(((i + 1) / GRAPHICS_PRESET_ORDER.length) * 35)
     );
 
-    // 1. Apply the transient diagnostic GraphicsConfig
     const rawPresetCfg = cloneGraphicsConfig(GRAPHICS_PRESETS[presetId]);
     capturePort.setTransientDiagnosticConfig(rawPresetCfg);
 
-    // 2. Wait up to pbrTimeoutMs (default 15000 ms) for expected PBR tier
     const expectedTier = capturePort.getExpectedPbrTier(rawPresetCfg.textureResolution);
     const waitPbrStart = performance.now();
-    while (
-      capturePort.getActivePbrTier() !== expectedTier &&
-      performance.now() - waitPbrStart < pbrTimeoutMs
-    ) {
+    while (capturePort.getActivePbrTier() !== expectedTier && performance.now() - waitPbrStart < pbrTimeoutMs) {
       await waitAbortableMs(pbrPollIntervalMs, signal);
     }
 
-    // 3. Record READY or TIMEOUT and actual wait duration
     const textureWaitMs = Math.max(0, Math.round(performance.now() - waitPbrStart));
     const activeTier = capturePort.getActivePbrTier();
     const pbrReady = activeTier === expectedTier;
 
-    // 4. Wait for 2 newly completed Reactor frames
-    await waitForCompletedReactorFrames(presetPostPbrFrames, {
-      timeoutMs: frameTimeoutMs,
-      signal,
-    });
-
-    // 5. Wait 650 ms for stabilization
+    await waitForCompletedReactorFrames(presetPostPbrFrames, { timeoutMs: frameTimeoutMs, signal });
     await waitAbortableMs(presetStabilizationMs, signal);
 
-    // 6. Measure telemetry for exactly 2200 ms
     const startFrames = getReactorCompletedFrameCount();
-    const samples: RawBottleneckFrameSample[] = [];
-    const cleanup = registerBottleneckRawSampleListener((s) => samples.push(s));
+    const startSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
+    const events: DiagnosticFrameSampleEvent[] = [];
+    const cleanup = capturePort.subscribeDiagnosticFrameSamples?.((s) => events.push(s)) ?? (() => {});
     setActiveRawListenerCleanup(cleanup);
     try {
       await waitAbortableMs(presetMeasurementMs, signal);
@@ -270,45 +209,29 @@ export async function runPresetBenchmarksAndAaPhase(params: {
       cleanup();
       setActiveRawListenerCleanup(null);
     }
+    const endSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
     const renderedFrameDelta = Math.max(0, getReactorCompletedFrameCount() - startFrames);
 
-    // 7. Capture actual effective GraphicsConfig and live AA state
     const expectedSanitized = sanitizeConfigForCapabilities(rawPresetCfg, caps);
     const runtimeEff = capturePort.getEffectiveGraphicsConfig();
-    const expectedFxaa = resolveEffectiveFxaa(expectedSanitized.fxaaEnabled, expectedSanitized.msaaSamples);
-    const expectedHalfFloat =
-      expectedSanitized.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer;
+    const expectedFxaa = resolveEffectiveFxaa(expectedSanitized.fxaaEnabled, expectedSanitized.msaaSamples, rawPresetCfg.msaaSamples);
+    const expectedHalfFloat = expectedSanitized.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer;
     const expectedTexType = expectedHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const liveAa = capturePort.getAntialiasingState();
-
-    // 8. Validate ARC-067 / ARC-098 AA invariants (supports both Single-Resolve MSAA and legacy dual-MSAA composer)
-    const invariantsPassed = evaluateAntialiasingInvariants(
-      liveAa,
-      expectedSanitized.msaaSamples,
-      expectedTexType,
-      expectedFxaa,
-      runtimeEff.msaaSamples
-    );
+    const invariantsPassed = evaluateAntialiasingInvariants(liveAa, expectedSanitized.msaaSamples, expectedTexType, expectedFxaa, runtimeEff.msaaSamples);
 
     const hardwareClampedMsaa = expectedSanitized.msaaSamples < rawPresetCfg.msaaSamples;
     const zeroMsaaAndFxaaDisabled = expectedSanitized.msaaSamples === 0 && !expectedFxaa;
     const aaStatus: UnifiedDiagnosticItemStatus = !invariantsPassed
       ? 'FAIL'
-      : hardwareClampedMsaa || zeroMsaaAndFxaaDisabled
-        ? 'WARN'
-        : 'PASS';
+      : hardwareClampedMsaa || zeroMsaaAndFxaaDisabled ? 'WARN' : 'PASS';
 
     aaVerifications[i] = {
-      presetId,
-      labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
-      status: aaStatus,
+      presetId, labelRu: GRAPHICS_PRESET_META[presetId].titleRu, status: aaStatus,
       reason: !invariantsPassed
         ? 'Расхождение live PostFX RT1/RT2 состояния с ARC-067'
-        : hardwareClampedMsaa
-          ? `Аппаратный зажим MSAA (${rawPresetCfg.msaaSamples}x -> ${expectedSanitized.msaaSamples}x)`
-          : zeroMsaaAndFxaaDisabled
-            ? 'MSAA 0x и FXAA отключён'
-            : null,
+        : hardwareClampedMsaa ? `Аппаратный зажим MSAA (${rawPresetCfg.msaaSamples}x -> ${expectedSanitized.msaaSamples}x)`
+        : zeroMsaaAndFxaaDisabled ? 'MSAA 0x и FXAA отключён' : null,
       requestedColorBufferPrecision: rawPresetCfg.colorBufferPrecision,
       effectiveColorBufferPrecision: expectedHalfFloat ? 'halfFloat' : 'unsignedByte',
       expectedTextureType: expectedTexType,
@@ -322,70 +245,70 @@ export async function runPresetBenchmarksAndAaPhase(params: {
       requestedFxaaEnabled: rawPresetCfg.fxaaEnabled,
       expectedFxaaEnabled: expectedFxaa,
       actualFxaaPassEnabled: liveAa.fxaaPassEnabled,
-      hardwareClampedMsaa,
-      zeroMsaaAndFxaaDisabled,
-      invariantsPassed,
+      hardwareClampedMsaa, zeroMsaaAndFxaaDisabled, invariantsPassed,
     };
 
-    const n = samples.length;
-    const avgFps = n > 0 ? Math.round(samples.reduce((a, b) => a + b.fps, 0) / n) : null;
-    const minFps = n > 0 ? Math.round(Math.min(...samples.map((s) => s.fps))) : null;
-    const avgFrameTimeMs =
-      n > 0 ? Number((samples.reduce((a, b) => a + b.frameTime, 0) / n).toFixed(1)) : null;
-    const sortedMs = n > 0 ? [...samples.map((s) => s.frameTime)].sort((a, b) => a - b) : null;
-    const p95FrameTimeMs =
-      sortedMs && sortedMs.length > 0
-        ? Number(sortedMs[Math.min(sortedMs.length - 1, Math.floor(sortedMs.length * 0.95))].toFixed(1))
-        : null;
-    const threeUpdateTimeMs =
-      n > 0 ? Number((samples.reduce((a, b) => a + b.threeUpdateTime, 0) / n).toFixed(1)) : null;
-    const drawCalls = n > 0 ? Math.round(samples[n - 1].drawCalls) : null;
-    const particleCount = n > 0 ? Math.round(samples[n - 1].particleCount) : null;
-    const validCpu = samples.map((s) => s.cpuLoad).filter((v): v is number => v !== null);
-    const validGpu = samples.map((s) => s.gpuLoad).filter((v): v is number => v !== null);
-    const cpuLoadPercent =
-      validCpu.length > 0 ? Math.round(validCpu.reduce((a, b) => a + b, 0) / validCpu.length) : null;
-    const gpuLoadPercent =
-      validGpu.length > 0 ? Math.round(validGpu.reduce((a, b) => a + b, 0) / validGpu.length) : null;
+    const validSamples = events.filter((s) => s.isRenderSampleValid && s.rawFrameIntervalMs !== null && s.rawFrameIntervalMs > 0);
+    const n = validSamples.length;
+    const intervals = validSamples.map((s) => s.rawFrameIntervalMs as number);
+    const avgFrameTimeMs = n > 0 ? Number((intervals.reduce((a, b) => a + b, 0) / n).toFixed(1)) : null;
+    const avgFps = avgFrameTimeMs !== null && avgFrameTimeMs > 0 ? Math.round(1000 / avgFrameTimeMs) : null;
+    const minFps = n > 0 ? Math.round(Math.min(...intervals.map((ms) => 1000 / ms))) : null;
+    const sortedMs = [...intervals].sort((a, b) => a - b);
+    const p95Raw = nearestRankPercentile(sortedMs, 0.95, 120);
+    const p99Raw = nearestRankPercentile(sortedMs, 0.99, 300);
+    const p95FrameTimeMs = p95Raw !== null ? Number(p95Raw.toFixed(1)) : null;
+    const p99FrameTimeMs = p99Raw !== null ? Number(p99Raw.toFixed(1)) : null;
+
+    const cpuTotals = validSamples
+      .filter((s) => s.cpuUpdateMs !== null && s.cpuSubmitMs !== null)
+      .map((s) => (s.cpuUpdateMs as number) + (s.cpuSubmitMs as number));
+    const threeUpdateTimeMs = cpuTotals.length > 0 ? Number((cpuTotals.reduce((a, b) => a + b, 0) / cpuTotals.length).toFixed(1)) : null;
+    const lastValid = n > 0 ? validSamples[n - 1] : null;
+    const drawCalls = lastValid ? Math.round(lastValid.drawCalls) : null;
+    const particleCount = lastValid && lastValid.particleCount !== null ? Math.round(lastValid.particleCount) : null;
+    const validCpu = validSamples.map((s) => s.cpuLoadPercent).filter((v): v is number => v !== null && Number.isFinite(v));
+    const validGpu = validSamples.map((s) => s.gpuLoadPercent).filter((v): v is number => v !== null && Number.isFinite(v));
+
+    const hiddenEv = events.filter((s) => s.activeRenderExclusionReason === 'page_hidden').length;
+    const droppedEv = events.filter((s) => s.activeRenderExclusionReason === 'scheduler_paused').length;
+    const throttledEv = events.filter((s) => s.activeRenderExclusionReason === 'intentional_throttle').length;
+    const activeLongEv = intervals.filter((ms) => ms > 500).length;
+    const hasSnapDelta = Boolean(startSnap && endSnap && endSnap.allRawIntervalCount >= startSnap.allRawIntervalCount);
+    const allRawIntervalCount = hasSnapDelta ? endSnap!.allRawIntervalCount - startSnap!.allRawIntervalCount : hiddenEv + droppedEv + throttledEv + n;
+    const allLongStallCount = hasSnapDelta ? endSnap!.allLongStallCount - startSnap!.allLongStallCount : activeLongEv;
 
     const benchStatus: UnifiedDiagnosticItemStatus = !invariantsPassed
       ? 'FAIL'
-      : !pbrReady || n === 0 || renderedFrameDelta === 0
-        ? 'WARN'
-        : 'PASS';
-
+      : !pbrReady || n === 0 || renderedFrameDelta === 0 ? 'WARN' : 'PASS';
     const benchReason = !invariantsPassed
       ? 'Ошибка PostFX AA инвариантов'
-      : !pbrReady
-        ? `Таймаут PBR тира (${activeTier} != ${expectedTier})`
-        : n === 0 || renderedFrameDelta === 0
-          ? 'Нет валидных сэмплов телеметрии за окно измерения'
-          : null;
+      : !pbrReady ? `Таймаут PBR тира (${activeTier} != ${expectedTier})`
+      : n === 0 || renderedFrameDelta === 0 ? 'Нет валидных сэмплов телеметрии за окно измерения' : null;
 
     presetBenchmarks[i] = {
-      presetId,
-      labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
-      status: benchStatus,
-      reason: benchReason,
+      presetId, labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
+      status: benchStatus, reason: benchReason,
       textureReadiness: pbrReady ? 'READY' : 'TIMEOUT',
       requestedTextureResolution: rawPresetCfg.textureResolution,
-      expectedPbrTier: expectedTier,
-      activePbrTier: activeTier,
-      textureWaitMs,
-      avgFps,
-      minFps,
-      avgFrameTimeMs,
-      p95FrameTimeMs,
-      threeUpdateTimeMs,
-      drawCalls,
-      particleCount,
-      sampleCount: n,
-      renderedFrameDelta,
-      cpuLoadPercent,
-      gpuLoadPercent,
+      expectedPbrTier: expectedTier, activePbrTier: activeTier, textureWaitMs,
+      avgFps, minFps, avgFrameTimeMs, p95FrameTimeMs, p99FrameTimeMs,
+      threeUpdateTimeMs, drawCalls, particleCount,
+      sampleCount: n, renderedFrameDelta,
+      allRawIntervalCount,
+      allLongStallCount,
+      hiddenIntervalCount: hasSnapDelta ? endSnap!.hiddenIntervalCount - startSnap!.hiddenIntervalCount : hiddenEv,
+      droppedIntervalCount: hasSnapDelta ? endSnap!.droppedIntervalCount - startSnap!.droppedIntervalCount : droppedEv,
+      throttledIntervalCount: hasSnapDelta ? endSnap!.throttledIntervalCount - startSnap!.throttledIntervalCount : throttledEv,
+      rawFrameIntervalCount: hasSnapDelta ? endSnap!.rawFrameIntervalCount - startSnap!.rawFrameIntervalCount : n,
+      activeLongStallCount: hasSnapDelta ? endSnap!.activeLongStallCount - startSnap!.activeLongStallCount : activeLongEv,
+      cpuLoadPercent: validCpu.length > 0 ? Math.round(validCpu.reduce((a, b) => a + b, 0) / validCpu.length) : null,
+      gpuLoadPercent: validGpu.length > 0 ? Math.round(validGpu.reduce((a, b) => a + b, 0) / validGpu.length) : null,
       effectiveRenderScale: runtimeEff.renderScale,
+      requestedMsaaSamples: rawPresetCfg.msaaSamples,
       effectiveMsaaSamples: liveAa.singleResolveMsaa === true ? (liveAa.sceneTargetSamples ?? 0) : liveAa.renderTarget1Samples,
       effectiveFxaaEnabled: liveAa.fxaaPassEnabled,
+      fxaaFallbackActive: expectedFxaa && !rawPresetCfg.fxaaEnabled,
       effectiveColorBufferPrecision: expectedHalfFloat ? 'halfFloat' : 'unsignedByte',
       liveAaState: liveAa,
     };

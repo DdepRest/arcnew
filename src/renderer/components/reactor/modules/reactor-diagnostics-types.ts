@@ -4,7 +4,11 @@ import type { AdaptiveRuntimeOverrides, QualityManagerStateSnapshot } from './re
 import type { Stage1DiagnosticMode } from './reactor-neutral-only-diagnostic';
 import type { PbrTextureTier } from './reactor-texture-registry';
 import type { ReactorPostFxAntialiasingState } from './reactor-postfx';
-import type { GpuTimingMode, RuntimeProfilerSnapshot } from './reactor-runtime-profiler';
+import type {
+  ActiveRenderExclusionReason,
+  GpuTimingMode,
+  RuntimeProfilerSnapshot,
+} from './reactor-runtime-profiler';
 import type { DisplayRefreshState, ObservedRafCadence } from './reactor-frame-scheduler';
 import type {
   BenchmarkCancelReason,
@@ -21,6 +25,21 @@ export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'ma
 export type DiagnosticStageStatus = 'PENDING' | 'PASS' | 'FAIL' | 'CONFIG_DRIFT' | 'SKIPPED';
 export type DiagnosticReportStatus = 'PASS' | 'PARTIAL' | 'FAIL';
 export type WebglRuntimeState = 'available' | 'lost' | 'unavailable';
+
+export interface DiagnosticFrameSampleEvent {
+  nowMs: number;
+  gpuTimingMode: GpuTimingMode;
+  rawFrameIntervalMs: number | null;
+  boundedFrameIntervalMs: number | null;
+  activeRenderExclusionReason: ActiveRenderExclusionReason;
+  isRenderSampleValid: boolean;
+  cpuUpdateMs: number | null;
+  cpuSubmitMs: number | null;
+  particleCount: number | null;
+  drawCalls: number;
+  cpuLoadPercent: number | null;
+  gpuLoadPercent: number | null;
+}
 
 export interface ReactorValidationCapturePort {
   acquireValidationRenderGate: () => () => void;
@@ -42,6 +61,9 @@ export interface ReactorValidationCapturePort {
   exitValidationSession: (snapshot: Stage1ManualOverrideSnapshot) => Stage1RestorationResult;
   isValidationIsolationActive: () => boolean;
   isLazyIsolationHelperAllocated: () => boolean;
+  subscribeDiagnosticFrameSamples?: (
+    listener: (sample: DiagnosticFrameSampleEvent) => void
+  ) => () => void;
 }
 
 export interface Stage1ManualOverrideSnapshot {

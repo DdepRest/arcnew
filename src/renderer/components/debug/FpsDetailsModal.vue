@@ -97,15 +97,15 @@
             <div class="grid grid-cols-3 gap-2">
               <div class="flex flex-col p-2 rounded-lg bg-[var(--arc-block)] border border-[var(--arc-hairline)]">
                 <span class="text-[10px] uppercase text-[var(--arc-text-hint)] font-semibold">Draw Calls</span>
-                <span class="text-[13px] font-semibold text-white font-mono">{{ uiStore.profilerStats.drawCalls }}</span>
+                <span class="text-[13px] font-semibold text-white font-mono">{{ uiStore.profilerStats.drawCalls ?? '—' }}</span>
               </div>
               <div class="flex flex-col p-2 rounded-lg bg-[var(--arc-block)] border border-[var(--arc-hairline)]">
                 <span class="text-[10px] uppercase text-[var(--arc-text-hint)] font-semibold">DPR</span>
-                <span class="text-[13px] font-semibold text-white font-mono">{{ uiStore.profilerStats.dpr }}x</span>
+                <span class="text-[13px] font-semibold text-white font-mono">{{ uiStore.profilerStats.dpr !== null ? `${uiStore.profilerStats.dpr}x` : '—' }}</span>
               </div>
               <div class="flex flex-col p-2 rounded-lg bg-[var(--arc-block)] border border-[var(--arc-hairline)]">
                 <span class="text-[10px] uppercase text-[var(--arc-text-hint)] font-semibold">GPU Load</span>
-                <span class="text-[13px] font-semibold text-white font-mono">{{ uiStore.profilerStats.gpuLoad }}%</span>
+                <span class="text-[13px] font-semibold text-white font-mono">{{ uiStore.profilerStats.gpuLoad !== null ? `${Math.round(uiStore.profilerStats.gpuLoad)}%` : '—' }}</span>
               </div>
             </div>
 

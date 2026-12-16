@@ -163,6 +163,7 @@ function validatePresetBenchmarkEntry(pb: unknown, idx: number): pb is UnifiedPr
       isNonNeg(pb.liveAaState.renderTarget1Samples) && isNonNeg(pb.liveAaState.renderTarget2Samples) &&
       isNonNeg(pb.liveAaState.renderTarget1TextureType) && isNonNeg(pb.liveAaState.renderTarget2TextureType) &&
       isBool(pb.liveAaState.fxaaPassEnabled));
+  const isOptNonNeg = (v: unknown) => v === undefined || isNonNeg(v);
   return (
     pb.presetId === EXPECTED_PRESET_IDS[idx] && isStr(pb.labelRu, 256, 1) &&
     ALLOWED_ITEM_STATUSES.has(pb.status) && isStrOrNull(pb.reason, 1024) &&
@@ -170,9 +171,16 @@ function validatePresetBenchmarkEntry(pb: unknown, idx: number): pb is UnifiedPr
     isNonNeg(pb.expectedPbrTier) && isNonNeg(pb.activePbrTier) && isNonNeg(pb.textureWaitMs) &&
     isNonNegOrNull(pb.avgFps) && isNonNegOrNull(pb.minFps) &&
     isNonNegOrNull(pb.avgFrameTimeMs) && isNonNegOrNull(pb.p95FrameTimeMs) &&
+    (pb.p99FrameTimeMs === undefined || isNonNegOrNull(pb.p99FrameTimeMs)) &&
     isNonNegOrNull(pb.threeUpdateTimeMs) && isNonNegOrNull(pb.drawCalls) &&
     isNonNegOrNull(pb.particleCount) && isNonNeg(pb.sampleCount) &&
     isNonNeg(pb.renderedFrameDelta) && isFinOrNull(pb.cpuLoadPercent) &&
+    isOptNonNeg(pb.allRawIntervalCount) && isOptNonNeg(pb.allLongStallCount) &&
+    isOptNonNeg(pb.hiddenIntervalCount) && isOptNonNeg(pb.droppedIntervalCount) &&
+    isOptNonNeg(pb.throttledIntervalCount) && isOptNonNeg(pb.rawFrameIntervalCount) &&
+    isOptNonNeg(pb.activeLongStallCount) &&
+    (pb.requestedMsaaSamples === undefined || isNonNegOrNull(pb.requestedMsaaSamples)) &&
+    (pb.fxaaFallbackActive === undefined || isBool(pb.fxaaFallbackActive)) &&
     isFinOrNull(pb.gpuLoadPercent) && isNonNegOrNull(pb.effectiveRenderScale) &&
     isNonNegOrNull(pb.effectiveMsaaSamples) && isBoolOrNull(pb.effectiveFxaaEnabled) &&
     (pb.effectiveColorBufferPrecision === null ||

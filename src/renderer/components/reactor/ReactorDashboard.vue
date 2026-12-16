@@ -42,7 +42,7 @@
           :title="'Инициировать диагностический импульс ядра'"
         >
           <Zap class="w-3.5 h-3.5 text-amber-400 shrink-0" :class="isPinging ? 'animate-spin' : ''" />
-          <span>{{ timelineLatency || lastPingLatency }}мс</span>
+          <span>{{ (timelineLatency ?? lastPingLatency) !== null ? `${timelineLatency ?? lastPingLatency}мс` : '—' }}</span>
         </button>
       </div>
     </header>
@@ -129,7 +129,7 @@
                 boxShadow: `0 0 32px ${stateMeta.color}33`
               }"
             >
-              <span class="text-2xl font-black font-mono text-white tracking-tight">{{ compositeLoad }}%</span>
+              <span class="text-2xl font-black font-mono text-white tracking-tight">{{ compositeLoad !== null ? `${compositeLoad}%` : '—' }}</span>
               <span class="text-[9px] font-mono uppercase tracking-wider text-white/60">НАГРУЗКА</span>
             </div>
           </div>
@@ -156,7 +156,7 @@
             </svg>
             <div class="flex items-center gap-6 font-mono text-xs text-white/60">
               <span>ГАРМОНИКА: {{ (loadSpeed * 2.4).toFixed(1) }} Hz</span>
-              <span>ФЛЮКС: {{ compositeLoad }}%</span>
+              <span>ФЛЮКС: {{ compositeLoad !== null ? `${compositeLoad}%` : '—' }}</span>
               <span>ОГИБАЮЩАЯ: {{ ramPulse.toFixed(2) }}x</span>
             </div>
           </div>
@@ -176,10 +176,10 @@
 
           <!-- Live Status Bar under visualizer -->
           <div class="mt-4 flex items-center gap-6 text-xs text-white/60 flex-wrap justify-center font-mono">
-            <span>CPU: <strong class="text-white">{{ cpuPercent }}%</strong></span>
-            <span>RAM: <strong class="text-white">{{ ramPercent }}%</strong></span>
-            <span>FPS: <strong class="text-white">{{ fpsValue }}</strong> ({{ frameTimeValue.toFixed(1) }}ms)</span>
-            <span>ТЕМП: <strong class="text-white">{{ tempValue }}°C</strong></span>
+            <span>CPU: <strong class="text-white">{{ cpuPercent !== null ? `${cpuPercent}%` : '—' }}</strong></span>
+            <span>RAM: <strong class="text-white">{{ ramPercent !== null ? `${ramPercent}%` : '—' }}</strong></span>
+            <span>FPS: <strong class="text-white">{{ fpsValue !== null ? fpsValue : '—' }}</strong> ({{ frameTimeValue !== null ? `${frameTimeValue.toFixed(1)}ms` : '—' }})</span>
+            <span>ТЕМП: <strong class="text-white">{{ tempValue !== null ? `${tempValue}°C` : '—' }}</strong></span>
           </div>
         </div>
 
@@ -192,11 +192,11 @@
               <Cpu class="w-3.5 h-3.5" />
             </div>
             <div class="flex items-baseline justify-between">
-              <span class="text-xl font-mono font-bold text-white">{{ cpuPercent }}%</span>
-              <span class="text-[11px] font-mono text-white/40">{{ info?.cores || 8 }} ядер</span>
+              <span class="text-xl font-mono font-bold text-white">{{ cpuPercent !== null ? `${cpuPercent}%` : '—' }}</span>
+              <span class="text-[11px] font-mono text-white/40">{{ info?.cores ? `${info.cores} ядер` : '—' }}</span>
             </div>
             <div class="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-              <div class="h-full bg-rose-500 rounded-full transition-all duration-300" :style="{ width: `${cpuPercent}%` }"></div>
+              <div class="h-full bg-rose-500 rounded-full transition-all duration-300" :style="{ width: `${cpuPercent ?? 0}%` }"></div>
             </div>
           </div>
 
@@ -219,11 +219,11 @@
               <HardDrive class="w-3.5 h-3.5" />
             </div>
             <div class="flex items-baseline justify-between">
-              <span class="text-xl font-mono font-bold text-white">{{ ramPercent }}%</span>
+              <span class="text-xl font-mono font-bold text-white">{{ ramPercent !== null ? `${ramPercent}%` : '—' }}</span>
               <span class="text-[11px] font-mono text-white/40">{{ isEcoActive ? 'Эко-режим' : 'Штатный' }}</span>
             </div>
             <div class="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-              <div class="h-full bg-cyan-400 rounded-full transition-all duration-300" :style="{ width: `${ramPercent}%` }"></div>
+              <div class="h-full bg-cyan-400 rounded-full transition-all duration-300" :style="{ width: `${ramPercent ?? 0}%` }"></div>
             </div>
           </div>
         </div>
@@ -263,11 +263,11 @@
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               <div class="p-2.5 rounded-lg bg-white/[0.02] border border-white/5">
                 <span class="text-[10px] font-mono text-white/40 uppercase block">FPS</span>
-                <span class="text-xl font-bold font-mono text-rose-400">{{ fpsValue }}</span>
+                <span class="text-xl font-bold font-mono text-rose-400">{{ fpsValue !== null ? fpsValue : '—' }}</span>
               </div>
               <div class="p-2.5 rounded-lg bg-white/[0.02] border border-white/5">
                 <span class="text-[10px] font-mono text-white/40 uppercase block">Кадр</span>
-                <span class="text-xl font-bold font-mono text-white">{{ frameTimeValue.toFixed(1) }}мс</span>
+                <span class="text-xl font-bold font-mono text-white">{{ frameTimeValue !== null ? `${frameTimeValue.toFixed(1)}мс` : '—' }}</span>
               </div>
               <div class="p-2.5 rounded-lg bg-white/[0.02] border border-white/5">
                 <span class="text-[10px] font-mono text-white/40 uppercase block">Политика</span>
@@ -275,7 +275,7 @@
               </div>
               <div class="p-2.5 rounded-lg bg-white/[0.02] border border-white/5">
                 <span class="text-[10px] font-mono text-white/40 uppercase block">Отклик шины</span>
-                <span class="text-xl font-bold font-mono text-emerald-400">{{ timelineLatency || 18 }}мс</span>
+                <span class="text-xl font-bold font-mono text-emerald-400">{{ timelineLatency !== null && timelineLatency > 0 ? `${timelineLatency}мс` : '—' }}</span>
               </div>
             </div>
           </div>

@@ -62,19 +62,19 @@ export interface DialogMessageRecord {
 }
 
 export interface SystemMetricsPayload {
-  cpuLoad: number;
-  memoryUsage: number;
-  temperature: number;
-  networkRx?: number;
-  networkTx?: number;
-  uptime: number;
-  memoryUsedMb?: number;
-  memoryTotalMb?: number;
-  vramUsedMb?: number;
-  vramTotalMb?: number;
-  cpuTemperature?: number;
-  gpuTemperature?: number;
-  gpuLoad?: number;
+  cpuLoad: number | null;
+  memoryUsage: number | null;
+  temperature: number | null;
+  networkRx?: number | null;
+  networkTx?: number | null;
+  uptime: number | null;
+  memoryUsedMb?: number | null;
+  memoryTotalMb?: number | null;
+  vramUsedMb?: number | null;
+  vramTotalMb?: number | null;
+  cpuTemperature?: number | null;
+  gpuTemperature?: number | null;
+  gpuLoad?: number | null;
 }
 
 export interface DbStatusPayload {

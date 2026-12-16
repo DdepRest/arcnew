@@ -160,7 +160,7 @@ export function registerSystemIpc() {
       try {
         const { stdout } = await execAsync('nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits');
         const vram = parseInt(stdout.trim());
-        if (!isNaN(vram)) {
+        if (!isNaN(vram) && vram > 0) {
           cachedVramTotalMb = vram;
           return cachedVramTotalMb;
         }
@@ -183,8 +183,8 @@ export function registerSystemIpc() {
           }
         }
       }
-      cachedVramTotalMb = 0;
-      return 0;
+      cachedVramTotalMb = null;
+      return null;
     })().finally(() => {
       inFlightVramPromise = null;
     });
@@ -279,7 +279,8 @@ export function registerSystemIpc() {
     const memoryTotalMb = Math.round(totalMem / (1024 * 1024));
 
     const temps = await readTempsCached();
-    const fallbackVramTotal = temps.vramTotalMb ?? (await checkVramTotalMb());
+    const rawVramTotal = temps.vramTotalMb ?? (await checkVramTotalMb());
+    const fallbackVramTotal = typeof rawVramTotal === 'number' && rawVramTotal > 0 ? rawVramTotal : null;
 
     const appMetrics = collectAppMetrics({
       getAppMetrics: () => (app?.getAppMetrics ? app.getAppMetrics() : []),

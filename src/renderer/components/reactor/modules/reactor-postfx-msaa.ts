@@ -65,6 +65,8 @@ export class ArcMsaaScenePass extends Pass {
   public clearDepth = false;
 
   private sceneMsaaTarget: THREE.WebGLRenderTarget | null = null;
+  private emergencyFallbackTarget: THREE.WebGLRenderTarget | null = null;
+  private emergencyDepthFallbackActive = false;
   private targetWidth: number;
   private targetHeight: number;
   private effectiveSamples: number;
@@ -113,6 +115,10 @@ export class ArcMsaaScenePass extends Pass {
     return this.sceneMsaaTarget;
   }
 
+  public isEmergencyDepthFallbackActive(): boolean {
+    return this.emergencyDepthFallbackActive;
+  }
+
   private ensureCopyResources(): void {
     if (this.copyMaterial && this.fsQuad) return;
     this.copyMaterial = new THREE.ShaderMaterial({
@@ -133,6 +139,36 @@ export class ArcMsaaScenePass extends Pass {
     }
   }
 
+  private disposeEmergencyFallbackTarget(): void {
+    if (this.emergencyFallbackTarget) {
+      this.emergencyFallbackTarget.dispose();
+      this.emergencyFallbackTarget = null;
+    }
+  }
+
+  private ensureEmergencyFallbackTarget(): THREE.WebGLRenderTarget | null {
+    if (this.disposed) return null;
+    if (this.emergencyFallbackTarget && this.emergencyFallbackTarget.texture.type === this.colorType) {
+      return this.emergencyFallbackTarget;
+    }
+    this.disposeEmergencyFallbackTarget();
+    try {
+      const rt = new THREE.WebGLRenderTarget(this.targetWidth, this.targetHeight, {
+        type: this.colorType,
+        samples: 0,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      rt.texture.name = 'ArcMsaaScenePass.emergencyDepthFallback';
+      this.emergencyFallbackTarget = rt;
+      this.ensureCopyResources();
+      return rt;
+    } catch {
+      this.emergencyFallbackTarget = null;
+      return null;
+    }
+  }
+
   private ensureMsaaResources(): void {
     if (this.disposed) return;
     if (this.effectiveSamples <= 0) {
@@ -147,15 +183,19 @@ export class ArcMsaaScenePass extends Pass {
       return;
     }
     this.disposeMsaaTarget();
-    const rt = new THREE.WebGLRenderTarget(this.targetWidth, this.targetHeight, {
-      type: this.colorType,
-      samples: this.effectiveSamples,
-      depthBuffer: true,
-      stencilBuffer: false,
-    });
-    rt.texture.name = 'ArcMsaaScenePass.sceneMsaa';
-    this.sceneMsaaTarget = rt;
-    this.ensureCopyResources();
+    try {
+      const rt = new THREE.WebGLRenderTarget(this.targetWidth, this.targetHeight, {
+        type: this.colorType,
+        samples: this.effectiveSamples,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      rt.texture.name = 'ArcMsaaScenePass.sceneMsaa';
+      this.sceneMsaaTarget = rt;
+      this.ensureCopyResources();
+    } catch {
+      this.sceneMsaaTarget = null;
+    }
   }
 
   public configure(effectiveSamples: number, colorType: THREE.TextureDataType): boolean {
@@ -166,6 +206,7 @@ export class ArcMsaaScenePass extends Pass {
     }
     this.effectiveSamples = nextSamples;
     this.colorType = colorType;
+    if (nextSamples > 0) this.disposeEmergencyFallbackTarget();
     this.ensureMsaaResources();
     return changed;
   }
@@ -175,10 +216,12 @@ export class ArcMsaaScenePass extends Pass {
       this.effectiveSamples = Math.min(this.effectiveSamples, Math.max(0, Math.round(maxSamples)));
     }
     this.disposeMsaaTarget();
+    this.disposeEmergencyFallbackTarget();
+    this.emergencyDepthFallbackActive = false;
     this.ensureMsaaResources();
   }
 
-  public setSize(width: number, height: number): void {
+  public override setSize(width: number, height: number): void {
     const nextW = Math.max(1, Math.round(width));
     const nextH = Math.max(1, Math.round(height));
     if (nextW === this.targetWidth && nextH === this.targetHeight) return;
@@ -187,9 +230,12 @@ export class ArcMsaaScenePass extends Pass {
     if (this.sceneMsaaTarget) {
       this.sceneMsaaTarget.setSize(nextW, nextH);
     }
+    if (this.emergencyFallbackTarget) {
+      this.emergencyFallbackTarget.setSize(nextW, nextH);
+    }
   }
 
-  public render(
+  public override render(
     renderer: THREE.WebGLRenderer,
     _writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
@@ -224,6 +270,8 @@ export class ArcMsaaScenePass extends Pass {
         this.effectiveSamples > 0 && !this.renderToScreen && this.sceneMsaaTarget !== null;
 
       if (useDedicatedMsaa) {
+        this.emergencyDepthFallbackActive = false;
+        this.disposeEmergencyFallbackTarget();
         const msaaTarget = this.sceneMsaaTarget!;
         if (msaaTarget.width !== readBuffer.width || msaaTarget.height !== readBuffer.height) {
           this.targetWidth = Math.max(1, readBuffer.width);
@@ -249,7 +297,37 @@ export class ArcMsaaScenePass extends Pass {
           // Fullscreen NoBlending quad overwrites readBuffer completely — no redundant destination clear.
           this.fsQuad.render(renderer);
         }
+      } else if (!this.renderToScreen && readBuffer.depthBuffer === false) {
+        // Emergency copy-back fallback: readBuffer has no depth attachment, so render into a 0-sample depth-enabled target and copy back.
+        const fallbackTarget = this.ensureEmergencyFallbackTarget();
+        if (fallbackTarget) {
+          this.emergencyDepthFallbackActive = true;
+          if (fallbackTarget.width !== readBuffer.width || fallbackTarget.height !== readBuffer.height) {
+            this.targetWidth = Math.max(1, readBuffer.width);
+            this.targetHeight = Math.max(1, readBuffer.height);
+            fallbackTarget.setSize(this.targetWidth, this.targetHeight);
+          }
+          renderer.setRenderTarget(fallbackTarget);
+          if (this.clearDepth) renderer.clearDepth();
+          if (this.clear) renderer.clear(renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil);
+          renderer.render(this.scene, this.camera);
+
+          this.ensureCopyResources();
+          if (this.copyMaterial && this.fsQuad) {
+            this.copyMaterial.uniforms.tDiffuse.value = fallbackTarget.texture;
+            renderer.setRenderTarget(readBuffer);
+            this.fsQuad.render(renderer);
+          }
+        } else {
+          this.emergencyDepthFallbackActive = false;
+          renderer.setRenderTarget(readBuffer);
+          if (this.clearDepth) renderer.clearDepth();
+          if (this.clear) renderer.clear(renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil);
+          renderer.render(this.scene, this.camera);
+        }
       } else {
+        this.emergencyDepthFallbackActive = false;
+        this.disposeEmergencyFallbackTarget();
         renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
         if (this.clearDepth) {
           renderer.clearDepth();
@@ -274,10 +352,11 @@ export class ArcMsaaScenePass extends Pass {
     }
   }
 
-  public dispose(): void {
+  public override dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.disposeMsaaTarget();
+    this.disposeEmergencyFallbackTarget();
     if (this.copyMaterial) {
       this.copyMaterial.dispose();
       this.copyMaterial = null;

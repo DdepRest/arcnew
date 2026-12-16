@@ -56,7 +56,7 @@ export interface ReactorStateDriverParams {
   getEffectiveConfig?: () => GraphicsConfig;
   getEffectiveConfigRef?: () => Readonly<GraphicsConfig>;
   externalTelemetryOwned?: boolean;
-  onFpsSample?: (sample: { fps: number; threeUpdateTimeMs: number; nowMs: number }) => void;
+  onFpsSample?: (sample: { fps: number; threeUpdateTimeMs: number | null; nowMs: number }) => void;
   getReactorState: () => string;
   getVoiceState?: () => string;
   getIntensity: () => number | undefined;
@@ -612,15 +612,17 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         fpsTime = perfNow;
 
         const activeTotalParticles = computeActiveParticleCount(Boolean(diagFlags.useLegacyParticleBudget));
-        const measuredFps = Math.round(currentFps);
-        const measuredFrameTime = parseFloat((1000 / Math.max(1, currentFps)).toFixed(1));
-        const measuredThreeTime = parseFloat(lastFrameExecMs.toFixed(1));
-        const measuredDrawCalls = params.renderer?.info.render.calls || 12;
+        const hasFps = Number.isFinite(currentFps) && currentFps > 0;
+        const measuredFps = hasFps ? Math.round(currentFps) : null;
+        const measuredFrameTime = hasFps ? parseFloat((1000 / currentFps).toFixed(1)) : null;
+        const measuredThreeTime = Number.isFinite(lastFrameExecMs) ? parseFloat(lastFrameExecMs.toFixed(1)) : null;
+        const rawCalls = params.renderer?.info.render.calls;
+        const measuredDrawCalls = typeof rawCalls === 'number' && Number.isFinite(rawCalls) ? rawCalls : null;
 
         uiStore.updateProfilerStats({
           fps: measuredFps,
           frameTime: measuredFrameTime,
-          dpr: parseFloat((params.renderer?.getPixelRatio() || 1).toFixed(2)),
+          dpr: params.renderer ? parseFloat((params.renderer.getPixelRatio() || 1).toFixed(2)) : null,
           drawCalls: measuredDrawCalls,
           particleCount: activeTotalParticles,
           threeUpdateTime: measuredThreeTime,
@@ -632,8 +634,8 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
           threeUpdateTime: measuredThreeTime,
           drawCalls: measuredDrawCalls,
           particleCount: activeTotalParticles,
-          cpuLoad: systemStore?.metrics?.cpuLoad ?? systemStore?.cpuUsage ?? uiStore.profilerStats.cpuLoad,
-          gpuLoad: systemStore?.metrics?.gpuLoad ?? uiStore.profilerStats.gpuLoad,
+          cpuLoad: systemStore?.isReady ? (systemStore.metrics?.cpuLoad ?? null) : null,
+          gpuLoad: systemStore?.isReady ? (systemStore.metrics?.gpuLoad ?? null) : null,
         });
 
         params.onFpsSample?.({

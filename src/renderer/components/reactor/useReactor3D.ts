@@ -31,10 +31,12 @@ import {
   createReactorRuntimeProfiler,
   estimateGpuResourceMemoryBytes,
   type ReactorRuntimeProfiler,
+  type RuntimeProfilerSnapshot,
 } from "./modules/reactor-runtime-profiler";
 import {
   createDisplayRefreshSource,
   createFramePacer,
+  isJsPacerActivelyThrottling,
   resolveReactorSchedule,
   type ReactorScheduleDecision,
 } from "./modules/reactor-frame-scheduler";
@@ -48,7 +50,11 @@ import {
   DEFAULT_REACTOR_CAMERA,
   type Stage1DiagnosticsController,
 } from "./modules/reactor-stage1-diagnostics";
-import type { ReactorValidationCapturePort, ReactorGpuAuditBridge } from "./modules/reactor-diagnostics-types";
+import type {
+  DiagnosticFrameSampleEvent,
+  ReactorGpuAuditBridge,
+  ReactorValidationCapturePort,
+} from "./modules/reactor-diagnostics-types";
 import type { ReactorBenchmarkController } from "./modules/reactor-benchmark.types";
 import { getRuntimeBuildMetadata } from "../../../shared/config/build-metadata";
 import {
@@ -143,6 +149,11 @@ export function useReactor3D(
     updateFrame: (delta: number) => boolean;
     triggerPulse: () => void;
   } | null = null;
+
+  let detachProfilerObserver: (() => void) | null = null;
+  const diagnosticSampleSubscribers = new Set<(sample: DiagnosticFrameSampleEvent) => void>();
+  let lastCompletedParticleCount: number | null = null;
+  let runtimeDisposed = false;
 
   const clock = new THREE.Clock();
   let renderFrameId = 0;
@@ -239,7 +250,11 @@ export function useReactor3D(
     if (materials) applyThemeToMaterials(theme, materials);
   }, { immediate: true });
 
-  const syncAdaptiveTelemetry = (activeReason?: string | null, schedule?: ReactorScheduleDecision) => {
+  const syncAdaptiveTelemetry = (
+    activeReason?: string | null,
+    schedule?: ReactorScheduleDecision,
+    existingSnap?: RuntimeProfilerSnapshot
+  ) => {
     if (!qualityManager) return;
     const caps = qualityManager.capabilities;
     const effCfg = qualityManager.getEffectiveConfigRef();
@@ -250,10 +265,14 @@ export function useReactor3D(
       : (caps.supportedMsaaTiersUnsignedByte ?? []);
     const formatMaxMsaa =
       supportedTiers.length > 0 ? supportedTiers[supportedTiers.length - 1] : 0;
-    const profSnap = runtimeProfiler?.getSnapshot();
+    const profSnap = existingSnap ?? runtimeProfiler?.getSnapshot();
     const displayState = displayRefreshSource.getCurrent();
     const rafCadence = displayRefreshSource.getObservedRafCadence();
     const bottleneck = qualityManager.getBottleneckState();
+    const requestedMsaaSamples =
+      postfx?.getAntialiasingState?.()?.requestedMsaaSamples ??
+      qualityManager.getRequestedMsaaSamples?.() ??
+      effCfg.msaaSamples;
 
     settingsStore.updateAdaptiveRuntimeState({
       capabilitiesReady: true,
@@ -268,7 +287,11 @@ export function useReactor3D(
       degradationStep: qualityManager.getDegradationStep(),
       effectiveRenderScale: effCfg.renderScale,
       effectiveMsaaSamples: effCfg.msaaSamples,
-      effectiveFxaaEnabled: resolveEffectiveFxaa(effCfg.fxaaEnabled, effCfg.msaaSamples),
+      effectiveFxaaEnabled: resolveEffectiveFxaa(
+        effCfg.fxaaEnabled,
+        effCfg.msaaSamples,
+        requestedMsaaSamples
+      ),
       bottleneckClass: bottleneck.kind,
       headroomConfirmed: bottleneck.headroomConfirmed,
       displayRefreshStatus: displayState.status,
@@ -280,10 +303,22 @@ export function useReactor3D(
       gpuFrameTimeMs: profSnap?.gpuSampleValid ? (profSnap.lastGpuTimeMs ?? null) : null,
       gpuTimeMs: profSnap?.lastGpuTimeMs ?? null,
       gpuSampleValid: profSnap?.gpuSampleValid ?? false,
-      cpuUpdateMs: profSnap ? Number(profSnap.cpuUpdate.avg.toFixed(2)) : 0,
-      cpuSubmitMs: profSnap ? Number(profSnap.cpuSubmit.avg.toFixed(2)) : 0,
-      frameIntervalP95Ms: profSnap ? Number(profSnap.frameInterval.p95.toFixed(2)) : 0,
-      frameIntervalP99Ms: profSnap ? Number(profSnap.frameInterval.p99.toFixed(2)) : 0,
+      cpuUpdateMs:
+        profSnap?.cpuUpdate.avg !== null && profSnap?.cpuUpdate.avg !== undefined
+          ? Number(profSnap.cpuUpdate.avg.toFixed(2))
+          : null,
+      cpuSubmitMs:
+        profSnap?.cpuSubmit.avg !== null && profSnap?.cpuSubmit.avg !== undefined
+          ? Number(profSnap.cpuSubmit.avg.toFixed(2))
+          : null,
+      frameIntervalP95Ms:
+        profSnap?.rawActiveFrameInterval.p95 !== null && profSnap?.rawActiveFrameInterval.p95 !== undefined
+          ? Number(profSnap.rawActiveFrameInterval.p95.toFixed(2))
+          : null,
+      frameIntervalP99Ms:
+        profSnap?.rawActiveFrameInterval.p99 !== null && profSnap?.rawActiveFrameInterval.p99 !== undefined
+          ? Number(profSnap.rawActiveFrameInterval.p99.toFixed(2))
+          : null,
       estimatedResourceMemoryBytes: profSnap?.estimatedResourceMemoryBytes?.totalBytes ?? null,
       ...(activeReason !== undefined ? { activeReason } : {}),
     });
@@ -363,8 +398,18 @@ export function useReactor3D(
     });
   };
 
+  const notifyProfilerOfPause = () => {
+    const docHidden = typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+    if (docHidden || ecoStore.currentEcoState === 'hidden' || ecoStore.isHidden) {
+      runtimeProfiler?.notifyHiddenPeriod();
+    } else {
+      runtimeProfiler?.notifySchedulerPaused();
+    }
+  };
+
   const scheduleNextFrame = (schedule: ReactorScheduleDecision, delayMs: number) => {
     if (schedule.paused) {
+      notifyProfilerOfPause();
       cancelScheduledFrame();
       return;
     }
@@ -397,6 +442,7 @@ export function useReactor3D(
         animationFrameId = requestAnimationFrame(animate);
       }
     } else {
+      notifyProfilerOfPause();
       benchmarkController?.cancel('visibility_lost');
       stopAudioPolling();
       cancelScheduledFrame();
@@ -425,6 +471,7 @@ export function useReactor3D(
 
   watch(isWebglContextLost, (lost) => {
     if (lost) {
+      runtimeProfiler?.notifySchedulerPaused();
       stopAudioPolling();
       cancelScheduledFrame();
       if (renderer) {
@@ -448,6 +495,7 @@ export function useReactor3D(
 
     const schedule = getCurrentSchedule();
     if (schedule.paused || !stateDriver || !renderer || !postfx) {
+      notifyProfilerOfPause();
       cancelScheduledFrame();
       return;
     }
@@ -456,18 +504,28 @@ export function useReactor3D(
 
     const pace = framePacer.shouldRenderFrame(nowMs, schedule);
     scheduleNextFrame(schedule, pace.nextTimerDelayMs);
+    const pacerThrottled = wasTimerThrottled || isJsPacerActivelyThrottling(schedule, pace);
+    if (pacerThrottled) {
+      runtimeProfiler?.notifyPacerThrottled();
+    }
     if (!pace.shouldRender) return;
 
     const delta = pace.deltaSec;
-    runtimeProfiler?.beginMeasuredFrame(nowMs);
+    runtimeProfiler?.beginMeasuredFrame(nowMs, { crossedJsThrottling: pacerThrottled });
 
     const tUpdateStart = performance.now();
     const sceneRes = stateDriver.updateScene(delta);
     const cpuUpdateMs = performance.now() - tUpdateStart;
-    if (!sceneRes.ok) return;
+    if (!sceneRes.ok) {
+      runtimeProfiler?.abortMeasuredFrame('render_error');
+      return;
+    }
 
     const diagPreOk = stage1Diagnostics ? stage1Diagnostics.applyPreRenderOverrides() : true;
-    if (!diagPreOk) return;
+    if (!diagPreOk) {
+      runtimeProfiler?.abortMeasuredFrame('scheduler_paused');
+      return;
+    }
 
     if (sceneRes.reactorTransformChanged) {
       if (lighting?.isManualShadowCachingEnabled?.()) {
@@ -478,6 +536,7 @@ export function useReactor3D(
 
     const gl = renderer.getContext();
     if (gl && typeof gl.isContextLost === "function" && gl.isContextLost()) {
+      runtimeProfiler?.abortMeasuredFrame('context_lost');
       return;
     }
 
@@ -498,9 +557,11 @@ export function useReactor3D(
       }
     } catch (err) {
       console.warn("[Reactor3D] Primary composer.render() failed:", err);
+      runtimeProfiler?.abortMeasuredFrame('render_error');
       return;
     }
     const cpuSubmitMs = performance.now() - tSubmitStart;
+    lastCompletedParticleCount = sceneRes.activeParticles;
     runtimeProfiler?.endMeasuredFrame(nowMs, cpuUpdateMs, cpuSubmitMs);
 
     recordReactorCompletedFrame();
@@ -525,14 +586,22 @@ export function useReactor3D(
       }
 
       const snap = runtimeProfiler?.getSnapshot(nowMs);
-      const measuredFps = snap ? Math.round(snap.achievedAppFps) : 60;
-      const measuredFrameTime = snap && snap.frameInterval.avg > 0
-        ? parseFloat(snap.frameInterval.avg.toFixed(1))
-        : 16.6;
-      const measuredThreeTime = snap
-        ? parseFloat((snap.cpuUpdate.avg + snap.cpuSubmit.avg).toFixed(1))
-        : 2.0;
-      const measuredDrawCalls = snap?.rendererInfo.calls ?? renderer.info?.render?.calls ?? 12;
+      const measuredFps =
+        snap?.achievedAppFps !== null && snap?.achievedAppFps !== undefined
+          ? Math.round(snap.achievedAppFps)
+          : null;
+      const measuredFrameTime =
+        snap?.rawActiveFrameInterval.avg !== null && snap?.rawActiveFrameInterval.avg !== undefined
+          ? parseFloat(snap.rawActiveFrameInterval.avg.toFixed(1))
+          : null;
+      const measuredThreeTime =
+        snap?.cpuUpdate.avg !== null &&
+        snap?.cpuUpdate.avg !== undefined &&
+        snap?.cpuSubmit.avg !== null &&
+        snap?.cpuSubmit.avg !== undefined
+          ? parseFloat((snap.cpuUpdate.avg + snap.cpuSubmit.avg).toFixed(1))
+          : null;
+      const measuredDrawCalls = snap ? snap.rendererInfo.calls : (renderer.info?.render?.calls ?? null);
       const displayState = displayRefreshSource.getCurrent();
       const rafCadence = displayRefreshSource.getObservedRafCadence();
 
@@ -556,10 +625,10 @@ export function useReactor3D(
           gpuSampleValid: snap.gpuSampleValid,
           gpuSampleAgeMs: snap.gpuSampleAgeMs,
           gpuTimerSupported: snap.gpuTimerSupported,
-          frameIntervalP95Ms: snap.frameInterval.p95,
+          frameIntervalP95Ms: snap.rawActiveFrameInterval.p95,
           gpuTimingMode: snap.gpuTimingMode,
         });
-        syncAdaptiveTelemetry(res.changed ? res.activeReason : undefined, schedule);
+        syncAdaptiveTelemetry(res.changed ? res.activeReason : undefined, schedule, snap);
       }
 
       const bottleneck = qualityManager?.getBottleneckState();
@@ -574,12 +643,27 @@ export function useReactor3D(
         drawCalls: measuredDrawCalls,
         particleCount: sceneRes.activeParticles,
         threeUpdateTime: measuredThreeTime,
-        cpuUpdateMs: snap ? parseFloat(snap.cpuUpdate.avg.toFixed(2)) : undefined,
-        cpuSubmitMs: snap ? parseFloat(snap.cpuSubmit.avg.toFixed(2)) : undefined,
-        gpuTimeMs: snap?.gpuSampleValid ? parseFloat((snap.lastGpuTimeMs ?? 0).toFixed(2)) : null,
+        cpuUpdateMs:
+          snap?.cpuUpdate.avg !== null && snap?.cpuUpdate.avg !== undefined
+            ? parseFloat(snap.cpuUpdate.avg.toFixed(2))
+            : null,
+        cpuSubmitMs:
+          snap?.cpuSubmit.avg !== null && snap?.cpuSubmit.avg !== undefined
+            ? parseFloat(snap.cpuSubmit.avg.toFixed(2))
+            : null,
+        gpuTimeMs:
+          snap?.gpuSampleValid && snap.lastGpuTimeMs !== null
+            ? parseFloat(snap.lastGpuTimeMs.toFixed(2))
+            : null,
         gpuSampleValid: snap?.gpuSampleValid ?? false,
-        frameTimeP95: snap ? parseFloat(snap.frameInterval.p95.toFixed(1)) : undefined,
-        frameTimeP99: snap ? parseFloat(snap.frameInterval.p99.toFixed(1)) : undefined,
+        frameTimeP95:
+          snap?.rawActiveFrameInterval.p95 !== null && snap?.rawActiveFrameInterval.p95 !== undefined
+            ? parseFloat(snap.rawActiveFrameInterval.p95.toFixed(1))
+            : null,
+        frameTimeP99:
+          snap?.rawActiveFrameInterval.p99 !== null && snap?.rawActiveFrameInterval.p99 !== undefined
+            ? parseFloat(snap.rawActiveFrameInterval.p99.toFixed(1))
+            : null,
         bottleneckClass: bottleneck?.kind ?? 'unknown',
         displayRefreshHz: displayState.hz,
         displayRefreshStatus: displayState.status,
@@ -588,19 +672,21 @@ export function useReactor3D(
         estimatedResourceMemoryMb: estMb,
       });
 
+      const cpuLoad = systemStore.isReady ? systemStore.metrics.cpuLoad : null;
+      const gpuLoad = systemStore.isReady ? (systemStore.metrics.gpuLoad ?? null) : null;
       recordDiagnosticFrameSample({
         fps: measuredFps,
         frameTime: measuredFrameTime,
         threeUpdateTime: measuredThreeTime,
         drawCalls: measuredDrawCalls,
         particleCount: sceneRes.activeParticles,
-        cpuLoad: systemStore?.metrics?.cpuLoad ?? uiStore.profilerStats.cpuLoad,
-        gpuLoad: systemStore?.metrics?.gpuLoad ?? uiStore.profilerStats.gpuLoad,
-        cpuUpdateMs: snap?.cpuUpdate.avg,
-        cpuSubmitMs: snap?.cpuSubmit.avg,
+        cpuLoad,
+        gpuLoad,
+        cpuUpdateMs: snap?.cpuUpdate.avg ?? null,
+        cpuSubmitMs: snap?.cpuSubmit.avg ?? null,
         gpuTimeMs: snap?.gpuSampleValid ? snap.lastGpuTimeMs : null,
-        frameTimeP95: snap?.frameInterval.p95,
-        frameTimeP99: snap?.frameInterval.p99,
+        frameTimeP95: snap?.rawActiveFrameInterval.p95 ?? null,
+        frameTimeP99: snap?.rawActiveFrameInterval.p99 ?? null,
       });
     }
   };
@@ -609,6 +695,7 @@ export function useReactor3D(
   // Three.js Cleanup
   // ==========================================
   const cleanUpThree = () => {
+    runtimeDisposed = true;
     cancelScheduledFrame();
     if (resizeObserver) {
       resizeObserver.disconnect();
@@ -631,6 +718,11 @@ export function useReactor3D(
 
     unregisterGpuAuditBridge?.();
     unregisterGpuAuditBridge = null;
+
+    detachProfilerObserver?.();
+    detachProfilerObserver = null;
+    diagnosticSampleSubscribers.clear();
+    lastCompletedParticleCount = null;
 
     runtimeProfiler?.dispose();
     runtimeProfiler = null;
@@ -718,6 +810,7 @@ export function useReactor3D(
     if (!container.value) return;
 
     cleanUpThree();
+    runtimeDisposed = false;
 
     const width = Math.max(container.value.clientWidth || window.innerWidth, 300);
     const height = Math.max(container.value.clientHeight || window.innerHeight, 300);
@@ -1129,6 +1222,40 @@ export function useReactor3D(
       };
     }
 
+    const activeRuntimeProfiler = runtimeProfiler;
+    const ensureProfilerSampleBridge = () => {
+      if (detachProfilerObserver || runtimeDisposed || runtimeProfiler !== activeRuntimeProfiler) return;
+      detachProfilerObserver = activeRuntimeProfiler.addSampleObserver({
+        onFrameSample: (ev) => {
+          if (runtimeDisposed || diagnosticSampleSubscribers.size === 0) return;
+          const cpuLoadPercent = systemStore.isReady ? systemStore.metrics.cpuLoad : null;
+          const gpuLoadPercent = systemStore.isReady ? (systemStore.metrics.gpuLoad ?? null) : null;
+          const sample: DiagnosticFrameSampleEvent = {
+            nowMs: ev.nowMs,
+            gpuTimingMode: ev.gpuTimingMode,
+            rawFrameIntervalMs: ev.rawFrameIntervalMs,
+            boundedFrameIntervalMs: ev.boundedFrameIntervalMs,
+            activeRenderExclusionReason: ev.activeRenderExclusionReason,
+            isRenderSampleValid:
+              ev.gpuTimingMode === 'frame' &&
+              ev.activeRenderExclusionReason === null &&
+              ev.rawFrameIntervalMs !== null &&
+              Number.isFinite(ev.rawFrameIntervalMs) &&
+              ev.rawFrameIntervalMs > 0,
+            cpuUpdateMs: ev.cpuUpdateMs,
+            cpuSubmitMs: ev.cpuSubmitMs,
+            particleCount: lastCompletedParticleCount,
+            drawCalls: ev.rendererInfo.calls,
+            cpuLoadPercent,
+            gpuLoadPercent,
+          };
+          for (const listener of Array.from(diagnosticSampleSubscribers)) {
+            try { listener(sample); } catch {}
+          }
+        },
+      });
+    };
+
     const validationCapturePort: ReactorValidationCapturePort = {
       acquireValidationRenderGate: () => activeStage1.acquireValidationRenderGate(),
       isValidationRenderGateActive: () => activeStage1.isRenderLeaseActive(),
@@ -1161,6 +1288,21 @@ export function useReactor3D(
       exitValidationSession: (snap) => activeStage1.exitValidationSession(snap),
       isValidationIsolationActive: () => activeStage1.isValidationIsolationActive(),
       isLazyIsolationHelperAllocated: () => activeStage1.isLazyIsolationHelperAllocated(),
+      subscribeDiagnosticFrameSamples: (listener) => {
+        if (runtimeDisposed || runtimeProfiler !== activeRuntimeProfiler) return () => {};
+        diagnosticSampleSubscribers.add(listener);
+        ensureProfilerSampleBridge();
+        let removed = false;
+        return () => {
+          if (removed) return;
+          removed = true;
+          diagnosticSampleSubscribers.delete(listener);
+          if (diagnosticSampleSubscribers.size === 0) {
+            detachProfilerObserver?.();
+            detachProfilerObserver = null;
+          }
+        };
+      },
     };
 
     unregisterValidationCapturePort = registerReactorValidationCapturePort(validationCapturePort);

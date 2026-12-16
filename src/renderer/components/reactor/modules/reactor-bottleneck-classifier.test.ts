@@ -143,4 +143,22 @@ describe('reactor-bottleneck-classifier (ARC-097)', () => {
     // Saved GraphicsConfig must never be mutated
     expect(JSON.stringify(base)).toBe(snapshotBefore);
   });
+
+  it('handles nullable telemetry metrics safely when achievedAppFps, p95, or CPU timings are unavailable', () => {
+    const unknown = classifyBottleneck({
+      targetFps: 60,
+      achievedAppFps: null,
+      frameIntervalP95Ms: null,
+      cpuUpdateMs: null,
+      cpuSubmitMs: null,
+      gpuTimeMs: null,
+      gpuSampleValid: false,
+      gpuSampleAgeMs: null,
+      gpuTimerSupported: false,
+    });
+    expect(unknown.overBudget).toBe(false);
+    expect(unknown.headroomConfirmed).toBe(false);
+    expect(unknown.kind).toBe('unknown');
+    expect(unknown.totalCpuMs).toBeNull();
+  });
 });

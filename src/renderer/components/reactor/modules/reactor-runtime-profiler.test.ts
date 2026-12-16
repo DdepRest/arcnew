@@ -178,7 +178,7 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
     expect(profiler.getSnapshot(148).gpuSampleValid).toBe(true);
   });
 
-  it('computes p95/p99, excludes >500ms gaps, and isolates renderer.info in runIsolatedMeasurement', () => {
+  it('enforces >=120/>=300 p95/p99 thresholds, retains >500ms stalls in rawActiveFrameInterval while excluding them from boundedFrameInterval, and isolates renderer.info', () => {
     const mock = createMockWebGL2Renderer({ hasExtension: false });
     const profiler = createReactorRuntimeProfiler(mock.renderer);
 
@@ -189,15 +189,35 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
       profiler.endMeasuredFrame(t, 1.5, 0.9);
       t += i === 18 ? 40 : 16;
     }
-    // Inject >500ms pause gap -> must be ignored in frameInterval stats
+    // < 120 samples => p95 and p99 must be null (no premature percentiles)
+    const smallSnap = profiler.getSnapshot(t);
+    expect(smallSnap.rawActiveFrameInterval.p95).toBeNull();
+    expect(smallSnap.rawActiveFrameInterval.p99).toBeNull();
+    expect(smallSnap.boundedFrameInterval.sampleCount).toBe(19);
+
+    // Inject >500ms active stall gap -> retained in rawActiveFrameInterval, excluded from boundedFrameInterval
     t += 900;
     profiler.beginMeasuredFrame(t);
     profiler.endMeasuredFrame(t, 1.5, 0.9);
+    const stallSnap = profiler.getSnapshot(t);
+    expect(stallSnap.rawActiveFrameInterval.sampleCount).toBe(20);
+    expect(stallSnap.rawActiveFrameInterval.avg!).toBeGreaterThan(55);
+    expect(stallSnap.activeLongStallCount).toBe(1);
+    expect(stallSnap.boundedFrameInterval.sampleCount).toBe(19);
+    expect(stallSnap.boundedFrameInterval.avg!).toBeLessThan(20);
 
-    const snap = profiler.getSnapshot(t);
-    expect(snap.frameInterval.p95).toBeGreaterThanOrEqual(16);
-    expect(snap.frameInterval.p99).toBeGreaterThanOrEqual(39);
-    expect(snap.frameInterval.p99).toBeLessThan(100);
+    // Feed up to 300 active frames to verify p95 (>=120) and p99 (>=300) nearest-rank outputs
+    for (let i = 0; i < 285; i++) {
+      t += i % 50 === 0 ? 45 : 16;
+      profiler.beginMeasuredFrame(t);
+      profiler.endMeasuredFrame(t, 1.5, 0.9);
+    }
+    const fullSnap = profiler.getSnapshot(t);
+    expect(fullSnap.boundedFrameInterval.p95).toBeGreaterThanOrEqual(16);
+    expect(fullSnap.boundedFrameInterval.p99).toBeGreaterThanOrEqual(45);
+    expect(fullSnap.boundedFrameInterval.p99).toBeLessThan(100);
+    expect(fullSnap.rawActiveFrameInterval.p95).not.toBeNull();
+    expect(fullSnap.rawActiveFrameInterval.p99).not.toBeNull();
 
     // runIsolatedMeasurement must save and restore renderer.info counters
     mock.renderer.info.render.calls = 18;
@@ -375,7 +395,7 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
     profiler.beginMeasuredFrame(516);
     profiler.endMeasuredFrame(516, 1.1, 0.6);
     expect(frameEvents).toEqual([500, 516]);
-    expect(profiler.getSnapshot(516).frameInterval.sampleCount).toBe(1);
+    expect(profiler.getSnapshot(516).rawActiveFrameInterval.sampleCount).toBe(1);
 
     // Pause issuance -> no new queries created
     profiler.setGpuQueryIssuancePaused(true);
@@ -395,7 +415,7 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
 
     // Switch to pass_diagnostic -> normal rings must NOT receive samples and onFrameSample must NOT fire
     profiler.setGpuTimingMode('pass_diagnostic');
-    const frameCountBefore = profiler.getSnapshot(600).frameInterval.sampleCount;
+    const frameCountBefore = profiler.getSnapshot(600).rawActiveFrameInterval.sampleCount;
     const cpuCountBefore = profiler.getSnapshot(600).cpuUpdate.sampleCount;
     monoMs = 2000;
     profiler.beginMeasuredFrame(600);
@@ -410,21 +430,85 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
     profiler.renderComposerWithPassDiagnostics(composer, mock.renderer, 600, 0.016);
     profiler.endMeasuredFrame(600, 9.9, 9.9);
     expect(frameEvents).toEqual([500, 516]);
-    expect(profiler.getSnapshot(600).frameInterval.sampleCount).toBe(frameCountBefore);
+    expect(profiler.getSnapshot(600).rawActiveFrameInterval.sampleCount).toBe(frameCountBefore);
     expect(profiler.getSnapshot(600).cpuUpdate.sampleCount).toBe(cpuCountBefore);
 
     // Switch back to frame -> frame anchor reset means first frame produces NO cross-mode interval
     profiler.setGpuTimingMode('frame');
     profiler.beginMeasuredFrame(650);
     profiler.endMeasuredFrame(650, 1.0, 0.5);
-    expect(profiler.getSnapshot(650).frameInterval.sampleCount).toBe(frameCountBefore);
+    expect(profiler.getSnapshot(650).rawActiveFrameInterval.sampleCount).toBe(frameCountBefore);
     expect(frameEvents).toEqual([500, 516, 650]);
 
     // Second frame after return DOES record normal 16ms interval (666 - 650)
     profiler.beginMeasuredFrame(666);
     profiler.endMeasuredFrame(666, 1.0, 0.5);
-    expect(profiler.getSnapshot(666).frameInterval.sampleCount).toBe(frameCountBefore + 1);
-    expect(profiler.getSnapshot(666).frameInterval.avg).toBeCloseTo(16, 1);
+    expect(profiler.getSnapshot(666).rawActiveFrameInterval.sampleCount).toBe(frameCountBefore + 1);
+    expect(profiler.getSnapshot(666).rawActiveFrameInterval.avg).toBeCloseTo(16, 1);
+  });
+
+  it('tracks successful-frame timestamp anchor across aborted attempts, enforces 7 disjoint counters, and fans out addSampleObserver', () => {
+    const mock = createMockWebGL2Renderer({ hasExtension: false });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+    const seenA: Array<{ raw: number | null; bounded: number | null; reason: string | null }> = [];
+    const seenB: number[] = [];
+    const unsubA = profiler.addSampleObserver({
+      onFrameSample: (ev) => seenA.push({ raw: ev.rawFrameIntervalMs, bounded: ev.boundedFrameIntervalMs, reason: ev.activeRenderExclusionReason }),
+    });
+    const unsubB = profiler.addSampleObserver({ onFrameSample: (ev) => seenB.push(ev.nowMs) });
+
+    // Frame 1 succeeds at t=1000 (anchor = 1000)
+    profiler.beginMeasuredFrame(1000);
+    profiler.endMeasuredFrame(1000, 1, 1);
+
+    // Aborted frame at t=1016 must NOT overwrite successful anchor (1000)
+    profiler.beginMeasuredFrame(1016);
+    profiler.abortMeasuredFrame('scheduler_paused');
+
+    // Frame 2 succeeds at t=1510: 1510 - 1000 = 510ms (>500 => allLongStallCount=1), whereas 1510 - 1016 = 494ms would NOT!
+    profiler.beginMeasuredFrame(1510);
+    profiler.endMeasuredFrame(1510, 1, 1);
+
+    // Hidden period spanning 690ms (2200 - 1510 > 500ms) increments hiddenIntervalCount & allLongStallCount without adding active stall
+    profiler.notifyHiddenPeriod();
+    profiler.beginMeasuredFrame(2200);
+    profiler.endMeasuredFrame(2200, 1, 1);
+    profiler.beginMeasuredFrame(2216);
+    profiler.endMeasuredFrame(2216, 1, 1);
+
+    // Intentional JS throttling across pacer boundary increments throttledIntervalCount
+    profiler.notifyPacerThrottled();
+    profiler.beginMeasuredFrame(2249, { crossedJsThrottling: true });
+    profiler.endMeasuredFrame(2249, 1, 1);
+
+    // Long active stall (700ms) -> activeLongStallCount + allLongStallCount
+    profiler.beginMeasuredFrame(2949);
+    profiler.endMeasuredFrame(2949, 1, 1);
+
+    unsubA();
+    profiler.beginMeasuredFrame(2965);
+    profiler.endMeasuredFrame(2965, 1, 1);
+    expect(seenB).toHaveLength(7);
+    expect(seenA).toHaveLength(6);
+    unsubB();
+
+    const snap = profiler.getSnapshot(2965);
+    expect(snap.droppedIntervalCount).toBe(1);
+    expect(snap.hiddenIntervalCount).toBe(1);
+    expect(snap.throttledIntervalCount).toBe(1);
+    expect(snap.rawFrameIntervalCount).toBe(3);
+    expect(snap.activeLongStallCount).toBe(1);
+    expect(snap.allLongStallCount).toBe(3); // 510ms dropped + 690ms hidden + 700ms active
+    expect(
+      snap.hiddenIntervalCount + snap.droppedIntervalCount + snap.throttledIntervalCount + snap.rawFrameIntervalCount
+    ).toBe(snap.allRawIntervalCount);
+    expect(seenA[1]).toEqual({ raw: null, bounded: null, reason: 'scheduler_paused' });
+    expect(seenA[2]).toEqual({ raw: null, bounded: null, reason: 'page_hidden' });
+    expect(seenA[3]).toEqual({ raw: 16, bounded: 16, reason: null });
+    expect(seenA[4]).toEqual({ raw: null, bounded: null, reason: 'intentional_throttle' });
+    expect(seenA[5]).toEqual({ raw: 700, bounded: null, reason: null });
+
+    profiler.dispose();
   });
 });
 

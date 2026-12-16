@@ -55,7 +55,7 @@
         <div class="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] text-xs font-mono tabular-nums">
           <div class="flex items-center gap-1">
             <span class="text-[var(--arc-text-muted)]">FPS</span>
-            <span class="text-[var(--arc-text-primary)] font-semibold">{{ uiStore.profilerStats?.fps || 60 }}</span>
+            <span class="text-[var(--arc-text-primary)] font-semibold">{{ uiStore.profilerStats?.fps !== null && uiStore.profilerStats?.fps !== undefined ? Math.round(uiStore.profilerStats.fps) : '—' }}</span>
           </div>
           <span class="text-[var(--arc-hairline)]">·</span>
           <div class="flex items-center gap-1">

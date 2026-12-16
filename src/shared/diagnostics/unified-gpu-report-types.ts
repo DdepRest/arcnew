@@ -111,16 +111,26 @@ export interface UnifiedPresetBenchmarkResult {
   minFps: number | null;
   avgFrameTimeMs: number | null;
   p95FrameTimeMs: number | null;
+  p99FrameTimeMs: number | null;
   threeUpdateTimeMs: number | null;
   drawCalls: number | null;
   particleCount: number | null;
   sampleCount: number;
   renderedFrameDelta: number;
+  allRawIntervalCount?: number;
+  allLongStallCount?: number;
+  hiddenIntervalCount?: number;
+  droppedIntervalCount?: number;
+  throttledIntervalCount?: number;
+  rawFrameIntervalCount?: number;
+  activeLongStallCount?: number;
   cpuLoadPercent: number | null;
   gpuLoadPercent: number | null;
   effectiveRenderScale: number | null;
+  requestedMsaaSamples?: number | null;
   effectiveMsaaSamples: number | null;
   effectiveFxaaEnabled: boolean | null;
+  fxaaFallbackActive?: boolean;
   effectiveColorBufferPrecision: 'halfFloat' | 'unsignedByte' | null;
   liveAaState: UnifiedPostFxAaLiveState | null;
 }

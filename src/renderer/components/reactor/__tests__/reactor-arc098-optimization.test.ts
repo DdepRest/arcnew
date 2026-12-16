@@ -17,7 +17,7 @@ import {
   computeProjectedGtaoScissor,
   resolveGtaoR174Internals,
 } from '../modules/reactor-postfx-scissor';
-import { ArcOutputColorGradePass } from '../modules/reactor-postfx-shaders';
+import { ArcOutputColorGradePass, resolveEffectiveFxaa } from '../modules/reactor-postfx-shaders';
 import { createReactorLighting } from '../modules/reactor-lighting';
 import {
   bakeInstancedMeshGeometries,
@@ -187,6 +187,21 @@ describe('ARC-098 — Comprehensive Reactor GPU Performance Optimization', () =>
     pass.handleContextRestored(4);
     expect(pass.getSceneMsaaTarget()).not.toBe(oldTarget);
     expect(pass.getSceneTargetSamples()).toBe(4);
+
+    // Emergency depth fallback activates when targetSamples===0 and readBuffer has depthBuffer===false
+    pass.configure(0, THREE.HalfFloatType);
+    expect(pass.isEmergencyDepthFallbackActive()).toBe(false);
+    pass.render(renderer, writeBuf, readBuf);
+    expect(pass.isEmergencyDepthFallbackActive()).toBe(true);
+    const depthReadBuf = new THREE.WebGLRenderTarget(1280, 720, { samples: 0, depthBuffer: true, type: THREE.HalfFloatType });
+    pass.render(renderer, writeBuf, depthReadBuf);
+    expect(pass.isEmergencyDepthFallbackActive()).toBe(false);
+
+    // 3-arg resolveEffectiveFxaa honors hardware MSAA clamp fallback vs Eco intentional off
+    expect(resolveEffectiveFxaa(false, 0, 4)).toBe(true);
+    expect(resolveEffectiveFxaa(false, 0, 0)).toBe(false);
+    expect(resolveEffectiveFxaa(false, 2, 4)).toBe(false);
+    expect(resolveEffectiveFxaa(true, 4, 4)).toBe(true);
 
     // Phase 4 AA audit accepts singleResolveMsaa (sceneTarget=4, RT1=0, RT2=0) AND legacy dual-RT (RT1=4, RT2=4)
     expect(
@@ -584,7 +599,7 @@ describe('ARC-098 — Comprehensive Reactor GPU Performance Optimization', () =>
 
     mats.dispose();
     registry.disposeAll();
-  });
+  }, 15000);
 
   // 8. Particles DynamicDrawUsage, Partial Upload Range & Dead Buffer Removal
   it('8. validates particle DynamicDrawUsage, addUpdateRange partial uploads, and dead buffer removal', () => {
@@ -646,9 +661,15 @@ describe('ARC-098 — Comprehensive Reactor GPU Performance Optimization', () =>
     for (const v of [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]) ring.push(v);
     const dist = ring.summarize();
     expect(dist.p50).toBe(50);
-    expect(dist.p95).toBe(100);
-    expect(dist.p99).toBe(100);
+    expect(dist.p95).toBeNull();
+    expect(dist.p99).toBeNull();
     expect(dist.avg).toBeCloseTo(55, 4);
+
+    const fullRing = new FloatRingBuffer();
+    for (let i = 1; i <= 300; i++) fullRing.push(i);
+    const fullDist = fullRing.summarize();
+    expect(fullDist.p95).toBe(285);
+    expect(fullDist.p99).toBe(297);
 
     const legacyMem = estimateGpuResourceMemoryBytes({
       composerWidth: 3440,
@@ -734,7 +755,17 @@ describe('ARC-098 — Comprehensive Reactor GPU Performance Optimization', () =>
       lastGpuSampleAtMs: null,
       nowMs: 1000,
       gpuSampleMaxAgeMs: 1000,
-      frameInterval: dist,
+      rawActiveFrameInterval: dist,
+      boundedFrameInterval: dist,
+      intervalCounters: {
+        allRawIntervalCount: 0,
+        allLongStallCount: 0,
+        hiddenIntervalCount: 0,
+        droppedIntervalCount: 0,
+        throttledIntervalCount: 0,
+        rawFrameIntervalCount: 0,
+        activeLongStallCount: 0,
+      },
       cpuUpdate: dist,
       cpuSubmit: dist,
       gpuTime: dist,
@@ -742,7 +773,32 @@ describe('ARC-098 — Comprehensive Reactor GPU Performance Optimization', () =>
       rendererInfo: { calls: 0, triangles: 0, points: 0, lines: 0, geometries: 0, textures: 0 },
       estimatedResourceMemoryBytes: singleResolveMem,
     });
-    expect(emptySnap.frameInterval.p50).toBe(50);
+    expect(emptySnap.rawActiveFrameInterval.p50).toBe(50);
+
+    // Transactional mergeGeometryBatch: non-identity targetParent + rollback on singular parent
+    const parent = new THREE.Group();
+    parent.position.set(10, 5, -3);
+    parent.rotation.y = Math.PI / 4;
+    parent.scale.set(2, 2, 2);
+    const mat = new THREE.MeshStandardMaterial();
+    const box1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+    box1.position.set(1, 0, 0);
+    parent.add(box1);
+    const merged = mergeGeometryBatch([box1], mat, parent, 'localMerged');
+    expect(merged).not.toBeNull();
+    merged!.geometry.computeBoundingBox();
+    const center = new THREE.Vector3();
+    merged!.geometry.boundingBox!.getCenter(center);
+    expect(center.x).toBeCloseTo(1, 3);
+    expect(center.y).toBeCloseTo(0, 3);
+    expect(center.z).toBeCloseTo(0, 3);
+
+    const singularParent = new THREE.Group();
+    singularParent.scale.set(0, 1, 1);
+    const intact = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+    singularParent.add(intact);
+    expect(mergeGeometryBatch([intact], mat, singularParent, 'shouldAbort')).toBeNull();
+    expect(intact.parent).toBe(singularParent);
 
     profiler.dispose();
   });

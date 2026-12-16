@@ -48,16 +48,16 @@
           class="h-6 flex items-center gap-2 px-2.5 rounded-full border transition-all duration-300 select-none shrink-0 font-mono text-xs bg-[var(--arc-block)]" 
           :class="isSystemActive ? 'border-[var(--arc-border-focus,var(--arc-hairline))] text-[var(--arc-text-primary)]' : 'border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)]'"
           :style="{ backgroundImage: 'var(--arc-sheen)' }"
-          :title="`CPU: ${Math.round(systemStore.metrics.cpuLoad)} % | RAM: ${ramUsedGb}/${ramTotalGb} GB (${Math.round(systemStore.metrics.memoryUsage)} %)`"
+          :title="hardwareMetricsTitle"
         >
           <div class="flex items-center gap-1">
             <Cpu class="w-3 h-3 transition-colors duration-300 shrink-0" :class="isSystemActive ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)]'" />
-            <span class="font-medium tracking-wider tabular-nums">CPU {{ Math.round(systemStore.metrics.cpuLoad) }} %</span>
+            <span class="font-medium tracking-wider tabular-nums">CPU {{ cpuLoadText }}</span>
           </div>
           <span class="text-[var(--arc-text-muted)]">·</span>
           <div class="flex items-center gap-1">
             <Zap class="w-3 h-3 transition-colors duration-300 shrink-0" :class="isSystemActive ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)]'" />
-            <span class="font-medium tracking-wider tabular-nums">RAM {{ Math.round(systemStore.metrics.memoryUsage) }} %</span>
+            <span class="font-medium tracking-wider tabular-nums">RAM {{ ramUsageText }}</span>
           </div>
         </div>
 
@@ -289,7 +289,7 @@ const showTitleBarHardwareMetrics = computed(() => {
 });
 
 const isSystemActive = computed(() => {
-  return voiceState.value !== 'IDLE' || systemStore.metrics.cpuLoad > 40;
+  return voiceState.value !== 'IDLE' || (systemStore.metrics.cpuLoad ?? 0) > 40;
 });
 
 const isCleanCenterActive = computed(() => {
@@ -333,19 +333,29 @@ const themeColor = computed(() => {
   return '#' + hexNum.toString(16).padStart(6, '0');
 });
 
-const ramUsedGb = computed(() => {
-  if (systemStore.metrics?.memoryUsedMb) {
-    return (systemStore.metrics.memoryUsedMb / 1024).toFixed(1);
-  }
-  return ((systemStore.metrics?.memoryUsage || 0) * 0.08).toFixed(1);
-});
-
-const ramTotalGb = computed(() => {
-  if (systemStore.metrics?.memoryTotalMb) {
-    return (systemStore.metrics.memoryTotalMb / 1024).toFixed(1);
-  }
-  return '8.0';
-});
+const cpuLoadText = computed(() =>
+  typeof systemStore.metrics?.cpuLoad === 'number' && Number.isFinite(systemStore.metrics.cpuLoad)
+    ? `${Math.round(systemStore.metrics.cpuLoad)} %`
+    : '—'
+);
+const ramUsageText = computed(() =>
+  typeof systemStore.metrics?.memoryUsage === 'number' && Number.isFinite(systemStore.metrics.memoryUsage)
+    ? `${Math.round(systemStore.metrics.memoryUsage)} %`
+    : '—'
+);
+const ramUsedGb = computed(() =>
+  typeof systemStore.metrics?.memoryUsedMb === 'number' && systemStore.metrics.memoryUsedMb > 0
+    ? (systemStore.metrics.memoryUsedMb / 1024).toFixed(1)
+    : '—'
+);
+const ramTotalGb = computed(() =>
+  typeof systemStore.metrics?.memoryTotalMb === 'number' && systemStore.metrics.memoryTotalMb > 0
+    ? (systemStore.metrics.memoryTotalMb / 1024).toFixed(1)
+    : '—'
+);
+const hardwareMetricsTitle = computed(
+  () => `CPU: ${cpuLoadText.value} | RAM: ${ramUsedGb.value}/${ramTotalGb.value} GB (${ramUsageText.value})`
+);
 
 const minimize = () => { (window.api as any)?.windowMinimize?.(); };
 const maximize = () => { (window.api as any)?.windowMaximize?.(); };

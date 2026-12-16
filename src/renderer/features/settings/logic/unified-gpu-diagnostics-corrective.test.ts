@@ -725,6 +725,7 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       getInfo: () => ({ calls: 30, triangles: 12000, points: 200, lines: 0, frame: 50, geometries: 15, textures: 12 }),
     });
 
+    const suiteISampleListeners = new Set<(ev: any) => void>();
     const unregPort = registerReactorValidationCapturePort({
       acquireValidationRenderGate: acquireGateSpy,
       isValidationRenderGateActive: () => gateCount > 0,
@@ -808,11 +809,22 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
         return isolationActive;
       },
       isLazyIsolationHelperAllocated: () => false,
+      subscribeDiagnosticFrameSamples: (listener) => {
+        suiteISampleListeners.add(listener);
+        return () => { suiteISampleListeners.delete(listener); };
+      },
     });
 
     const framePump = setInterval(() => {
       recordReactorCompletedFrame();
       recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 2.0, drawCalls: 30, particleCount: 500 });
+      const ev = {
+        nowMs: performance.now(), rawFrameIntervalMs: 16.5, boundedFrameIntervalMs: 16.5,
+        isRenderSampleValid: true, activeRenderExclusionReason: null,
+        cpuUpdateMs: 1.5, cpuSubmitMs: 0.5, gpuTimeMs: null, drawCalls: 30, particleCount: 500,
+        cpuLoadPercent: null, gpuLoadPercent: null,
+      };
+      for (const l of suiteISampleListeners) l(ev);
     }, 4);
 
     try {
@@ -958,6 +970,7 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       getInfo: () => ({ calls: 30, triangles: 12000, points: 200, lines: 0, frame: 50, geometries: 15, textures: 12 }),
     });
 
+    const suiteJSampleListeners = new Set<(ev: any) => void>();
     const unregPort = registerReactorValidationCapturePort({
       acquireValidationRenderGate: () => {
         gateCount++;
@@ -1024,11 +1037,22 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       exitValidationSession: () => { isolationActive = false; return { ok: true, errors: [] }; },
       isValidationIsolationActive: () => isolationActive,
       isLazyIsolationHelperAllocated: () => false,
+      subscribeDiagnosticFrameSamples: (listener) => {
+        suiteJSampleListeners.add(listener);
+        return () => { suiteJSampleListeners.delete(listener); };
+      },
     });
 
     const framePump = setInterval(() => {
       recordReactorCompletedFrame();
       recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 2.0, drawCalls: 30, particleCount: 500 });
+      const ev = {
+        nowMs: performance.now(), rawFrameIntervalMs: 16.5, boundedFrameIntervalMs: 16.5,
+        isRenderSampleValid: true, activeRenderExclusionReason: null,
+        cpuUpdateMs: 1.5, cpuSubmitMs: 0.5, gpuTimeMs: null, drawCalls: 30, particleCount: 500,
+        cpuLoadPercent: null, gpuLoadPercent: null,
+      };
+      for (const l of suiteJSampleListeners) l(ev);
     }, 4);
 
     try {

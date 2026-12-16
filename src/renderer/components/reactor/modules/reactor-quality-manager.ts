@@ -82,18 +82,17 @@ export function createGraphicsQualityManager(params: {
   let prevPmrem: GraphicsConfig['pmremQuality'] | null = null;
   let prevTexKey = '';
 
-  const getSanitizedSource = (): GraphicsConfig => {
-    const rawSource =
-      transientDiagnosticConfig !== null
-        ? cloneGraphicsConfig(transientDiagnosticConfig)
-        : benchmarkBaseConfig !== null
-          ? cloneGraphicsConfig(benchmarkBaseConfig)
-          : showcaseOverrideActive
-            ? cloneGraphicsConfig(SHOWCASE_CONFIG_OVERRIDE)
-            : baseConfig;
-    return sanitizeConfigForCapabilities(rawSource, capabilities);
-  };
-
+  const getRawSource = (): GraphicsConfig =>
+    transientDiagnosticConfig !== null
+      ? transientDiagnosticConfig
+      : benchmarkBaseConfig !== null
+        ? benchmarkBaseConfig
+        : showcaseOverrideActive
+          ? SHOWCASE_CONFIG_OVERRIDE
+          : baseConfig;
+  const getRequestedMsaaSamples = (): number => getRawSource().msaaSamples;
+  const getSanitizedSource = (): GraphicsConfig =>
+    sanitizeConfigForCapabilities(cloneGraphicsConfig(getRawSource()), capabilities);
   const computeEffectiveConfig = (): GraphicsConfig => {
     const safe = getSanitizedSource();
     if (transientDiagnosticConfig !== null) return safe;
@@ -132,7 +131,7 @@ export function createGraphicsQualityManager(params: {
       bloomResolutionScale: effectiveConfig.bloomResolutionScale,
       gtaoResolutionScale: adaptiveOverrides.gtaoResolutionScale ?? null,
     });
-    postfx.applyGraphicsConfig(effectiveConfig, capabilities);
+    postfx.applyGraphicsConfig(effectiveConfig, capabilities, { requestedMsaaSamples: getRequestedMsaaSamples() });
   };
 
   const resetAdaptiveLadder = (warmupMs = 3000) => {
@@ -283,6 +282,12 @@ export function createGraphicsQualityManager(params: {
       return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
 
+    const fps = typeof sample.fps === 'number' && Number.isFinite(sample.fps) && sample.fps > 0 ? sample.fps : null;
+    if (fps === null) {
+      lowFpsStreak = 0; highFpsStreak = 0; headroomStreak = 0;
+      return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
+    }
+
     const hasSplitTelemetry =
       sample.cpuUpdateMs !== undefined ||
       sample.cpuSubmitMs !== undefined ||
@@ -292,16 +297,16 @@ export function createGraphicsQualityManager(params: {
     const classification = hasSplitTelemetry
       ? classifyBottleneck({
           targetFps: sample.expectedTargetFps,
-          achievedAppFps: sample.fps,
-          frameIntervalP95Ms: sample.frameIntervalP95Ms ?? (sample.fps > 0.1 ? 1000 / sample.fps : 16.67),
-          cpuUpdateMs: sample.cpuUpdateMs ?? 0,
-          cpuSubmitMs: sample.cpuSubmitMs ?? 0,
+          achievedAppFps: fps,
+          frameIntervalP95Ms: sample.frameIntervalP95Ms ?? null,
+          cpuUpdateMs: sample.cpuUpdateMs ?? null,
+          cpuSubmitMs: sample.cpuSubmitMs ?? null,
           gpuTimeMs: sample.gpuTimeMs ?? null,
           gpuSampleValid: Boolean(sample.gpuSampleValid),
           gpuSampleAgeMs: sample.gpuSampleAgeMs ?? null,
           gpuTimerSupported: Boolean(sample.gpuTimerSupported),
         })
-      : buildLegacyBottleneckFallback(sample.expectedTargetFps, sample.fps, sample.threeUpdateTimeMs);
+      : buildLegacyBottleneckFallback(sample.expectedTargetFps, fps, sample.threeUpdateTimeMs);
     lastBottleneck = classification.kind;
     lastBottleneckConfidence = classification.confidence;
 
@@ -320,8 +325,8 @@ export function createGraphicsQualityManager(params: {
       }
     }
 
-    const fpsRatio = sample.expectedTargetFps > 0 ? sample.fps / sample.expectedTargetFps : 1;
-    if (fpsRatio < 0.68 || sample.fps < 40) {
+    const fpsRatio = sample.expectedTargetFps > 0 ? fps / sample.expectedTargetFps : 1;
+    if (fpsRatio < 0.68 || fps < 40) {
       lowFpsStreak += 2;
       highFpsStreak = 0;
     } else if (classification.overBudget || fpsRatio < 0.87) {
@@ -344,7 +349,7 @@ export function createGraphicsQualityManager(params: {
       highFpsStreak = 0;
       cooldownUntilMs = sample.nowMs + 2500;
       const tag = lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO';
-      activeReason = `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(sample.fps)} FPS)`;
+      activeReason = `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(fps)} FPS)`;
       adaptiveOverrides = buildBottleneckAwareOverrides(currentStep, lastBottleneck, getSanitizedSource(), capabilities);
       applyAllSubsystems();
       return { changed: true, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
@@ -377,6 +382,7 @@ export function createGraphicsQualityManager(params: {
     getAdaptiveOverrides: () => ({ ...adaptiveOverrides }),
     getEffectiveConfig: () => cloneGraphicsConfig(effectiveConfig),
     getEffectiveConfigRef: () => effectiveConfig,
+    getRequestedMsaaSamples,
     getConfigVersion: () => configVersion,
     getEffectiveRenderScale: () => effectiveConfig.renderScale,
     getDegradationStep: () => currentStep,

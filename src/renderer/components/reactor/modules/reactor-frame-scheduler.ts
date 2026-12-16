@@ -277,12 +277,28 @@ export function resolveReactorSchedule(input: ScheduleResolutionInput): ReactorS
   };
 }
 
+export function isJsPacerActivelyThrottling(
+  schedule: ReactorScheduleDecision,
+  pacerDecision?: { skippedByPacer?: boolean }
+): boolean {
+  if (schedule.paused) return false;
+  if (pacerDecision?.skippedByPacer) return true;
+  return (
+    !schedule.bypassPacerForVsync &&
+    schedule.schedulerTargetFps !== null &&
+    schedule.schedulerTargetFps > 0
+  );
+}
+
+export interface FramePacerDecision {
+  shouldRender: boolean;
+  deltaSec: number;
+  nextTimerDelayMs: number;
+  skippedByPacer: boolean;
+}
+
 export interface FramePacer {
-  shouldRenderFrame: (nowMs: number, schedule: ReactorScheduleDecision) => {
-    shouldRender: boolean;
-    deltaSec: number;
-    nextTimerDelayMs: number;
-  };
+  shouldRenderFrame: (nowMs: number, schedule: ReactorScheduleDecision) => FramePacerDecision;
   reset: (nowMs?: number) => void;
 }
 
@@ -304,11 +320,11 @@ export function createFramePacer(): FramePacer {
   const shouldRenderFrame = (
     nowMs: number,
     schedule: ReactorScheduleDecision
-  ): { shouldRender: boolean; deltaSec: number; nextTimerDelayMs: number } => {
+  ): FramePacerDecision => {
     if (schedule.paused) {
       lastCallbackMs = null;
       accumulatorMs = 0;
-      return { shouldRender: false, deltaSec: 0, nextTimerDelayMs: 0 };
+      return { shouldRender: false, deltaSec: 0, nextTimerDelayMs: 0, skippedByPacer: false };
     }
 
     if (lastCallbackMs === null || lastRenderedMs === null) {
@@ -316,7 +332,7 @@ export function createFramePacer(): FramePacer {
       lastRenderedMs = nowMs;
       accumulatorMs = 0;
       const targetMs = schedule.schedulerTargetFps ? 1000 / schedule.schedulerTargetFps : 0;
-      return { shouldRender: true, deltaSec: 1 / 60, nextTimerDelayMs: targetMs };
+      return { shouldRender: true, deltaSec: 1 / 60, nextTimerDelayMs: targetMs, skippedByPacer: false };
     }
 
     const callbackDtMs = Math.max(0, nowMs - lastCallbackMs);
@@ -326,7 +342,7 @@ export function createFramePacer(): FramePacer {
       accumulatorMs = 0;
       const rawDeltaSec = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderedMs) / 1000));
       lastRenderedMs = nowMs;
-      return { shouldRender: true, deltaSec: rawDeltaSec, nextTimerDelayMs: 0 };
+      return { shouldRender: true, deltaSec: rawDeltaSec, nextTimerDelayMs: 0, skippedByPacer: false };
     }
 
     const targetIntervalMs = 1000 / schedule.schedulerTargetFps;
@@ -338,13 +354,14 @@ export function createFramePacer(): FramePacer {
         shouldRender: true,
         deltaSec: Math.min(0.1, targetIntervalMs / 1000),
         nextTimerDelayMs: targetIntervalMs,
+        skippedByPacer: false,
       };
     }
 
     accumulatorMs += callbackDtMs;
     if (accumulatorMs + 1e-6 < targetIntervalMs) {
       const remaining = Math.max(1, targetIntervalMs - accumulatorMs);
-      return { shouldRender: false, deltaSec: 0, nextTimerDelayMs: remaining };
+      return { shouldRender: false, deltaSec: 0, nextTimerDelayMs: remaining, skippedByPacer: true };
     }
 
     // Carry exact fractional phase error in [0, targetIntervalMs); drop phase debt on multi-frame stalls.
@@ -353,7 +370,7 @@ export function createFramePacer(): FramePacer {
     const renderDtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastRenderedMs) / 1000));
     lastRenderedMs = nowMs;
     const nextTimerDelayMs = Math.max(1, targetIntervalMs - accumulatorMs);
-    return { shouldRender: true, deltaSec: renderDtSec, nextTimerDelayMs };
+    return { shouldRender: true, deltaSec: renderDtSec, nextTimerDelayMs, skippedByPacer: false };
   };
 
   return { shouldRenderFrame, reset };

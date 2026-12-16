@@ -2,7 +2,21 @@ import type { ActiveLightCounts, ShadowMapTelemetry } from './reactor-lighting';
 
 export type GpuTimingMode = 'frame' | 'pass_diagnostic';
 
-export interface TimingDistribution { avg: number; p50: number; p95: number; p99: number; sampleCount: number; }
+export type ActiveRenderExclusionReason =
+  | null
+  | 'first_frame_no_prev'
+  | 'non_positive_dt'
+  | 'page_hidden'
+  | 'scheduler_paused'
+  | 'intentional_throttle';
+
+export interface TimingDistribution {
+  avg: number | null;
+  p50: number | null;
+  p95: number | null;
+  p99: number | null;
+  sampleCount: number;
+}
 
 export interface ProfilerAntialiasingSummary {
   singleResolveMsaa: boolean;
@@ -37,8 +51,11 @@ export interface ProfilerRendererInfoSnapshot {
 
 export interface ProfilerFrameSampleEvent {
   nowMs: number;
-  gpuTimingMode: 'frame';
+  gpuTimingMode: GpuTimingMode;
+  rawFrameIntervalMs: number | null;
+  boundedFrameIntervalMs: number | null;
   frameIntervalMs: number | null;
+  activeRenderExclusionReason: ActiveRenderExclusionReason;
   cpuUpdateMs: number;
   cpuSubmitMs: number;
   rendererInfo: ProfilerRendererInfoSnapshot;
@@ -65,8 +82,16 @@ export interface RuntimeProfilerSnapshot {
   gpuSampleValid: boolean;
   gpuSampleAgeMs: number | null;
   lastGpuTimeMs: number | null;
-  achievedAppFps: number;
-  frameInterval: TimingDistribution;
+  achievedAppFps: number | null;
+  rawActiveFrameInterval: TimingDistribution;
+  boundedFrameInterval: TimingDistribution;
+  allRawIntervalCount: number;
+  allLongStallCount: number;
+  hiddenIntervalCount: number;
+  droppedIntervalCount: number;
+  throttledIntervalCount: number;
+  rawFrameIntervalCount: number;
+  activeLongStallCount: number;
   cpuUpdate: TimingDistribution;
   cpuSubmit: TimingDistribution;
   gpuTime: TimingDistribution;
@@ -87,7 +112,20 @@ export interface EstimateMemoryParams {
   pmremQuality: 'eco' | 'standard' | 'high'; texturesBytes: number;
 }
 
-const RING_CAPACITY = 120;
+export const RING_CAPACITY = 300;
+
+export function nearestRankPercentile(
+  sortedAsc: ArrayLike<number>,
+  p: number,
+  minSamples?: number
+): number | null {
+  const n = sortedAsc.length;
+  const required = minSamples ?? (p >= 0.985 ? 300 : p >= 0.945 ? 120 : 1);
+  if (n === 0 || n < required) return null;
+  const idx = Math.min(n - 1, Math.max(0, Math.ceil(n * p) - 1));
+  const val = sortedAsc[idx];
+  return Number.isFinite(val) ? val : null;
+}
 
 export class FloatRingBuffer {
   private readonly data = new Float64Array(RING_CAPACITY);
@@ -113,7 +151,7 @@ export class FloatRingBuffer {
 
   summarize(): TimingDistribution {
     const n = this.count;
-    if (n === 0) return { avg: 0, p50: 0, p95: 0, p99: 0, sampleCount: 0 };
+    if (n === 0) return { avg: null, p50: null, p95: null, p99: null, sampleCount: 0 };
     let sum = 0;
     for (let i = 0; i < n; i++) {
       const v = this.data[i];
@@ -122,10 +160,13 @@ export class FloatRingBuffer {
     }
     const view = this.scratch.subarray(0, n);
     view.sort();
-    const p50Idx = Math.min(n - 1, Math.max(0, Math.ceil(n * 0.5) - 1));
-    const p95Idx = Math.min(n - 1, Math.max(0, Math.ceil(n * 0.95) - 1));
-    const p99Idx = Math.min(n - 1, Math.max(0, Math.ceil(n * 0.99) - 1));
-    return { avg: sum / n, p50: view[p50Idx], p95: view[p95Idx], p99: view[p99Idx], sampleCount: n };
+    return {
+      avg: sum / n,
+      p50: nearestRankPercentile(view, 0.5, 1),
+      p95: nearestRankPercentile(view, 0.95, 120),
+      p99: nearestRankPercentile(view, 0.99, 300),
+      sampleCount: n,
+    };
   }
 }
 
@@ -202,7 +243,17 @@ export function buildRuntimeProfilerSnapshot(params: {
   lastGpuSampleAtMs: number | null;
   nowMs: number;
   gpuSampleMaxAgeMs: number;
-  frameInterval: TimingDistribution;
+  rawActiveFrameInterval: TimingDistribution;
+  boundedFrameInterval: TimingDistribution;
+  intervalCounters: {
+    allRawIntervalCount: number;
+    allLongStallCount: number;
+    hiddenIntervalCount: number;
+    droppedIntervalCount: number;
+    throttledIntervalCount: number;
+    rawFrameIntervalCount: number;
+    activeLongStallCount: number;
+  };
   cpuUpdate: TimingDistribution;
   cpuSubmit: TimingDistribution;
   gpuTime: TimingDistribution;
@@ -213,7 +264,8 @@ export function buildRuntimeProfilerSnapshot(params: {
   activeLightCounts?: ActiveLightCounts | null;
   antialiasingSummary?: ProfilerAntialiasingSummary | null;
 }): RuntimeProfilerSnapshot {
-  const achievedAppFps = params.frameInterval.avg > 0.1 ? 1000 / params.frameInterval.avg : 0;
+  const rawAvg = params.rawActiveFrameInterval.avg;
+  const achievedAppFps = rawAvg !== null && rawAvg > 0.1 ? 1000 / rawAvg : null;
   const sampleAge = params.lastGpuSampleAtMs !== null ? Math.max(0, params.nowMs - params.lastGpuSampleAtMs) : null;
   const isFreshValid =
     params.gpuTimingMode === 'frame' &&
@@ -229,10 +281,15 @@ export function buildRuntimeProfilerSnapshot(params: {
     gpuSampleAgeMs: sampleAge,
     lastGpuTimeMs: params.gpuTimingMode === 'frame' ? params.lastGpuTimeMs : null,
     achievedAppFps,
-    frameInterval: params.frameInterval,
+    rawActiveFrameInterval: params.rawActiveFrameInterval,
+    boundedFrameInterval: params.boundedFrameInterval,
+    ...params.intervalCounters,
     cpuUpdate: params.cpuUpdate,
     cpuSubmit: params.cpuSubmit,
-    gpuTime: params.gpuTimingMode === 'frame' ? params.gpuTime : { avg: 0, p50: 0, p95: 0, p99: 0, sampleCount: 0 },
+    gpuTime:
+      params.gpuTimingMode === 'frame'
+        ? params.gpuTime
+        : { avg: null, p50: null, p95: null, p99: null, sampleCount: 0 },
     diagnosticPassTimingsMs: { ...params.diagnosticPassTimingsMs },
     rendererInfo: { ...params.rendererInfo },
     estimatedResourceMemoryBytes: params.estimatedResourceMemoryBytes ? { ...params.estimatedResourceMemoryBytes } : null,
@@ -240,25 +297,6 @@ export function buildRuntimeProfilerSnapshot(params: {
     ...(params.activeLightCounts !== undefined ? { activeLightCounts: params.activeLightCounts } : {}),
     ...(params.antialiasingSummary !== undefined ? { antialiasingSummary: params.antialiasingSummary } : {}),
   };
-}
-
-export function emitDisjointQueryEvents(
-  affected: ReadonlyArray<{ mode: GpuTimingMode; label: string | null; issuedAtMs: number }>,
-  resolvedAtMs: number,
-  observer: RuntimeProfilerSampleObservers['onGpuQueryResolved'] | undefined
-): void {
-  if (!observer) return;
-  for (const item of affected) {
-    observer({
-      mode: item.mode,
-      passLabel: item.label,
-      issuedAtMs: item.issuedAtMs,
-      resolvedAtMs,
-      durationMs: null,
-      valid: false,
-      invalidReason: 'disjoint',
-    });
-  }
 }
 
 export function executeComposerPassDiagnostics(params: {
@@ -316,51 +354,5 @@ export function executeComposerPassDiagnostics(params: {
   }
 
   return selection.nextCursor;
-}
-
-export function dispatchResolvedGpuQuery(params: {
-  head: { mode: GpuTimingMode; label: string | null; issuedAtMs: number };
-  ns: number;
-  resolvedAtMs: number;
-  currentMode: GpuTimingMode;
-  onValidPass: (label: string, ms: number) => void;
-  onValidFrame: (ms: number) => void;
-  observer: RuntimeProfilerSampleObservers['onGpuQueryResolved'] | undefined;
-}): void {
-  const { head, ns, resolvedAtMs, currentMode, onValidPass, onValidFrame, observer } = params;
-  if (!Number.isFinite(ns) || ns < 0) {
-    observer?.({
-      mode: head.mode,
-      passLabel: head.label,
-      issuedAtMs: head.issuedAtMs,
-      resolvedAtMs,
-      durationMs: null,
-      valid: false,
-      invalidReason: 'invalid_result',
-    });
-    return;
-  }
-  const ms = ns / 1_000_000;
-  if (head.mode === 'pass_diagnostic' && head.label !== null) {
-    if (currentMode === 'pass_diagnostic') onValidPass(head.label, ms);
-    observer?.({
-      mode: 'pass_diagnostic',
-      passLabel: head.label,
-      issuedAtMs: head.issuedAtMs,
-      resolvedAtMs,
-      durationMs: ms,
-      valid: true,
-    });
-  } else if (head.mode === 'frame') {
-    if (currentMode === 'frame') onValidFrame(ms);
-    observer?.({
-      mode: 'frame',
-      passLabel: null,
-      issuedAtMs: head.issuedAtMs,
-      resolvedAtMs,
-      durationMs: ms,
-      valid: true,
-    });
-  }
 }
 

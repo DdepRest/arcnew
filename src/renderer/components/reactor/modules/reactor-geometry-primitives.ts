@@ -5,9 +5,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 export function ensureUv2(geo: THREE.BufferGeometry | null | undefined): void {
   if (!geo) return;
   const uv = geo.getAttribute('uv');
-  if (uv && !geo.getAttribute('uv2')) {
-    geo.setAttribute('uv2', uv.clone());
-  }
+  if (uv && !geo.getAttribute('uv2')) geo.setAttribute('uv2', uv.clone());
 }
 
 /** Box-projected world-scale UVs for ExtrudeGeometry and custom solids. */
@@ -270,42 +268,23 @@ function normalizeBatchGeometry(raw: THREE.BufferGeometry): THREE.BufferGeometry
 
 function weldMergedGeometry(mergedGeo: THREE.BufferGeometry): THREE.BufferGeometry {
   try {
-    // mergeVertices hashes position + normal + uv + uv2, preserving hard bevel normals while welding duplicate vertices.
     const welded = BufferGeometryUtils.mergeVertices(mergedGeo, 1e-4);
-    if (welded && welded !== mergedGeo) {
-      mergedGeo.dispose();
-      ensureUv2(welded);
-      return welded;
-    }
-  } catch {
-    // Fall back safely to unwelded merged geometry if vertex welding fails.
-  }
+    if (welded && welded !== mergedGeo) { mergedGeo.dispose(); ensureUv2(welded); return welded; }
+  } catch { /* fallback to unwelded */ }
   ensureUv2(mergedGeo);
   return mergedGeo;
 }
 
-/**
- * Safely bakes an InstancedMesh into world-transformed BufferGeometries (one per instance),
- * composing `matrixWorld * instanceMatrix` without disposing the shared source geometry.
- */
-export function bakeInstancedMeshGeometries(
-  instancedMesh: THREE.InstancedMesh,
-  targetParent?: THREE.Object3D | null
-): THREE.BufferGeometry[] {
+/** Bakes an InstancedMesh into local BufferGeometries relative to targetParent without disposing source geometry. */
+export function bakeInstancedMeshGeometries(instancedMesh: THREE.InstancedMesh, targetParent?: THREE.Object3D | null): THREE.BufferGeometry[] {
   const count = instancedMesh.count;
   if (!instancedMesh.geometry || count <= 0) return [];
-
   instancedMesh.updateMatrixWorld(true);
   targetParent?.updateMatrixWorld(true);
-
-  const invParent = targetParent ? targetParent.matrixWorld.clone().invert() : null;
-  const baseMatrix = invParent
-    ? invParent.multiply(instancedMesh.matrixWorld)
-    : instancedMesh.matrixWorld.clone();
+  const baseMatrix = targetParent ? targetParent.matrixWorld.clone().invert().multiply(instancedMesh.matrixWorld) : instancedMesh.matrixWorld.clone();
   const instanceMat = new THREE.Matrix4();
   const combinedMat = new THREE.Matrix4();
   const baked: THREE.BufferGeometry[] = [];
-
   for (let i = 0; i < count; i++) {
     instancedMesh.getMatrixAt(i, instanceMat);
     combinedMat.multiplyMatrices(baseMatrix, instanceMat);
@@ -325,10 +304,7 @@ export function mergeBakedInstancedMeshes(
 ): THREE.Mesh | null {
   if (instancedMeshes.length === 0) return null;
   const bakedList: THREE.BufferGeometry[] = [];
-  for (const inst of instancedMeshes) {
-    const geos = bakeInstancedMeshGeometries(inst, targetParent);
-    for (let i = 0; i < geos.length; i++) bakedList.push(geos[i]);
-  }
+  for (const inst of instancedMeshes) for (const g of bakeInstancedMeshGeometries(inst, targetParent)) bakedList.push(g);
   if (bakedList.length === 0) return null;
   const allIndexed = bakedList.every((g) => Boolean(g.index));
   const normalized = bakedList.map((g) => {
@@ -336,57 +312,62 @@ export function mergeBakedInstancedMeshes(
     return g;
   });
   const mergedRaw = BufferGeometryUtils.mergeGeometries(normalized, false);
-  for (let i = 0; i < normalized.length; i++) normalized[i].dispose();
-
+  for (const g of normalized) g.dispose();
   const disposedOriginals = new Set<THREE.BufferGeometry>();
   for (const inst of instancedMeshes) {
     inst.parent?.remove(inst);
-    if (inst.geometry && !disposedOriginals.has(inst.geometry)) {
-      disposedOriginals.add(inst.geometry);
-      inst.geometry.dispose();
-    }
+    if (inst.geometry && !disposedOriginals.has(inst.geometry)) { disposedOriginals.add(inst.geometry); inst.geometry.dispose(); }
     inst.dispose?.();
   }
   if (!mergedRaw) return null;
   const mergedMesh = new THREE.Mesh(weldMergedGeometry(mergedRaw), material);
-  mergedMesh.name = name;
-  mergedMesh.updateMatrix();
-  mergedMesh.matrixAutoUpdate = false;
+  mergedMesh.name = name; mergedMesh.updateMatrix(); mergedMesh.matrixAutoUpdate = false;
   targetParent.add(mergedMesh);
   return mergedMesh;
 }
 
-/** Merges static meshes sharing one material into a single welded draw call, disposing intermediate geometries. */
-export function mergeGeometryBatch(
-  meshes: THREE.Mesh[],
-  material: THREE.Material,
-  targetParent: THREE.Object3D,
-  name: string
-): THREE.Mesh | null {
-  if (meshes.length === 0) return null;
-  const allIndexed = meshes.every((m) => Boolean(m.geometry.index));
-  const geos: THREE.BufferGeometry[] = [];
-  for (const mesh of meshes) {
-    const raw = !allIndexed && mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-    raw.applyMatrix4(mesh.matrixWorld);
-    geos.push(normalizeBatchGeometry(raw));
-  }
-  const mergedRaw = BufferGeometryUtils.mergeGeometries(geos, false);
-  for (let i = 0; i < geos.length; i++) geos[i].dispose();
+function isFiniteMatrix4(m: THREE.Matrix4): boolean {
+  for (let i = 0; i < 16; i++) if (!Number.isFinite(m.elements[i])) return false;
+  return true;
+}
 
-  const disposedOriginals = new Set<THREE.BufferGeometry>();
-  for (const mesh of meshes) {
-    mesh.parent?.remove(mesh);
-    if (mesh.geometry && !disposedOriginals.has(mesh.geometry)) {
-      disposedOriginals.add(mesh.geometry);
-      mesh.geometry.dispose();
+/** Merges static meshes sharing one material into a single welded draw call in targetParent local space, committing atomically. */
+export function mergeGeometryBatch(meshes: THREE.Mesh[], material: THREE.Material, targetParent: THREE.Object3D, name: string): THREE.Mesh | null {
+  if (meshes.length === 0) return null;
+  targetParent.updateMatrixWorld(true);
+  for (const mesh of meshes) mesh.updateMatrixWorld(true);
+  if (!isFiniteMatrix4(targetParent.matrixWorld) || Math.abs(targetParent.matrixWorld.determinant()) <= 1e-10) return null;
+  const invParentWorld = targetParent.matrixWorld.clone().invert();
+  if (!isFiniteMatrix4(invParentWorld)) return null;
+  const allIndexed = meshes.every((m) => Boolean(m.geometry?.index));
+  const geos: THREE.BufferGeometry[] = [];
+  const disposeTemps = () => { for (const g of geos) { try { g.dispose(); } catch {} } };
+  let mergedRaw: THREE.BufferGeometry | null = null;
+  try {
+    const localMat = new THREE.Matrix4();
+    for (const mesh of meshes) {
+      if (!mesh.geometry || !isFiniteMatrix4(mesh.matrixWorld)) { disposeTemps(); return null; }
+      localMat.multiplyMatrices(invParentWorld, mesh.matrixWorld);
+      if (!isFiniteMatrix4(localMat)) { disposeTemps(); return null; }
+      const raw = !allIndexed && mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      raw.applyMatrix4(localMat);
+      geos.push(normalizeBatchGeometry(raw));
     }
+    mergedRaw = BufferGeometryUtils.mergeGeometries(geos, false);
+    disposeTemps();
+    if (!mergedRaw) return null;
+    const mergedMesh = new THREE.Mesh(weldMergedGeometry(mergedRaw), material);
+    mergedMesh.name = name; mergedMesh.updateMatrix(); mergedMesh.matrixAutoUpdate = false;
+    targetParent.add(mergedMesh);
+    const disposed = new Set<THREE.BufferGeometry>();
+    for (const mesh of meshes) {
+      mesh.parent?.remove(mesh);
+      if (mesh.geometry && !disposed.has(mesh.geometry)) { disposed.add(mesh.geometry); mesh.geometry.dispose(); }
+    }
+    return mergedMesh;
+  } catch {
+    disposeTemps();
+    if (mergedRaw) { try { mergedRaw.dispose(); } catch {} }
+    return null;
   }
-  if (!mergedRaw) return null;
-  const mergedMesh = new THREE.Mesh(weldMergedGeometry(mergedRaw), material);
-  mergedMesh.name = name;
-  mergedMesh.updateMatrix();
-  mergedMesh.matrixAutoUpdate = false;
-  targetParent.add(mergedMesh);
-  return mergedMesh;
 }

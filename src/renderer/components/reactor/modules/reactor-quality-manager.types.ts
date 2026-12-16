@@ -12,8 +12,8 @@ import type { BottleneckClass } from './reactor-bottleneck-classifier';
 export type { IntentionalThrottleReason };
 
 export interface AdaptiveFrameSampleInput {
-  fps: number;
-  threeUpdateTimeMs: number;
+  fps: number | null;
+  threeUpdateTimeMs: number | null;
   nowMs: number;
   autoAdjustGraphics: boolean;
   isDiagnosticActive: boolean;
@@ -21,13 +21,13 @@ export interface AdaptiveFrameSampleInput {
   isEcoIdleThrottled: boolean;
   expectedTargetFps: number;
   intentionalThrottleReason: IntentionalThrottleReason;
-  cpuUpdateMs?: number;
-  cpuSubmitMs?: number;
+  cpuUpdateMs?: number | null;
+  cpuSubmitMs?: number | null;
   gpuTimeMs?: number | null;
   gpuSampleValid?: boolean;
   gpuSampleAgeMs?: number | null;
   gpuTimerSupported?: boolean;
-  frameIntervalP95Ms?: number;
+  frameIntervalP95Ms?: number | null;
   gpuTimingMode?: GpuTimingMode;
 }
 
@@ -86,6 +86,7 @@ export interface GraphicsQualityManager {
   getAdaptiveOverrides: () => AdaptiveRuntimeOverrides;
   getEffectiveConfig: () => GraphicsConfig;
   getEffectiveConfigRef: () => Readonly<GraphicsConfig>;
+  getRequestedMsaaSamples?: () => number;
   getConfigVersion: () => number;
   getEffectiveRenderScale: () => number;
   getDegradationStep: () => number;

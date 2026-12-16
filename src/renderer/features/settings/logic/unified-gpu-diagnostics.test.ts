@@ -268,6 +268,8 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
       expect(prepared.html).toContain(escapeHtml(UNIFIED_GPU_REPORT_TITLE));
       expect(prepared.html).toContain('Content-Security-Policy');
       expect(prepared.html).toContain(VALID_1X1_PNG_DATA_URI);
+      expect(prepared.html).toContain('P95 / P99');
+      expect(prepared.html).toContain('N/A');
     }
   });
 
@@ -298,6 +300,7 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
       hasNormalMap: true, hasRoughnessMap: true, roughnessColorSpace: 'Linear', hasAoMap: true,
     }));
 
+    const portSampleListeners = new Set<(ev: any) => void>();
     const portToken = registerReactorValidationCapturePort({
       acquireValidationRenderGate: () => { gateCount++; return () => { gateCount = Math.max(0, gateCount - 1); }; },
       isValidationRenderGateActive: () => gateCount > 0,
@@ -353,11 +356,22 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
       exitValidationSession: () => { isolationActive = false; return { ok: true, errors: [] }; },
       isValidationIsolationActive: () => isolationActive,
       isLazyIsolationHelperAllocated: () => false,
+      subscribeDiagnosticFrameSamples: (listener) => {
+        portSampleListeners.add(listener);
+        return () => { portSampleListeners.delete(listener); };
+      },
     });
 
     const framePump = setInterval(() => {
       recordReactorCompletedFrame();
       recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 2.0, drawCalls: 42, particleCount: 800 });
+      const ev = {
+        nowMs: performance.now(), rawFrameIntervalMs: 16.5, boundedFrameIntervalMs: 16.5,
+        isRenderSampleValid: true, activeRenderExclusionReason: null,
+        cpuUpdateMs: 1.5, cpuSubmitMs: 0.5, gpuTimeMs: null, drawCalls: 42, particleCount: 800,
+        cpuLoadPercent: null, gpuLoadPercent: null,
+      };
+      for (const l of portSampleListeners) l(ev);
     }, 5);
 
     try {

@@ -51,10 +51,10 @@ export interface AdaptiveRuntimeState {
     | 'high_compute_load' | 'game_mode' | 'eco_idle' | 'background_policy' | 'user_target_fps_sub60';
   gpuTimeMs?: number | null;
   gpuSampleValid?: boolean;
-  cpuUpdateMs?: number;
-  cpuSubmitMs?: number;
-  frameIntervalP95Ms?: number;
-  frameIntervalP99Ms?: number;
+  cpuUpdateMs?: number | null;
+  cpuSubmitMs?: number | null;
+  frameIntervalP95Ms?: number | null;
+  frameIntervalP99Ms?: number | null;
   estimatedResourceMemoryBytes?: number | null;
 }
 
@@ -147,10 +147,10 @@ export function createSettingsGraphicsSlice(triggerSyncToast: TriggerSyncToastFn
     intentionalThrottleReason: 'none',
     gpuTimeMs: null,
     gpuSampleValid: false,
-    cpuUpdateMs: 0,
-    cpuSubmitMs: 0,
-    frameIntervalP95Ms: 0,
-    frameIntervalP99Ms: 0,
+    cpuUpdateMs: null,
+    cpuSubmitMs: null,
+    frameIntervalP95Ms: null,
+    frameIntervalP99Ms: null,
     estimatedResourceMemoryBytes: null,
   });
 

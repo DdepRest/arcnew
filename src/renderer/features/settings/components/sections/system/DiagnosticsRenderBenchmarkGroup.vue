@@ -44,8 +44,15 @@ function tabBtnClass(active: boolean) {
     : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent';
 }
 
-function formatDelta(val: number, unit: 'fps' | 'ms'): string {
+function formatDelta(val: number | null | undefined, unit: 'fps' | 'ms'): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   return `${val > 0 ? '+' : ''}${val} ${unit}`;
+}
+
+function fmtScalar(val: number | null | undefined, suffix = '', digits?: number): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const text = digits !== undefined ? val.toFixed(digits) : String(val);
+  return suffix ? `${text} ${suffix}` : text;
 }
 
 function handleCopyDiagJson() {
@@ -63,7 +70,7 @@ function handleCopyDiagJson() {
     indexLabel="01"
     title="Бенчмарк графики и изоляция узлов рендера"
     description="Автоподбор оптимального пресета и диагностика вклада 2D-canvas, освещения и частиц"
-    :badgeText="isDiagLocked ? 'Выполняется замер' : `Рекомендовано: ${report.presets[report.recommendedPreset]?.labelRu || store.graphicsPreset}`"
+    :badgeText="isDiagLocked ? 'Выполняется замер' : report.recommendedPreset ? `Рекомендовано: ${report.presets[report.recommendedPreset]?.labelRu || store.graphicsPreset}` : 'Замеры не выполнялись'"
   >
     <SettingsBlock
       title="Диагностика рендера: Профили графики и Узлы сцены"
@@ -133,11 +140,11 @@ function handleCopyDiagJson() {
                   <span v-if="report.recommendedPreset === pId" class="px-1.5 py-0.5 rounded-[5px] text-xs font-mono bg-[var(--arc-block)] text-[var(--status-ok)] border border-[var(--arc-hairline)]">ОПТИМУМ GPU</span>
                 </td>
                 <td class="py-2 px-3 font-sans text-xs text-[var(--arc-text-secondary)]">{{ report.presets[pId].configSummary }}</td>
-                <td class="py-2 px-3 text-right font-semibold" :class="report.presets[pId].avgFps >= 45 ? 'text-[var(--status-ok)]' : report.presets[pId].avgFps >= 28 ? 'text-[var(--arc-text-primary)]' : 'text-[var(--status-warn)]'">{{ report.presets[pId].avgFps }} fps</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ report.presets[pId].minFps }} fps</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ report.presets[pId].frameTimeMs.toFixed(1) }} ms</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ report.presets[pId].threeUpdateTimeMs.toFixed(1) }} ms</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-primary)]">{{ report.presets[pId].particleCount }}</td>
+                <td class="py-2 px-3 text-right font-semibold" :class="report.presets[pId].avgFps === null ? 'text-[var(--arc-text-muted)]' : report.presets[pId].avgFps >= 45 ? 'text-[var(--status-ok)]' : report.presets[pId].avgFps >= 28 ? 'text-[var(--arc-text-primary)]' : 'text-[var(--status-warn)]'">{{ fmtScalar(report.presets[pId].avgFps, 'fps') }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.presets[pId].minFps, 'fps') }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.presets[pId].frameTimeMs, 'ms', 1) }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.presets[pId].threeUpdateTimeMs, 'ms', 1) }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-primary)]">{{ fmtScalar(report.presets[pId].particleCount) }}</td>
               </tr>
             </tbody>
           </table>
@@ -160,16 +167,16 @@ function handleCopyDiagJson() {
               <tr v-for="st in ([1, 2, 3, 4] as const)" :key="st" class="transition-colors" :class="activeStage === st ? 'bg-[var(--arc-selected)]' : 'hover:bg-[var(--arc-hover)]'">
                 <td class="py-2 px-3 font-semibold text-[var(--arc-text-primary)]">{{ report.stages[st].name }}</td>
                 <td class="py-2 px-3 font-sans text-xs text-[var(--arc-text-secondary)]">{{ report.stages[st].configSummary }}</td>
-                <td class="py-2 px-3 text-right font-semibold text-[var(--arc-text-primary)]">{{ report.stages[st].avgFps }} fps</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ report.stages[st].frameTimeMs.toFixed(1) }} ms</td>
+                <td class="py-2 px-3 text-right font-semibold text-[var(--arc-text-primary)]">{{ fmtScalar(report.stages[st].avgFps, 'fps') }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.stages[st].frameTimeMs, 'ms', 1) }}</td>
                 <td class="py-2 px-3 text-right">
                   <span v-if="st === 1" class="text-[var(--arc-text-muted)]">Эталон</span>
-                  <span v-else-if="st === 2" :class="report.deltas.fps2vs1 >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps2vs1, 'fps') }} · {{ formatDelta(report.deltas.ms2vs1, 'ms') }}</span>
-                  <span v-else-if="st === 3" :class="report.deltas.fps3vs2 >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps3vs2, 'fps') }} · {{ formatDelta(report.deltas.ms3vs2, 'ms') }}</span>
-                  <span v-else :class="Math.abs(report.deltas.ms4vs3) <= 1.2 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps4vs3, 'fps') }} · {{ formatDelta(report.deltas.ms4vs3, 'ms') }}</span>
+                  <span v-else-if="st === 2" :class="report.deltas.fps2vs1 === null ? 'text-[var(--arc-text-muted)]' : report.deltas.fps2vs1 >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps2vs1, 'fps') }} · {{ formatDelta(report.deltas.ms2vs1, 'ms') }}</span>
+                  <span v-else-if="st === 3" :class="report.deltas.fps3vs2 === null ? 'text-[var(--arc-text-muted)]' : report.deltas.fps3vs2 >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps3vs2, 'fps') }} · {{ formatDelta(report.deltas.ms3vs2, 'ms') }}</span>
+                  <span v-else :class="report.deltas.ms4vs3 === null ? 'text-[var(--arc-text-muted)]' : Math.abs(report.deltas.ms4vs3) <= 1.2 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps4vs3, 'fps') }} · {{ formatDelta(report.deltas.ms4vs3, 'ms') }}</span>
                 </td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ report.stages[st].threeUpdateTimeMs.toFixed(1) }} ms</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-primary)]">{{ report.stages[st].particleCount }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.stages[st].threeUpdateTimeMs, 'ms', 1) }}</td>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-primary)]">{{ fmtScalar(report.stages[st].particleCount) }}</td>
               </tr>
             </tbody>
           </table>

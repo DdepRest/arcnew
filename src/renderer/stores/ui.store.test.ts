@@ -14,7 +14,11 @@ describe('UI Store - Advanced A.R.C. Extensions', () => {
     expect(store.activeModel).toContain('Qwen');
     expect(store.activeRoute).toBeNull();
     expect(store.conversationCountdown).toBe(0);
-    expect(store.profilerStats.fps).toBe(60);
+    expect(store.profilerStats.fps).toBeNull();
+    expect(store.profilerStats.frameTime).toBeNull();
+    expect(store.profilerStats.drawCalls).toBeNull();
+    expect(store.profilerStats.frameTimeP95).toBeNull();
+    expect(store.profilerStats.frameTimeP99).toBeNull();
   });
 
   it('should update timeline step and latency correctly', () => {
@@ -49,7 +53,7 @@ describe('UI Store - Advanced A.R.C. Extensions', () => {
     expect(store.profilerStats.fps).toBe(58);
     expect(store.profilerStats.frameTime).toBe(17.2);
     expect(store.profilerStats.particleCount).toBe(800);
-    expect(store.profilerStats.drawCalls).toBe(12); // preserved default
+    expect(store.profilerStats.drawCalls).toBeNull(); // preserved initial null
   });
 
   it('should manage VK connection status correctly', () => {

@@ -15,10 +15,10 @@ export type BottleneckClass = 'gpu-bound' | 'cpu-bound' | 'mixed' | 'unknown';
 
 export interface BottleneckSampleInput {
   targetFps: number;
-  achievedAppFps: number;
-  frameIntervalP95Ms: number;
-  cpuUpdateMs: number;
-  cpuSubmitMs: number;
+  achievedAppFps: number | null;
+  frameIntervalP95Ms: number | null;
+  cpuUpdateMs: number | null;
+  cpuSubmitMs: number | null;
   gpuTimeMs: number | null;
   gpuSampleValid: boolean;
   gpuSampleAgeMs: number | null;
@@ -29,7 +29,7 @@ export interface BottleneckClassification {
   kind: BottleneckClass;
   confidence: number;
   frameBudgetMs: number;
-  totalCpuMs: number;
+  totalCpuMs: number | null;
   overBudget: boolean;
   headroomConfirmed: boolean;
   reason: string;
@@ -69,34 +69,33 @@ export function stepDownMsaaOneNotch(
 export function classifyBottleneck(input: BottleneckSampleInput): BottleneckClassification {
   const safeTargetFps = Math.max(24, Math.min(360, Number.isFinite(input.targetFps) ? input.targetFps : 60));
   const frameBudgetMs = 1000 / safeTargetFps;
-  const cpuUpdateMs = Math.max(0, Number.isFinite(input.cpuUpdateMs) ? input.cpuUpdateMs : 0);
-  const cpuSubmitMs = Math.max(0, Number.isFinite(input.cpuSubmitMs) ? input.cpuSubmitMs : 0);
-  const totalCpuMs = cpuUpdateMs + cpuSubmitMs;
-  const p95Ms = Number.isFinite(input.frameIntervalP95Ms) && input.frameIntervalP95Ms > 0
+  const hasCpu =
+    typeof input.cpuUpdateMs === 'number' && Number.isFinite(input.cpuUpdateMs) &&
+    typeof input.cpuSubmitMs === 'number' && Number.isFinite(input.cpuSubmitMs);
+  const totalCpuMs = hasCpu ? Math.max(0, input.cpuUpdateMs!) + Math.max(0, input.cpuSubmitMs!) : null;
+  const hasFps = typeof input.achievedAppFps === 'number' && Number.isFinite(input.achievedAppFps) && input.achievedAppFps > 0.1;
+  if (!hasFps || totalCpuMs === null) {
+    return { kind: 'unknown', confidence: 0, frameBudgetMs, totalCpuMs, overBudget: false, headroomConfirmed: false, reason: 'Insufficient runtime telemetry' };
+  }
+  const p95Ms = typeof input.frameIntervalP95Ms === 'number' && Number.isFinite(input.frameIntervalP95Ms) && input.frameIntervalP95Ms > 0
     ? input.frameIntervalP95Ms
-    : input.achievedAppFps > 0.1
-      ? 1000 / input.achievedAppFps
-      : frameBudgetMs;
+    : null;
 
   const hasValidGpu =
-    input.gpuTimerSupported &&
-    input.gpuSampleValid &&
-    typeof input.gpuTimeMs === 'number' &&
-    Number.isFinite(input.gpuTimeMs) &&
-    input.gpuTimeMs >= 0 &&
+    input.gpuTimerSupported && input.gpuSampleValid &&
+    typeof input.gpuTimeMs === 'number' && Number.isFinite(input.gpuTimeMs) && input.gpuTimeMs >= 0 &&
     (input.gpuSampleAgeMs === null || input.gpuSampleAgeMs <= GPU_SAMPLE_STALE_MS);
-
   const gpuMs = hasValidGpu ? input.gpuTimeMs! : null;
   const cpuPressure = totalCpuMs / frameBudgetMs;
-  const fpsRatio = input.achievedAppFps > 0 ? input.achievedAppFps / safeTargetFps : 1;
+  const fpsRatio = input.achievedAppFps! / safeTargetFps;
   const overBudget =
     fpsRatio < 0.88 ||
-    p95Ms > frameBudgetMs * 1.18 ||
+    (p95Ms !== null && p95Ms > frameBudgetMs * 1.18) ||
     (gpuMs !== null && gpuMs > frameBudgetMs * 0.92) ||
     totalCpuMs > frameBudgetMs * 0.85;
-
   const headroomConfirmed =
     fpsRatio >= 0.96 &&
+    p95Ms !== null &&
     p95Ms <= frameBudgetMs * 1.08 &&
     totalCpuMs <= frameBudgetMs * 0.55 &&
     (gpuMs !== null ? gpuMs <= frameBudgetMs * 0.65 : true);
@@ -183,7 +182,7 @@ export function classifyBottleneck(input: BottleneckSampleInput): BottleneckClas
       totalCpuMs,
       overBudget: true,
       headroomConfirmed: false,
-      reason: `Low CPU ${totalCpuMs.toFixed(1)}ms with ${Math.round(input.achievedAppFps)} FPS (inferred GPU)`,
+      reason: `Low CPU ${totalCpuMs.toFixed(1)}ms with ${Math.round(input.achievedAppFps!)} FPS (inferred GPU)`,
     };
   }
   return {
@@ -380,16 +379,15 @@ export function applyAdaptiveOverridesToConfig(
 
 export function buildLegacyBottleneckFallback(
   expectedTargetFps: number,
-  fps: number,
-  threeUpdateTimeMs: number
+  fps: number | null,
+  threeUpdateTimeMs: number | null
 ): BottleneckClassification {
+  const frameBudgetMs = 1000 / Math.max(24, expectedTargetFps || 60);
+  if (fps === null || !Number.isFinite(fps) || fps <= 0) {
+    return { kind: 'unknown', confidence: 0, frameBudgetMs, totalCpuMs: threeUpdateTimeMs ?? null, overBudget: false, headroomConfirmed: false, reason: 'Insufficient legacy telemetry' };
+  }
   return {
-    kind: 'unknown',
-    confidence: 0.4,
-    frameBudgetMs: 1000 / Math.max(24, expectedTargetFps || 60),
-    totalCpuMs: threeUpdateTimeMs,
-    overBudget: fps < expectedTargetFps * 0.87,
-    headroomConfirmed: fps >= expectedTargetFps * 0.96,
-    reason: 'Legacy unsplit telemetry sample',
+    kind: 'unknown', confidence: 0.4, frameBudgetMs, totalCpuMs: threeUpdateTimeMs ?? null,
+    overBudget: fps < expectedTargetFps * 0.87, headroomConfirmed: fps >= expectedTargetFps * 0.96, reason: 'Legacy unsplit telemetry sample',
   };
 }
