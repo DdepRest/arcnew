@@ -1,15 +1,13 @@
 import type {
+  AbortFrameReason,
   ActiveRenderExclusionReason,
   FloatRingBuffer,
   ProfilerGpuQueryResolvedEvent,
+  RuntimeProfilerDiagnosticCounters,
   RuntimeProfilerSampleObservers,
 } from './reactor-runtime-profiler-metrics';
 
-export type AbortFrameReason =
-  | 'scheduler_paused'
-  | 'page_hidden'
-  | 'context_lost'
-  | 'render_error';
+export type { AbortFrameReason };
 
 export interface BeginMeasuredFrameContext {
   crossedHiddenPeriod?: boolean;
@@ -40,11 +38,45 @@ export class ProfilerIntervalTracker {
   rawFrameIntervalCount = 0;
   activeLongStallCount = 0;
 
+  counterEpoch = 0;
+  notifyHiddenPeriodCount = 0;
+  notifySchedulerPausedCount = 0;
+  notifyPacerThrottledCount = 0;
+  abortMeasuredFrameTotal = 0;
+  abortMeasuredFrameByReason: Record<AbortFrameReason, number> = {
+    scheduler_paused: 0,
+    page_hidden: 0,
+    context_lost: 0,
+    render_error: 0,
+  };
+  contextLostEventCount = 0;
+
   markAttemptContext(context?: BeginMeasuredFrameContext): void {
     if (!context) return;
     if (context.crossedHiddenPeriod) this.pendingCrossedHidden = true;
     if (context.crossedSchedulerPause) this.pendingCrossedPaused = true;
     if (context.crossedJsThrottling) this.pendingCrossedThrottled = true;
+  }
+
+  recordHiddenNotification(): void {
+    this.notifyHiddenPeriodCount += 1;
+  }
+
+  recordSchedulerPausedNotification(): void {
+    this.notifySchedulerPausedCount += 1;
+  }
+
+  recordPacerThrottledNotification(): void {
+    this.notifyPacerThrottledCount += 1;
+  }
+
+  recordAbortMeasuredFrame(reason: AbortFrameReason = 'scheduler_paused'): void {
+    this.abortMeasuredFrameTotal += 1;
+    this.abortMeasuredFrameByReason[reason] += 1;
+  }
+
+  recordContextLost(): void {
+    this.contextLostEventCount += 1;
   }
 
   markAborted(reason: AbortFrameReason = 'scheduler_paused'): void {
@@ -68,6 +100,18 @@ export class ProfilerIntervalTracker {
     this.throttledIntervalCount = 0;
     this.rawFrameIntervalCount = 0;
     this.activeLongStallCount = 0;
+    this.notifyHiddenPeriodCount = 0;
+    this.notifySchedulerPausedCount = 0;
+    this.notifyPacerThrottledCount = 0;
+    this.abortMeasuredFrameTotal = 0;
+    this.abortMeasuredFrameByReason = {
+      scheduler_paused: 0,
+      page_hidden: 0,
+      context_lost: 0,
+      render_error: 0,
+    };
+    this.contextLostEventCount = 0;
+    this.counterEpoch += 1;
   }
 
   completeFrame(
@@ -134,6 +178,18 @@ export class ProfilerIntervalTracker {
       throttledIntervalCount: this.throttledIntervalCount,
       rawFrameIntervalCount: this.rawFrameIntervalCount,
       activeLongStallCount: this.activeLongStallCount,
+    };
+  }
+
+  getDiagnosticCounters(): RuntimeProfilerDiagnosticCounters {
+    return {
+      counterEpoch: this.counterEpoch,
+      notifyHiddenPeriodCount: this.notifyHiddenPeriodCount,
+      notifySchedulerPausedCount: this.notifySchedulerPausedCount,
+      notifyPacerThrottledCount: this.notifyPacerThrottledCount,
+      abortMeasuredFrameTotal: this.abortMeasuredFrameTotal,
+      abortMeasuredFrameByReason: { ...this.abortMeasuredFrameByReason },
+      contextLostEventCount: this.contextLostEventCount,
     };
   }
 }

@@ -36,8 +36,8 @@ export {
   type ActiveRenderExclusionReason,
   type EstimateMemoryParams, type EstimatedGpuResourceMemory, type GpuTimingMode,
   type ProfilerAntialiasingSummary, type ProfilerFrameSampleEvent, type ProfilerGpuQueryResolvedEvent,
-  type ProfilerRendererInfoSnapshot, type RuntimeProfilerSampleObservers, type RuntimeProfilerSnapshot,
-  type TimingDistribution,
+  type ProfilerRendererInfoSnapshot, type RuntimeProfilerDiagnosticCounters,
+  type RuntimeProfilerSampleObservers, type RuntimeProfilerSnapshot, type TimingDistribution,
 } from './reactor-runtime-profiler-metrics';
 export type { AbortFrameReason, BeginMeasuredFrameContext } from './reactor-runtime-profiler-intervals';
 
@@ -230,7 +230,10 @@ export function createReactorRuntimeProfiler(
 
   const abortMeasuredFrame = (reason: AbortFrameReason = 'scheduler_paused') => {
     closeActiveQuery(!contextLost);
-    if (gpuTimingMode === 'frame') intervalTracker.markAborted(reason);
+    if (gpuTimingMode === 'frame') {
+      intervalTracker.recordAbortMeasuredFrame(reason);
+      intervalTracker.markAborted(reason);
+    }
   };
 
   const beginFrameGpuQuery = (nowMs: number) => {
@@ -299,6 +302,7 @@ export function createReactorRuntimeProfiler(
     rawActiveFrameInterval: rawActiveFrameIntervalRing.summarize(),
     boundedFrameInterval: boundedFrameIntervalRing.summarize(),
     intervalCounters: intervalTracker.getCounters(),
+    diagnosticCounters: intervalTracker.getDiagnosticCounters(),
     cpuUpdate: cpuUpdateRing.summarize(), cpuSubmit: cpuSubmitRing.summarize(), gpuTime: gpuTimeRing.summarize(),
     diagnosticPassTimingsMs, rendererInfo: lastRendererInfo, estimatedResourceMemoryBytes: estimatedMemory,
     ...(telemetryProviders?.getShadowTelemetry ? { shadowTelemetry: telemetryProviders.getShadowTelemetry() } : {}),
@@ -328,16 +332,19 @@ export function createReactorRuntimeProfiler(
     setGpuQueryIssuancePaused: (paused) => { gpuQueryIssuancePaused = Boolean(paused); },
     isGpuQueryIssuancePaused: () => gpuQueryIssuancePaused,
     getInFlightQueryCount: () => inFlight.length,
-    notifyHiddenPeriod: () => { if (gpuTimingMode === 'frame') intervalTracker.pendingCrossedHidden = true; },
-    notifySchedulerPaused: () => { if (gpuTimingMode === 'frame') intervalTracker.pendingCrossedPaused = true; },
-    notifyPacerThrottled: () => { if (gpuTimingMode === 'frame') intervalTracker.pendingCrossedThrottled = true; },
+    notifyHiddenPeriod: () => { if (gpuTimingMode === 'frame') { intervalTracker.pendingCrossedHidden = true; intervalTracker.recordHiddenNotification(); } },
+    notifySchedulerPaused: () => { if (gpuTimingMode === 'frame') { intervalTracker.pendingCrossedPaused = true; intervalTracker.recordSchedulerPausedNotification(); } },
+    notifyPacerThrottled: () => { if (gpuTimingMode === 'frame') { intervalTracker.pendingCrossedThrottled = true; intervalTracker.recordPacerThrottledNotification(); } },
     beginMeasuredFrame, abortMeasuredFrame, beginFrameGpuQuery, endFrameGpuQuery, renderComposerWithPassDiagnostics,
     endMeasuredFrame, pollGpuQueries, runIsolatedMeasurement,
     setEstimatedResourceMemory: (estimate) => { estimatedMemory = estimate; },
     getSnapshot,
     handleContextLost: () => {
       contextLost = true; discardInFlightQueries(); gpuSampleValid = false;
-      if (gpuTimingMode === 'frame') intervalTracker.markAborted('context_lost');
+      if (gpuTimingMode === 'frame') {
+        intervalTracker.recordContextLost();
+        intervalTracker.markAborted('context_lost');
+      }
     },
     handleContextRestored: () => {
       contextLost = false; timerDisabledByError = false; initExtension();

@@ -1,7 +1,12 @@
 import type { GraphicsConfig } from './graphics-presets';
+import type { PerfTargetFps } from '../../../../shared/config/perf-config';
 import type { ReactorPostFxMemoryInfo } from '../../../components/reactor/modules/reactor-postfx';
 import type { AdaptiveRuntimeOverrides } from '../../../components/reactor/modules/reactor-quality-manager';
-import type { GpuTimingMode } from '../../../components/reactor/modules/reactor-runtime-profiler';
+import type {
+  AbortFrameReason,
+  ActiveRenderExclusionReason,
+  GpuTimingMode,
+} from '../../../components/reactor/modules/reactor-runtime-profiler';
 import type { UnifiedRestorationStepResult } from './unified-gpu-diagnostics.types';
 
 export const MALI_ISOLATION_SCHEMA_VERSION = 'arc-100-v1' as const;
@@ -210,6 +215,96 @@ export interface MaliBottleneckRankingEntry {
   drawCallsDelta: number | null;
 }
 
+export type MaliStepFailurePhase =
+  | 'config_apply'
+  | 'dpr_probe'
+  | 'pbr_wait'
+  | 'warmup'
+  | 'measurement';
+
+export type MaliInvalidSampleReason =
+  | Exclude<ActiveRenderExclusionReason, null>
+  | 'non_frame_gpu_timing_mode'
+  | 'invalid_sample_flag'
+  | 'invalid_raw_interval';
+
+export type MaliInvalidEventBreakdown = Record<MaliInvalidSampleReason, number>;
+
+export interface MaliDiagnosticSampleRecord {
+  seq: number;
+  relativeTimestampMs: number;
+  nowMs: number;
+  gpuTimingMode: GpuTimingMode;
+  isRenderSampleValid: boolean;
+  activeRenderExclusionReason: ActiveRenderExclusionReason;
+  rawFrameIntervalMs: number | null;
+  boundedFrameIntervalMs: number | null;
+  cpuUpdateMs: number | null;
+  cpuSubmitMs: number | null;
+  drawCalls: number;
+}
+
+export interface MaliProfilerCounterValues {
+  counterEpoch: number | null;
+  allRawIntervalCount: number;
+  allLongStallCount: number;
+  hiddenIntervalCount: number;
+  droppedIntervalCount: number;
+  throttledIntervalCount: number;
+  rawFrameIntervalCount: number;
+  activeLongStallCount: number;
+  notifyHiddenPeriodCount: number | null;
+  notifySchedulerPausedCount: number | null;
+  notifyPacerThrottledCount: number | null;
+  abortMeasuredFrameTotal: number | null;
+  abortMeasuredFrameByReason: Record<AbortFrameReason, number> | null;
+  contextLostEventCount: number | null;
+}
+
+export type MaliProfilerDeltaInvalidationReason =
+  | 'missing_snapshot'
+  | 'missing_diagnostic_counters'
+  | 'counter_epoch_mismatch'
+  | 'negative_counter_delta';
+
+export interface MaliProfilerCounterDelta {
+  deltaValid: boolean;
+  invalidationReason: MaliProfilerDeltaInvalidationReason | null;
+  before: MaliProfilerCounterValues | null;
+  after: MaliProfilerCounterValues | null;
+  delta: MaliProfilerCounterValues | null;
+}
+
+export interface MaliFailedStepDiagnostic {
+  stepId: string;
+  kind: MaliStepKind;
+  variantId: MaliVariantId | null;
+  label: string;
+  failurePhase: MaliStepFailurePhase;
+  errorMessage: string;
+  requestedWarmupFrames: number;
+  requestedWarmupMs: number;
+  frameTimeoutMs: number;
+  actualWarmupElapsedMs: number | null;
+  actualMeasurementElapsedMs: number | null;
+  stepElapsedMs: number;
+  configApplyDurationMs: number | null;
+  dprProbeDurationMs: number | null;
+  pbrWaitDurationMs: number | null;
+  textureReadiness: MaliPbrReadiness | null;
+  totalEventsObserved: number;
+  validEventCount: number;
+  invalidEventCount: number;
+  invalidEventsByReason: MaliInvalidEventBreakdown;
+  retainedEventCap: number;
+  retainedEventCount: number;
+  droppedRetainedEventCount: number;
+  eventsTruncated: boolean;
+  events: MaliDiagnosticSampleRecord[];
+  phaseProfilerCounters: MaliProfilerCounterDelta;
+  stepProfilerCounters: MaliProfilerCounterDelta;
+}
+
 export interface MaliIsolationEnvironmentInfo {
   gpuVendor: string;
   gpuRenderer: string;
@@ -225,6 +320,7 @@ export interface MaliIsolationEnvironmentInfo {
   displayRefreshStatus: string | null;
   displayRefreshHz: number | null;
   observedRafHz: number | null;
+  configuredTargetFps?: PerfTargetFps | null;
   userAgent: string | null;
 }
 
@@ -255,9 +351,11 @@ export interface MaliIsolationReport {
   confirmatoryResults: MaliConfirmatoryResult[];
   rankedConfirmedBottlenecks: MaliBottleneckRankingEntry[];
   restorationStatus: 'PASS' | 'FAIL';
+  restorationDurationMs?: number | null;
   restorationSteps: UnifiedRestorationStepResult[];
   restorationErrors: string[];
   warnings: string[];
+  failedStep?: MaliFailedStepDiagnostic | null;
 }
 
 export interface RunMaliIsolationOptions {

@@ -2,6 +2,22 @@ import type { ActiveLightCounts, ShadowMapTelemetry } from './reactor-lighting';
 
 export type GpuTimingMode = 'frame' | 'pass_diagnostic';
 
+export type AbortFrameReason =
+  | 'scheduler_paused'
+  | 'page_hidden'
+  | 'context_lost'
+  | 'render_error';
+
+export interface RuntimeProfilerDiagnosticCounters {
+  counterEpoch: number;
+  notifyHiddenPeriodCount: number;
+  notifySchedulerPausedCount: number;
+  notifyPacerThrottledCount: number;
+  abortMeasuredFrameTotal: number;
+  abortMeasuredFrameByReason: Record<AbortFrameReason, number>;
+  contextLostEventCount: number;
+}
+
 export type ActiveRenderExclusionReason =
   | null
   | 'first_frame_no_prev'
@@ -101,6 +117,7 @@ export interface RuntimeProfilerSnapshot {
   shadowTelemetry?: ShadowMapTelemetry | null;
   activeLightCounts?: ActiveLightCounts | null;
   antialiasingSummary?: ProfilerAntialiasingSummary | null;
+  diagnosticCounters?: RuntimeProfilerDiagnosticCounters;
 }
 
 export interface EstimateMemoryParams {
@@ -263,6 +280,7 @@ export function buildRuntimeProfilerSnapshot(params: {
   shadowTelemetry?: ShadowMapTelemetry | null;
   activeLightCounts?: ActiveLightCounts | null;
   antialiasingSummary?: ProfilerAntialiasingSummary | null;
+  diagnosticCounters?: RuntimeProfilerDiagnosticCounters;
 }): RuntimeProfilerSnapshot {
   const rawAvg = params.rawActiveFrameInterval.avg;
   const achievedAppFps = rawAvg !== null && rawAvg > 0.1 ? 1000 / rawAvg : null;
@@ -296,6 +314,14 @@ export function buildRuntimeProfilerSnapshot(params: {
     ...(params.shadowTelemetry !== undefined ? { shadowTelemetry: params.shadowTelemetry } : {}),
     ...(params.activeLightCounts !== undefined ? { activeLightCounts: params.activeLightCounts } : {}),
     ...(params.antialiasingSummary !== undefined ? { antialiasingSummary: params.antialiasingSummary } : {}),
+    ...(params.diagnosticCounters !== undefined
+      ? {
+          diagnosticCounters: {
+            ...params.diagnosticCounters,
+            abortMeasuredFrameByReason: { ...params.diagnosticCounters.abortMeasuredFrameByReason },
+          },
+        }
+      : {}),
   };
 }
 

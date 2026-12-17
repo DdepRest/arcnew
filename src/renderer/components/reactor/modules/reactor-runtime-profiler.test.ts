@@ -510,6 +510,98 @@ describe('reactor-runtime-profiler (ARC-097)', () => {
 
     profiler.dispose();
   });
+
+  it('ARC-101: tracks separate notify, abortMeasuredFrame, and handleContextLost counters with mode isolation and counterEpoch reset semantics', () => {
+    const mock = createMockWebGL2Renderer({ hasExtension: false });
+    const profiler = createReactorRuntimeProfiler(mock.renderer);
+
+    // 1. Repeated notify* and abortMeasuredFrame calls with 0 completed frames
+    profiler.notifyHiddenPeriod();
+    profiler.notifyHiddenPeriod();
+    profiler.notifySchedulerPaused();
+    profiler.notifyPacerThrottled();
+    profiler.notifyPacerThrottled();
+    profiler.notifyPacerThrottled();
+
+    profiler.abortMeasuredFrame('scheduler_paused');
+    profiler.abortMeasuredFrame('page_hidden');
+    profiler.abortMeasuredFrame('context_lost');
+    profiler.abortMeasuredFrame('render_error');
+    profiler.abortMeasuredFrame('render_error');
+
+    // handleContextLost is tracked separately from abortMeasuredFrame('context_lost')
+    profiler.handleContextLost();
+    profiler.handleContextRestored();
+
+    const snap1 = profiler.getSnapshot(1000);
+    expect(snap1.rawFrameIntervalCount).toBe(0);
+    expect(snap1.droppedIntervalCount).toBe(0);
+    expect(snap1.diagnosticCounters).toEqual({
+      counterEpoch: 0,
+      notifyHiddenPeriodCount: 2,
+      notifySchedulerPausedCount: 1,
+      notifyPacerThrottledCount: 3,
+      abortMeasuredFrameTotal: 5,
+      abortMeasuredFrameByReason: {
+        scheduler_paused: 1,
+        page_hidden: 1,
+        context_lost: 1,
+        render_error: 2,
+      },
+      contextLostEventCount: 1,
+    });
+
+    // Defensive copy: mutating snapshot nested object must not affect profiler state
+    snap1.diagnosticCounters!.abortMeasuredFrameByReason.render_error = 999;
+    expect(profiler.getSnapshot(1001).diagnosticCounters!.abortMeasuredFrameByReason.render_error).toBe(2);
+
+    // 2. pass_diagnostic mode does NOT increment counters, and switching modes preserves counters & counterEpoch
+    profiler.setGpuTimingMode('pass_diagnostic');
+    profiler.notifyHiddenPeriod();
+    profiler.notifySchedulerPaused();
+    profiler.notifyPacerThrottled();
+    profiler.abortMeasuredFrame('scheduler_paused');
+    profiler.handleContextLost();
+    profiler.handleContextRestored();
+    profiler.setGpuTimingMode('frame');
+
+    const snapAfterSwitch = profiler.getSnapshot(1050);
+    expect(snapAfterSwitch.diagnosticCounters).toEqual({
+      counterEpoch: 0,
+      notifyHiddenPeriodCount: 2,
+      notifySchedulerPausedCount: 1,
+      notifyPacerThrottledCount: 3,
+      abortMeasuredFrameTotal: 5,
+      abortMeasuredFrameByReason: {
+        scheduler_paused: 1,
+        page_hidden: 1,
+        context_lost: 1,
+        render_error: 2,
+      },
+      contextLostEventCount: 1,
+    });
+
+    // 3. reset() clears all cumulative counters and increments counterEpoch
+    profiler.reset();
+    const snapAfterReset = profiler.getSnapshot(1100);
+    expect(snapAfterReset.diagnosticCounters).toEqual({
+      counterEpoch: 1,
+      notifyHiddenPeriodCount: 0,
+      notifySchedulerPausedCount: 0,
+      notifyPacerThrottledCount: 0,
+      abortMeasuredFrameTotal: 0,
+      abortMeasuredFrameByReason: {
+        scheduler_paused: 0,
+        page_hidden: 0,
+        context_lost: 0,
+        render_error: 0,
+      },
+      contextLostEventCount: 0,
+    });
+
+    profiler.dispose();
+  });
 });
+
 
 

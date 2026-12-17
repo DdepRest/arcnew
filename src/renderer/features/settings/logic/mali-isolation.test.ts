@@ -26,8 +26,13 @@ import {
   MALI_EXCLUDED_FACTORS,
   MALI_ISOLATION_VARIANTS,
   buildMaliVariantConfig,
+  classifyDiagnosticSampleEvent,
   computeDualConfigAudit,
+  computeMaliProfilerCounterDelta,
+  createMaliSampleAccumulator,
+  formatMaliReportMarkdown,
 } from './mali-isolation-variants';
+import { createReactorRuntimeProfiler } from '../../../components/reactor/modules/reactor-runtime-profiler';
 import {
   aggregateStepSamples,
   computeDistributionSummary,
@@ -1078,4 +1083,440 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       h.cleanup();
     }
   });
+
+  it('ARC-101a: Enforces strict single-category sample classification, invariants, bounded 120-event retention, and counterEpoch delta validation', () => {
+    // Priority order when multiple conditions fail simultaneously
+    expect(classifyDiagnosticSampleEvent({
+      ...makeSample(0, { valid: false, reason: 'page_hidden' }),
+      gpuTimingMode: 'pass_diagnostic',
+    })).toEqual({ valid: false, reason: 'non_frame_gpu_timing_mode' });
+
+    expect(classifyDiagnosticSampleEvent(makeSample(0, { valid: false, reason: 'scheduler_paused' })))
+      .toEqual({ valid: false, reason: 'scheduler_paused' });
+
+    expect(classifyDiagnosticSampleEvent(makeSample(0, { valid: false, reason: null })))
+      .toEqual({ valid: false, reason: 'invalid_sample_flag' });
+
+    expect(classifyDiagnosticSampleEvent(makeSample(0, { valid: true, reason: null })))
+      .toEqual({ valid: false, reason: 'invalid_raw_interval' });
+
+    expect(classifyDiagnosticSampleEvent(makeSample(16.6, { valid: true, reason: null })))
+      .toEqual({ valid: true });
+
+    // Bounded retention (250 events -> first 60 + last 60 = 120, 130 dropped) & invariants
+    const acc = createMaliSampleAccumulator(1000);
+    for (let i = 1; i <= 250; i++) {
+      if (i % 10 === 1) acc.record({ ...makeSample(140), gpuTimingMode: 'pass_diagnostic' }, 1000 + i);
+      else if (i % 10 === 2) acc.record(makeSample(140, { reason: 'page_hidden' }), 1000 + i);
+      else if (i % 10 === 3) acc.record(makeSample(140, { reason: 'scheduler_paused' }), 1000 + i);
+      else if (i % 10 === 4) acc.record(makeSample(140, { reason: 'intentional_throttle' }), 1000 + i);
+      else if (i % 10 === 5) acc.record(makeSample(140, { valid: false }), 1000 + i);
+      else if (i % 10 === 6) acc.record(makeSample(-5, { valid: true }), 1000 + i);
+      else acc.record(makeSample(135), 1000 + i);
+    }
+    const accSnap = acc.snapshot();
+    expect(accSnap.totalEventsObserved).toBe(250);
+    expect(accSnap.validEventCount).toBe(100);
+    expect(accSnap.invalidEventCount).toBe(150);
+    const reasonSum = Object.values(accSnap.invalidEventsByReason).reduce((a, b) => a + b, 0);
+    expect(reasonSum).toBe(accSnap.invalidEventCount);
+    expect(accSnap.validEventCount + accSnap.invalidEventCount).toBe(accSnap.totalEventsObserved);
+    expect(accSnap.retainedEventCap).toBe(120);
+    expect(accSnap.retainedEventCount).toBe(120);
+    expect(accSnap.droppedRetainedEventCount).toBe(130);
+    expect(accSnap.eventsTruncated).toBe(true);
+    expect(accSnap.events.slice(0, 60).map((e) => e.seq)).toEqual(Array.from({ length: 60 }, (_, idx) => idx + 1));
+    expect(accSnap.events.slice(60).map((e) => e.seq)).toEqual(Array.from({ length: 60 }, (_, idx) => 191 + idx));
+
+    // Counter delta validation cases
+    const baseSnap = {
+      gpuTimerSupported: false, gpuTimingMode: 'frame' as const, gpuSampleValid: false, gpuSampleAgeMs: null,
+      lastGpuTimeMs: null, achievedAppFps: 10,
+      rawActiveFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 1 },
+      boundedFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 1 },
+      allRawIntervalCount: 5, allLongStallCount: 1, hiddenIntervalCount: 0, droppedIntervalCount: 1,
+      throttledIntervalCount: 0, rawFrameIntervalCount: 4, activeLongStallCount: 1,
+      cpuUpdate: { avg: 1, p50: 1, p95: null, p99: null, sampleCount: 1 },
+      cpuSubmit: { avg: 2, p50: 2, p95: null, p99: null, sampleCount: 1 },
+      gpuTime: { avg: null, p50: null, p95: null, p99: null, sampleCount: 0 },
+      diagnosticPassTimingsMs: {}, rendererInfo: { calls: 10, triangles: 100, points: 0, lines: 0, geometries: 1, textures: 1 },
+      estimatedResourceMemoryBytes: null,
+      diagnosticCounters: {
+        counterEpoch: 2, notifyHiddenPeriodCount: 1, notifySchedulerPausedCount: 2, notifyPacerThrottledCount: 0,
+        abortMeasuredFrameTotal: 3,
+        abortMeasuredFrameByReason: { scheduler_paused: 2, page_hidden: 0, context_lost: 0, render_error: 1 },
+        contextLostEventCount: 0,
+      },
+    };
+    const nextSnap = {
+      ...baseSnap,
+      allRawIntervalCount: 7,
+      droppedIntervalCount: 2,
+      diagnosticCounters: {
+        counterEpoch: 2, notifyHiddenPeriodCount: 2, notifySchedulerPausedCount: 5, notifyPacerThrottledCount: 1,
+        abortMeasuredFrameTotal: 6,
+        abortMeasuredFrameByReason: { scheduler_paused: 4, page_hidden: 1, context_lost: 0, render_error: 1 },
+        contextLostEventCount: 1,
+      },
+    };
+
+    const validDelta = computeMaliProfilerCounterDelta(baseSnap, nextSnap);
+    expect(validDelta.deltaValid).toBe(true);
+    expect(validDelta.invalidationReason).toBeNull();
+    expect(validDelta.delta?.abortMeasuredFrameTotal).toBe(3);
+    expect(validDelta.delta?.abortMeasuredFrameByReason).toEqual({ scheduler_paused: 2, page_hidden: 1, context_lost: 0, render_error: 0 });
+    expect(validDelta.delta?.contextLostEventCount).toBe(1);
+    expect(validDelta.delta?.notifySchedulerPausedCount).toBe(3);
+    expect(validDelta.delta?.droppedIntervalCount).toBe(1);
+
+    expect(computeMaliProfilerCounterDelta(null, nextSnap)).toMatchObject({ deltaValid: false, invalidationReason: 'missing_snapshot', delta: null });
+    const noDcSnap = { ...baseSnap };
+    delete (noDcSnap as any).diagnosticCounters;
+    expect(computeMaliProfilerCounterDelta(noDcSnap, nextSnap)).toMatchObject({ deltaValid: false, invalidationReason: 'missing_diagnostic_counters', delta: null });
+
+    const epochMismatchSnap = { ...nextSnap, diagnosticCounters: { ...nextSnap.diagnosticCounters, counterEpoch: 3 } };
+    expect(computeMaliProfilerCounterDelta(baseSnap, epochMismatchSnap)).toMatchObject({ deltaValid: false, invalidationReason: 'counter_epoch_mismatch', delta: null });
+
+    const negSnap = { ...nextSnap, diagnosticCounters: { ...nextSnap.diagnosticCounters, abortMeasuredFrameTotal: 1 } };
+    expect(computeMaliProfilerCounterDelta(baseSnap, negSnap)).toMatchObject({ deltaValid: false, invalidationReason: 'negative_counter_delta', delta: null });
+  });
+
+  it('ARC-101b: Preserves failedStep on V5 warm-up timeout, captures profiler deltas & restorationDurationMs & configuredTargetFps, and formats Markdown (10+10 and legacy compatibility)', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    settingsStore.targetFps = '120';
+
+    const mockGlRenderer: any = {
+      capabilities: { isWebGL2: false },
+      getContext: () => null,
+      info: { autoReset: true, render: { calls: 0, triangles: 0, points: 0, lines: 0, frame: 0 }, memory: { geometries: 0, textures: 0 }, reset: vi.fn() },
+    };
+    const profiler = createReactorRuntimeProfiler(mockGlRenderer);
+    profiler.setGpuTimingMode('pass_diagnostic');
+
+    const caps = createMaliCaps();
+    const qm = createGraphicsQualityManager({
+      renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(),
+      materials: { applyPbrBundle: vi.fn(), applyGraphicsConfig: vi.fn() } as any,
+      lighting: { applyGraphicsConfig: vi.fn() } as any,
+      postfx: { applyGraphicsConfig: vi.fn(), setAdaptiveOverrides: vi.fn() } as any,
+      textureRegistry: { mapRequestedResolutionToTier: () => 2048, requestTier: vi.fn(), updateFiltering: vi.fn() } as any,
+      studioEnv: { applyQuality: vi.fn(), getCurrentTexture: () => null, dispose: vi.fn() },
+      initialConfig: cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra), capabilities: caps,
+    });
+
+    const listeners = new Set<(ev: any) => void>();
+    const unregBridge = registerReactorGpuAuditBridge({
+      vendor: caps.vendor, renderer: caps.rendererName, powerPreference: 'high-performance', capabilities: caps,
+      getEffectiveConfig: () => qm.getEffectiveConfig(), getEffectiveRenderScale: () => qm.getEffectiveConfig().renderScale,
+      getPixelRatio: () => 1.15, getAdaptiveOverrides: () => qm.getAdaptiveOverrides(),
+      getRuntimeDimensions: () => ({ drawingBufferWidth: 1150, drawingBufferHeight: 920, canvasWidth: 1000, canvasHeight: 800, bloomTargetWidth: 575, bloomTargetHeight: 460 }),
+      getWebglState: () => 'available',
+      getInfo: () => ({ calls: 150, triangles: 14000, points: 450, lines: 0, frame: 100, geometries: 12, textures: 14 }),
+      getRuntimeProfilerSnapshot: () => profiler.getSnapshot(),
+      setGpuTimingMode: (m) => profiler.setGpuTimingMode(m),
+      getEnabledPassLabels: () => ['ArcMsaaScenePass'],
+    });
+    const unregPort = registerReactorValidationCapturePort({
+      acquireValidationRenderGate: () => () => {}, isValidationRenderGateActive: () => false,
+      acquireQualityWatcherSuppression: () => () => {}, isQualityWatcherSuppressed: () => false,
+      setTransientDiagnosticConfig: (cfg) => qm.setTransientDiagnosticConfig(cfg),
+      getTransientDiagnosticConfig: () => qm.getTransientDiagnosticConfig(),
+      getQualityManagerSnapshot: () => qm.getQualityManagerSnapshot(),
+      restoreQualityManagerSnapshot: (s) => qm.restoreQualityManagerSnapshot(s),
+      getEffectiveGraphicsConfig: () => qm.getEffectiveConfig(), getGpuCapabilities: () => caps,
+      getAntialiasingState: () => ({ renderTarget1Samples: 0, renderTarget2Samples: 0, renderTarget1TextureType: THREE.HalfFloatType, renderTarget2TextureType: THREE.HalfFloatType, fxaaPassEnabled: false }),
+      getActivePbrTier: () => 2048, getExpectedPbrTier: () => 2048,
+      enterValidationSession: () => ({} as any), applyValidationStageMode: () => {},
+      captureValidationSnapshot: () => ({} as any), exitValidationSession: () => ({ ok: true, errors: [] }),
+      isValidationIsolationActive: () => false, isLazyIsolationHelperAllocated: () => false,
+      subscribeDiagnosticFrameSamples: (l) => { listeners.add(l); return () => { listeners.delete(l); }; },
+      getDiagnosticFrameSampleSubscriberCount: () => listeners.size, getEffectiveDpr: () => 1.15,
+    });
+
+    let v5Events = 0;
+    const pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      const eff = qm.getEffectiveConfig();
+      if (eff.shadowQuality === 'off') {
+        v5Events++;
+        // Emit >20 events on V5 warm-up (2 valid + 23 scheduler_paused/aborts) to verify Markdown 10+10 slicing
+        if (v5Events <= 2) {
+          for (const l of Array.from(listeners)) l(makeSample(120));
+        } else if (v5Events <= 25) {
+          profiler.notifySchedulerPaused();
+          profiler.abortMeasuredFrame('scheduler_paused');
+          for (const l of Array.from(listeners)) l(makeSample(120, { reason: 'scheduler_paused' }));
+        }
+        return;
+      }
+      for (const l of Array.from(listeners)) l(makeSample(140));
+    }, 2);
+
+    try {
+      const report = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4, stepWarmupMinFrames: 5, stepWarmupMinMs: 4,
+        minValidSamples: 5, measureMinMs: 10, measureMaxMs: 200,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 90, variantIds: ['V4', 'V5'],
+      });
+      expect(report?.runState).toBe('failed');
+      expect(report?.environment.configuredTargetFps).toBe('120');
+      expect(typeof report?.restorationDurationMs).toBe('number');
+      expect(report?.restorationDurationMs).toBeGreaterThanOrEqual(0);
+      expect(report?.restorationStatus).toBe('PASS');
+      // B0, V4, B1 completed; V5 failed on warm-up and is NOT in report.steps
+      expect(report?.steps.map((s) => s.stepId)).toEqual(['B0', 'V4', 'B1']);
+      expect(report?.failedStep).not.toBeNull();
+      const fs = report!.failedStep!;
+      expect(fs.stepId).toBe('V5');
+      expect(fs.variantId).toBe('V5');
+      expect(fs.failurePhase).toBe('warmup');
+      expect(fs.configApplyDurationMs).toBeGreaterThanOrEqual(0);
+      expect(fs.pbrWaitDurationMs).toBeGreaterThanOrEqual(0);
+      expect(fs.textureReadiness).toBe('READY');
+      expect(fs.requestedWarmupFrames).toBe(5);
+      expect(fs.validEventCount).toBe(2);
+      expect(fs.invalidEventCount).toBe(23);
+      expect(fs.totalEventsObserved).toBe(25);
+      expect(fs.invalidEventsByReason.scheduler_paused).toBe(23);
+      expect(fs.phaseProfilerCounters.deltaValid).toBe(true);
+      expect(fs.phaseProfilerCounters.delta?.abortMeasuredFrameTotal).toBe(23);
+      expect(fs.phaseProfilerCounters.delta?.abortMeasuredFrameByReason.scheduler_paused).toBe(23);
+      expect(fs.phaseProfilerCounters.delta?.notifySchedulerPausedCount).toBe(23);
+
+      const md = formatMaliReportMarkdown(report!);
+      expect(md).toContain('Target FPS: 120');
+      expect(md).toContain('## Failed Step Diagnostics');
+      expect(md).toContain('5 retained events omitted in Markdown');
+      expect(md).toContain('complete retained array exported in JSON');
+
+      // Legacy arc-100-v1 report without new optional fields formats cleanly
+      const legacyReport = JSON.parse(JSON.stringify(report));
+      delete legacyReport.failedStep;
+      delete legacyReport.restorationDurationMs;
+      delete legacyReport.environment.configuredTargetFps;
+      const legacyMd = formatMaliReportMarkdown(legacyReport);
+      expect(legacyMd).toContain('Target FPS: unknown');
+      expect(legacyMd).not.toContain('## Failed Step Diagnostics');
+    } finally {
+      clearInterval(pump);
+      unregBridge();
+      unregPort();
+      profiler.dispose();
+    }
+  });
+
+  it('ARC-101c: Captures failedStep for measurement cancellation, V1 DPR probe timeout, PBR wait abort, and synchronous config_apply exception', async () => {
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Ultra');
+    settingsStore.targetFps = '60';
+
+    // 1. Measurement interruption (DiagnosticAbortError via cancelMaliBottleneckIsolation)
+    const hMeas = registerHarness({ initialTimingMode: 'frame' });
+    let pump = setInterval(() => {
+      recordReactorCompletedFrame();
+      for (const l of Array.from(hMeas.listeners)) l(makeSample(130));
+    }, 2);
+    try {
+      const p = runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4, stepWarmupMinFrames: 2, stepWarmupMinMs: 4,
+        minValidSamples: 500, measureMinMs: 500, measureMaxMs: 1000, pbrPollIntervalMs: 2, frameTimeoutMs: 200, variantIds: ['V4'],
+      });
+      setTimeout(() => cancelMaliBottleneckIsolation(), 20);
+      const rCancelled = await p;
+      expect(rCancelled?.runState).toBe('cancelled');
+      expect(rCancelled?.environment.configuredTargetFps).toBe('60');
+      expect(rCancelled?.restorationDurationMs).toBeGreaterThanOrEqual(0);
+      expect(rCancelled?.failedStep?.failurePhase).toBe('measurement');
+      expect(rCancelled?.failedStep?.totalEventsObserved).toBeGreaterThan(0);
+      expect(rCancelled?.failedStep?.actualMeasurementElapsedMs).toBeGreaterThanOrEqual(0);
+    } finally {
+      clearInterval(pump);
+      hMeas.cleanup();
+    }
+
+    // 2. V1 DPR probe timeout (no completed frames during waitForCompletedReactorFrames)
+    const hDpr = registerHarness({ initialTimingMode: 'frame' });
+    try {
+      const rDpr = await runMaliBottleneckIsolation({ frameTimeoutMs: 25, variantIds: ['V1'] });
+      expect(rDpr?.runState).toBe('failed');
+      // B0 has no pump here -> wait: let's pump during B0 only, then stop pump for V1!
+      expect(rDpr?.failedStep?.stepId).toBe('B0');
+    } finally { hDpr.cleanup(); }
+
+    const hV1 = registerHarness({ initialTimingMode: 'frame' });
+    let allowPump = true;
+    const v1Pump = setInterval(() => {
+      if (!allowPump) return;
+      recordReactorCompletedFrame();
+      for (const l of Array.from(hV1.listeners)) l(makeSample(140));
+    }, 2);
+    try {
+      const origSetCfg = hV1.qm.setTransientDiagnosticConfig.bind(hV1.qm);
+      vi.spyOn(hV1.qm, 'setTransientDiagnosticConfig').mockImplementation((cfg) => {
+        origSetCfg(cfg);
+        if (cfg && cfg.targetDpr === 1.0) allowPump = false;
+      });
+      const rV1 = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4, minValidSamples: 5, measureMinMs: 8, measureMaxMs: 200,
+        pbrPollIntervalMs: 2, frameTimeoutMs: 30, variantIds: ['V1'],
+      });
+      expect(rV1?.failedStep?.stepId).toBe('V1');
+      expect(rV1?.failedStep?.failurePhase).toBe('dpr_probe');
+      expect(rV1?.failedStep?.dprProbeDurationMs).toBeGreaterThanOrEqual(0);
+      expect(rV1?.failedStep?.totalEventsObserved).toBe(0);
+    } finally {
+      clearInterval(v1Pump);
+      hV1.cleanup();
+    }
+
+    // 3. PBR wait interruption
+    const caps = createMaliCaps();
+    const unregB = registerReactorGpuAuditBridge({
+      vendor: caps.vendor, renderer: caps.rendererName, powerPreference: 'high-performance', capabilities: caps,
+      getEffectiveConfig: () => cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra), getEffectiveRenderScale: () => 1.15,
+      getPixelRatio: () => 1, getAdaptiveOverrides: () => ({}), getRuntimeDimensions: () => null, getWebglState: () => 'available',
+      getInfo: () => ({ calls: 10, triangles: 10, points: 0, lines: 0, frame: 1, geometries: 1, textures: 1 }),
+      getRuntimeProfilerSnapshot: () => ({
+        gpuTimerSupported: false, gpuTimingMode: 'frame', gpuSampleValid: false, gpuSampleAgeMs: null, lastGpuTimeMs: null, achievedAppFps: 10,
+        rawActiveFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 1 },
+        boundedFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 1 },
+        allRawIntervalCount: 0, allLongStallCount: 0, hiddenIntervalCount: 0, droppedIntervalCount: 0, throttledIntervalCount: 0, rawFrameIntervalCount: 0, activeLongStallCount: 0,
+        cpuUpdate: { avg: 1, p50: 1, p95: null, p99: null, sampleCount: 1 }, cpuSubmit: { avg: 1, p50: 1, p95: null, p99: null, sampleCount: 1 },
+        gpuTime: { avg: null, p50: null, p95: null, p99: null, sampleCount: 0 }, diagnosticPassTimingsMs: {},
+        rendererInfo: { calls: 10, triangles: 10, points: 0, lines: 0, geometries: 1, textures: 1 }, estimatedResourceMemoryBytes: null,
+      }),
+      setGpuTimingMode: () => {},
+    });
+    let failOnConfig = false;
+    const unregP = registerReactorValidationCapturePort({
+      acquireValidationRenderGate: () => () => {}, isValidationRenderGateActive: () => false,
+      acquireQualityWatcherSuppression: () => () => {}, isQualityWatcherSuppressed: () => false,
+      setTransientDiagnosticConfig: (cfg) => { if (failOnConfig && cfg !== null) throw new Error('Sync config_apply boom'); },
+      getTransientDiagnosticConfig: () => null,
+      getQualityManagerSnapshot: () => ({ baseConfig: cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra), showcaseOverrideActive: false, transientDiagnosticConfig: null, currentStep: 0, adaptiveOverrides: {}, lowFpsStreak: 0, highFpsStreak: 0, activeReason: null, remainingWarmupMs: 0, remainingCooldownMs: 0 }),
+      restoreQualityManagerSnapshot: () => {}, getEffectiveGraphicsConfig: () => cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra),
+      getGpuCapabilities: () => caps, getAntialiasingState: () => ({} as any),
+      getActivePbrTier: () => 512, getExpectedPbrTier: () => 2048, // Force pbr_wait loop
+      enterValidationSession: () => ({} as any), applyValidationStageMode: () => {},
+      captureValidationSnapshot: () => ({} as any), exitValidationSession: () => ({ ok: true, errors: [] }),
+      isValidationIsolationActive: () => false, isLazyIsolationHelperAllocated: () => false,
+      subscribeDiagnosticFrameSamples: () => () => {}, getDiagnosticFrameSampleSubscriberCount: () => 0,
+    });
+    try {
+      const pbrP = runMaliBottleneckIsolation({ pbrPollIntervalMs: 5, pbrTimeoutMs: 500, variantIds: ['V4'] });
+      setTimeout(() => cancelMaliBottleneckIsolation(), 18);
+      const rPbr = await pbrP;
+      expect(rPbr?.failedStep?.failurePhase).toBe('pbr_wait');
+      expect(rPbr?.failedStep?.textureReadiness).toBe('TIMEOUT');
+      expect(rPbr?.failedStep?.pbrWaitDurationMs).toBeGreaterThanOrEqual(0);
+      expect(rPbr?.failedStep?.totalEventsObserved).toBe(0);
+
+      // 4. Synchronous config_apply exception
+      failOnConfig = true;
+      const rCfg = await runMaliBottleneckIsolation({ variantIds: ['V4'] });
+      expect(rCfg?.runState).toBe('failed');
+      expect(rCfg?.failedStep?.failurePhase).toBe('config_apply');
+      expect(rCfg?.failedStep?.errorMessage).toContain('Sync config_apply boom');
+      expect(rCfg?.failedStep?.configApplyDurationMs).toBeGreaterThanOrEqual(0);
+      expect(rCfg?.failedStep?.totalEventsObserved).toBe(0);
+      expect(rCfg?.restorationStatus).toBe('PASS');
+      expect(rCfg?.restorationDurationMs).toBeGreaterThanOrEqual(0);
+
+      // 5. Markdown with <= 20 events prints all retained records without omission marker
+      const smallMd = formatMaliReportMarkdown({
+        ...rCfg!,
+        failedStep: {
+          ...rCfg!.failedStep!,
+          totalEventsObserved: 3,
+          retainedEventCount: 3,
+          events: [
+            { seq: 1, relativeTimestampMs: 1, nowMs: 1001, gpuTimingMode: 'frame', isRenderSampleValid: true, activeRenderExclusionReason: null, rawFrameIntervalMs: 16.6, boundedFrameIntervalMs: 16.6, cpuUpdateMs: 1, cpuSubmitMs: 2, drawCalls: 10 },
+            { seq: 2, relativeTimestampMs: 18, nowMs: 1018, gpuTimingMode: 'frame', isRenderSampleValid: false, activeRenderExclusionReason: 'page_hidden', rawFrameIntervalMs: null, boundedFrameIntervalMs: null, cpuUpdateMs: 1, cpuSubmitMs: 2, drawCalls: 10 },
+            { seq: 3, relativeTimestampMs: 35, nowMs: 1035, gpuTimingMode: 'frame', isRenderSampleValid: true, activeRenderExclusionReason: null, rawFrameIntervalMs: 16.7, boundedFrameIntervalMs: 16.7, cpuUpdateMs: 1, cpuSubmitMs: 2, drawCalls: 10 },
+          ],
+        },
+      });
+      expect(smallMd).toContain('#1 +1ms');
+      expect(smallMd).toContain('#2 +18ms');
+      expect(smallMd).toContain('#3 +35ms');
+      expect(smallMd).not.toContain('omitted in Markdown');
+    } finally {
+      unregB();
+      unregP();
+    }
+
+    // 6. V1 DPR probe succeeds (effectiveDpr changes) then V1 warm-up fails -> dprProbeDurationMs preserved
+    const caps2 = createMaliCaps();
+    const qm2 = createGraphicsQualityManager({
+      renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(),
+      materials: { applyPbrBundle: vi.fn(), applyGraphicsConfig: vi.fn() } as any,
+      lighting: { applyGraphicsConfig: vi.fn() } as any,
+      postfx: { applyGraphicsConfig: vi.fn(), setAdaptiveOverrides: vi.fn() } as any,
+      textureRegistry: { mapRequestedResolutionToTier: () => 2048, requestTier: vi.fn(), updateFiltering: vi.fn() } as any,
+      studioEnv: { applyQuality: vi.fn(), getCurrentTexture: () => null, dispose: vi.fn() },
+      initialConfig: cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra), capabilities: caps2,
+    });
+    const listeners2 = new Set<(ev: any) => void>();
+    const unregB2 = registerReactorGpuAuditBridge({
+      vendor: caps2.vendor, renderer: caps2.rendererName, powerPreference: 'high-performance', capabilities: caps2,
+      getEffectiveConfig: () => qm2.getEffectiveConfig(), getEffectiveRenderScale: () => qm2.getEffectiveConfig().renderScale,
+      getPixelRatio: () => 1, getAdaptiveOverrides: () => ({}), getRuntimeDimensions: () => ({ drawingBufferWidth: 1000, drawingBufferHeight: 800, canvasWidth: 1000, canvasHeight: 800, bloomTargetWidth: 500, bloomTargetHeight: 400 }),
+      getWebglState: () => 'available', getInfo: () => ({ calls: 100, triangles: 1000, points: 100, lines: 0, frame: 1, geometries: 1, textures: 1 }),
+      getRuntimeProfilerSnapshot: () => ({
+        gpuTimerSupported: false, gpuTimingMode: 'frame', gpuSampleValid: false, gpuSampleAgeMs: null, lastGpuTimeMs: null, achievedAppFps: 10,
+        rawActiveFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 1 },
+        boundedFrameInterval: { avg: 100, p50: 100, p95: null, p99: null, sampleCount: 1 },
+        allRawIntervalCount: 0, allLongStallCount: 0, hiddenIntervalCount: 0, droppedIntervalCount: 0, throttledIntervalCount: 0, rawFrameIntervalCount: 0, activeLongStallCount: 0,
+        cpuUpdate: { avg: 1, p50: 1, p95: null, p99: null, sampleCount: 1 }, cpuSubmit: { avg: 1, p50: 1, p95: null, p99: null, sampleCount: 1 },
+        gpuTime: { avg: null, p50: null, p95: null, p99: null, sampleCount: 0 }, diagnosticPassTimingsMs: {},
+        rendererInfo: { calls: 100, triangles: 1000, points: 100, lines: 0, geometries: 1, textures: 1 }, estimatedResourceMemoryBytes: null,
+      }),
+      setGpuTimingMode: () => {},
+    });
+    const unregP2 = registerReactorValidationCapturePort({
+      acquireValidationRenderGate: () => () => {}, isValidationRenderGateActive: () => false,
+      acquireQualityWatcherSuppression: () => () => {}, isQualityWatcherSuppressed: () => false,
+      setTransientDiagnosticConfig: (cfg) => qm2.setTransientDiagnosticConfig(cfg), getTransientDiagnosticConfig: () => qm2.getTransientDiagnosticConfig(),
+      getQualityManagerSnapshot: () => qm2.getQualityManagerSnapshot(), restoreQualityManagerSnapshot: (s) => qm2.restoreQualityManagerSnapshot(s),
+      getEffectiveGraphicsConfig: () => qm2.getEffectiveConfig(), getGpuCapabilities: () => caps2,
+      getAntialiasingState: () => ({} as any), getActivePbrTier: () => 2048, getExpectedPbrTier: () => 2048,
+      enterValidationSession: () => ({} as any), applyValidationStageMode: () => {}, captureValidationSnapshot: () => ({} as any),
+      exitValidationSession: () => ({ ok: true, errors: [] }), isValidationIsolationActive: () => false, isLazyIsolationHelperAllocated: () => false,
+      subscribeDiagnosticFrameSamples: (l) => { listeners2.add(l); return () => { listeners2.delete(l); }; },
+      getDiagnosticFrameSampleSubscriberCount: () => listeners2.size,
+      getEffectiveDpr: () => (qm2.getEffectiveConfig().targetDpr === 1.0 ? 1.0 : 1.5),
+    });
+    const pump2 = setInterval(() => {
+      recordReactorCompletedFrame();
+      if (qm2.getEffectiveConfig().targetDpr !== 1.0) {
+        for (const l of Array.from(listeners2)) l(makeSample(140));
+      } else {
+        for (const l of Array.from(listeners2)) l(makeSample(140, { reason: 'scheduler_paused' }));
+      }
+    }, 2);
+    try {
+      const rV1WarmupFail = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2, b0WarmupMinMs: 4, stepWarmupMinFrames: 3, stepWarmupMinMs: 4,
+        minValidSamples: 5, measureMinMs: 8, measureMaxMs: 200, pbrPollIntervalMs: 2, frameTimeoutMs: 30, variantIds: ['V1'],
+      });
+      expect(rV1WarmupFail?.failedStep?.stepId).toBe('V1');
+      expect(rV1WarmupFail?.failedStep?.failurePhase).toBe('warmup');
+      expect(rV1WarmupFail?.failedStep?.dprProbeDurationMs).toBeGreaterThanOrEqual(0);
+    } finally {
+      clearInterval(pump2);
+      unregB2();
+      unregP2();
+    }
+
+    // 7. Preflight failure (missing bridge) -> restorationDurationMs is null & configuredTargetFps captured
+    settingsStore.targetFps = '144';
+    const rPreflight = await runMaliBottleneckIsolation({ variantIds: ['V4'] });
+    expect(rPreflight?.runState).toBe('failed');
+    expect(rPreflight?.restorationDurationMs).toBeNull();
+    expect(rPreflight?.failedStep).toBeNull();
+    expect(rPreflight?.environment.configuredTargetFps).toBe('144');
+  });
 });
+
+
