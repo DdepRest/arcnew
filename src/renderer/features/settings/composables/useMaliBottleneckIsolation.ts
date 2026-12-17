@@ -122,7 +122,9 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
   const activeRawListenerCleanup: { current: (() => void) | null } = { current: null };
   let capturePort: ReactorValidationCapturePort | null = null, gpuBridge: ReactorGpuAuditBridge | null = null;
   let uiStore: ReturnType<typeof useUIStore> | null = null, settingsStore: ReturnType<typeof useSettingsStore> | null = null, ecoStore: ReturnType<typeof useEcoStore> | null = null;
-  let snapshot: UserDiagnosticStateSnapshot | null = null, r7Reached = false, removeEnvListeners: (() => void) | null = null;
+  let snapshot: UserDiagnosticStateSnapshot | null = null, r7Reached = false;
+  const envListenersCleanup: { current: (() => void) | null } = { current: null };
+  const clearEnvListeners = () => { const fn = envListenersCleanup.current; if (!fn) return; envListenersCleanup.current = null; try { fn(); } catch {} };
   let transactionStarted = false, restorationAttempted = false, restorationOutcome: TransactionalRestorationOutcome | null = null;
   let initialTimingMode: GpuTimingMode | null = null, runtimeTimingModeVerified: 'frame' | null = null;
   const startedAtMs = performance.now(), reportId = `arc100-${Date.now()}`, generatedAtIso = new Date().toISOString();
@@ -244,7 +246,7 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
       const onContextLost = () => { activeAbortReason = 'Aborted: WebGL context lost during measurement'; abortController.abort(); };
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onVisibility);
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('webglcontextlost', onContextLost, true);
-      removeEnvListeners = () => {
+      envListenersCleanup.current = () => {
         if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onVisibility);
         if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('webglcontextlost', onContextLost, true);
       };
@@ -313,7 +315,7 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
         abortReason = activeAbortReason || 'Cancelled by user';
         if (!wasCancelled) hasTechError = true;
       } else { hasTechError = true; abortReason = String(runErr?.message || runErr); }
-    } finally { removeEnvListeners?.(); removeEnvListeners = null; }
+    } finally { clearEnvListeners(); }
 
     runRestorationOnce();
     const restoration: TransactionalRestorationOutcome = restorationOutcome ?? {
@@ -354,7 +356,7 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
     progressState.value = { runState: 'failed', phaseLabel: failReport.abortReason ?? msg, currentStepId: null, currentStepIndex: 0, totalStepsPlanned: 0, progressPercent: 0, elapsedMs: failReport.totalDurationMs };
     return failReport;
   } finally {
-    removeEnvListeners?.();
+    clearEnvListeners();
     if (activeRawListenerCleanup.current) { const fn = activeRawListenerCleanup.current; activeRawListenerCleanup.current = null; try { fn(); } catch {} }
     if (releaseValidationGate) { const fn = releaseValidationGate; releaseValidationGate = null; try { fn(); } catch {} }
     if (releaseEcoOverride) { const fn = releaseEcoOverride; releaseEcoOverride = null; try { fn(); } catch {} }
