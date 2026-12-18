@@ -200,8 +200,9 @@ export function classifyBottleneck(input: BottleneckSampleInput): BottleneckClas
  * Builds runtime-only AdaptiveRuntimeOverrides tailored to the detected bottleneck class.
  * - `gpu-bound`: reduces peripheral fill-rate (DOF, volumetric, bloom & GTAO scale) before touching renderScale/MSAA
  *   to preserve central core/logo/ARC-096 sharpness as long as possible.
- * - `cpu-bound`: uses ONLY safe CPU controls (`particleDensityCap`, `volumetricRays`, `shadowQuality`, `dynamicPointLights`);
- *   keeps `renderScale` intact and NEVER uses 2*dt animation skips or secondary detail throttling.
+ * - `cpu-bound`: uses CPU-oriented controls at Steps 1-2 (`particleDensityCap`, `volumetricRays`, `shadowQuality`,
+ *   and early `dynamicPointLights: 'eco'` at Step 2) and measured `renderScale` reduction at Steps 3-4 (0.85 / 0.75);
+ *   NEVER uses 2*dt animation skips or secondary detail throttling.
  * - `mixed` / `unknown`: conservative balanced ladder (matches legacy 4-step behavior).
  */
 export function buildBottleneckAwareOverrides(
@@ -242,6 +243,7 @@ export function buildBottleneckAwareOverrides(
         particleDensityCap: Math.min(sanitizedBase.particleDensity, 25) as GraphicsConfig['particleDensity'],
         shadowQuality: 'off',
         dynamicPointLights: 'eco',
+        renderScale: sanitizedBase.renderScale < 0.85 ? sanitizedBase.renderScale : 0.85,
       };
     }
     return {
@@ -249,6 +251,7 @@ export function buildBottleneckAwareOverrides(
       particleDensityCap: Math.min(sanitizedBase.particleDensity, 25) as GraphicsConfig['particleDensity'],
       shadowQuality: 'off',
       dynamicPointLights: 'eco',
+      renderScale: sanitizedBase.renderScale < 0.75 ? sanitizedBase.renderScale : 0.75,
     };
   }
 
