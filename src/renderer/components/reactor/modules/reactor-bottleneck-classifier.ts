@@ -220,7 +220,6 @@ export function buildBottleneckAwareOverrides(
       : stepDownInList(sanitizedBase.renderScale, NORMAL_RENDER_SCALES);
   const step3Ao = stepDownInList(sanitizedBase.aoMode, AO_ORDER);
   const step3Msaa = stepDownMsaaOneNotch(sanitizedBase.msaaSamples, sanitizedBase.colorBufferPrecision, caps);
-  const stepLightDown = stepDownInList(sanitizedBase.dynamicPointLights, LIGHT_ORDER);
 
   if (bottleneck === 'cpu-bound') {
     if (step === 1) {
@@ -234,6 +233,7 @@ export function buildBottleneckAwareOverrides(
         volumetricRays: false,
         particleDensityCap: Math.min(sanitizedBase.particleDensity, 50) as GraphicsConfig['particleDensity'],
         shadowQuality: step2Shadow,
+        dynamicPointLights: 'eco',
       };
     }
     if (step === 3) {
@@ -241,7 +241,7 @@ export function buildBottleneckAwareOverrides(
         volumetricRays: false,
         particleDensityCap: Math.min(sanitizedBase.particleDensity, 25) as GraphicsConfig['particleDensity'],
         shadowQuality: 'off',
-        dynamicPointLights: stepLightDown,
+        dynamicPointLights: 'eco',
       };
     }
     return {

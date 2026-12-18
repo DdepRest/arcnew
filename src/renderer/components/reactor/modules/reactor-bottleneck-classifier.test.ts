@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  applyAdaptiveOverridesToConfig,
   classifyBottleneck,
   buildBottleneckAwareOverrides,
 } from './reactor-bottleneck-classifier';
@@ -160,5 +161,54 @@ describe('reactor-bottleneck-classifier (ARC-097)', () => {
     expect(unknown.headroomConfirmed).toBe(false);
     expect(unknown.kind).toBe('unknown');
     expect(unknown.totalCpuMs).toBeNull();
+  });
+
+  it('activates dynamicPointLights=eco early at CPU-bound Step 2 monotonically through Steps 3-4 while preserving Step 1, saved config, and non-CPU paths (ARC-104)', () => {
+    const base = cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra);
+    const snapshotBefore = JSON.stringify(base);
+
+    // Step 1 keeps light tier untouched
+    const cpuStep1 = buildBottleneckAwareOverrides(1, 'cpu-bound', base, MOCK_CAPS);
+    expect(cpuStep1.dynamicPointLights).toBeUndefined();
+    expect(cpuStep1.volumetricRays).toBe(false);
+    expect(cpuStep1.particleDensityCap).toBe(60);
+    const effStep1 = applyAdaptiveOverridesToConfig(cloneGraphicsConfig(base), cpuStep1, MOCK_CAPS);
+    expect(effStep1.dynamicPointLights).toBe(base.dynamicPointLights);
+
+    // Step 2 switches dynamicPointLights to 'eco' while keeping volumetric, particle, and shadow overrides
+    const cpuStep2 = buildBottleneckAwareOverrides(2, 'cpu-bound', base, MOCK_CAPS);
+    expect(cpuStep2.volumetricRays).toBe(false);
+    expect(cpuStep2.particleDensityCap).toBe(50);
+    expect(cpuStep2.shadowQuality).toBe('soft1024');
+    expect(cpuStep2.dynamicPointLights).toBe('eco');
+    const effStep2 = applyAdaptiveOverridesToConfig(cloneGraphicsConfig(base), cpuStep2, MOCK_CAPS);
+    expect(effStep2.dynamicPointLights).toBe('eco');
+    expect(effStep2.shadowQuality).toBe('soft1024');
+
+    // Steps 3 and 4 remain monotonically at 'eco' without restoring 'standard'
+    const cpuStep3 = buildBottleneckAwareOverrides(3, 'cpu-bound', base, MOCK_CAPS);
+    const cpuStep4 = buildBottleneckAwareOverrides(4, 'cpu-bound', base, MOCK_CAPS);
+    expect(cpuStep3.dynamicPointLights).toBe('eco');
+    expect(cpuStep3.shadowQuality).toBe('off');
+    expect(cpuStep3.particleDensityCap).toBe(25);
+    expect(cpuStep4.dynamicPointLights).toBe('eco');
+    expect(cpuStep4.shadowQuality).toBe('off');
+    expect(cpuStep4.particleDensityCap).toBe(25);
+
+    const effStep3 = applyAdaptiveOverridesToConfig(cloneGraphicsConfig(base), cpuStep3, MOCK_CAPS);
+    const effStep4 = applyAdaptiveOverridesToConfig(cloneGraphicsConfig(base), cpuStep4, MOCK_CAPS);
+    expect(effStep3.dynamicPointLights).toBe('eco');
+    expect(effStep4.dynamicPointLights).toBe('eco');
+
+    // GPU-bound, mixed, and unknown ladders remain unchanged at Step 2 & Step 3
+    for (const kind of ['gpu-bound', 'mixed', 'unknown'] as const) {
+      expect(buildBottleneckAwareOverrides(1, kind, base, MOCK_CAPS).dynamicPointLights).toBeUndefined();
+      expect(buildBottleneckAwareOverrides(2, kind, base, MOCK_CAPS).dynamicPointLights).toBeUndefined();
+      expect(buildBottleneckAwareOverrides(3, kind, base, MOCK_CAPS).dynamicPointLights).toBeUndefined();
+      expect(buildBottleneckAwareOverrides(4, kind, base, MOCK_CAPS).dynamicPointLights).toBe('eco');
+    }
+
+    // Saved GraphicsConfig remains untouched
+    expect(JSON.stringify(base)).toBe(snapshotBefore);
   });
 });
