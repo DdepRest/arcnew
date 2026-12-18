@@ -35,6 +35,7 @@ import {
   resetSelectedDiagnosticScenarioForTests,
   resolveActiveDiagnosticScenario,
   resolveBenchmarkDisplayState,
+  resolveBenchmarkGroupViewModel,
   resolveBenchmarkVerdictPresentation,
   resolveSavedReportCoverage,
   resolveScenarioForSearchTarget,
@@ -286,7 +287,7 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
               verdictPresentation: resolveBenchmarkVerdictPresentation(
                 activeReport,
                 tab,
-                cov?.mode === tab ? cov : null
+                state === 'completed_with_samples' && cov?.mode === tab ? cov : dispCov
               ),
               tabBtnClass: () => '',
               switchBenchmarkMode: () => {},
@@ -652,5 +653,159 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     expect(failedPayload.exportMetadata.incompleteOrAbortedRun).toBe(true);
     expect(failedPayload.exportMetadata.lastRunError).toBe('WebGL context lost');
     expect(failedPayload.exportMetadata.coverage.label).toBe('2/5');
+  });
+
+  it('uses displayedCoverage for verdictPresentation when saved report has raw frames without valid FPS after empty/failed run or mode switch', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Balanced');
+    const diag = useRenderBottleneckDiag();
+
+    // Seed saved presets report with post-warmup raw frames without valid FPS (samplesCount > 0, avgFps === null)
+    const rawOnlyPresetsRun = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      if (step === 0) {
+        await vi.advanceTimersByTimeAsync(1000);
+        recordDiagnosticFrameSample({ fps: null, frameTime: 16.9, threeUpdateTime: 1.1, drawCalls: 30, particleCount: 60 });
+        await vi.advanceTimersByTimeAsync(2200);
+      } else {
+        await vi.advanceTimersByTimeAsync(3200);
+      }
+    }
+    const rawOnlyReport = await rawOnlyPresetsRun;
+    expect(rawOnlyReport.presets.Eco.samplesCount).toBe(1);
+    expect(rawOnlyReport.presets.Eco.avgFps).toBeNull();
+
+    // Case 1a: subsequent run finishes empty (0 frames) => completed_empty in same mode
+    const emptyPresetsRun = runPresetBenchmark();
+    await vi.advanceTimersByTimeAsync(5 * 3200 + 50);
+    await emptyPresetsRun;
+    expect(diag.lastRunOutcome.value).toBe('completed_empty');
+    expect(diag.lastRunCoverage.value?.rawFrameCount).toBe(0);
+
+    const afterEmptyVm = resolveBenchmarkGroupViewModel(
+      diag.report.value,
+      'presets',
+      false,
+      diag.lastRunOutcome.value,
+      diag.lastRunCoverage.value
+    );
+    expect(afterEmptyVm.displayState).toBe('completed_empty');
+    expect(afterEmptyVm.showPreviousSavedBlock).toBe(true);
+    expect(afterEmptyVm.displayedCoverage.rawFrameCount).toBe(1);
+    expect(afterEmptyVm.verdictPresentation.isPartialWarning).toBe(true);
+    expect(afterEmptyVm.verdictPresentation.headline).toBe('Кадры получены без валидных замеров FPS (0/5)');
+
+    // Case 1b: subsequent run fails with 0 frames => failed in same mode
+    const afterFailedVm = resolveBenchmarkGroupViewModel(
+      rawOnlyReport,
+      'presets',
+      false,
+      'failed',
+      { mode: 'presets', measuredCount: 0, totalCount: 5, label: '0/5', isComplete: false, rawFrameCount: 0 }
+    );
+    expect(afterFailedVm.displayState).toBe('failed');
+    expect(afterFailedVm.showPreviousSavedBlock).toBe(true);
+    expect(afterFailedVm.displayedCoverage.rawFrameCount).toBe(1);
+    expect(afterFailedVm.verdictPresentation.isPartialWarning).toBe(true);
+    expect(afterFailedVm.verdictPresentation.headline).toBe('Кадры получены без валидных замеров FPS (0/5)');
+
+    // Case 2: same saved raw-frame report viewed after running & switching from the other mode
+    const stagesRun = runDiagnosticSweep();
+    for (let st = 0; st < 4; st++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 1.3, drawCalls: 30, particleCount: 70 });
+      await vi.advanceTimersByTimeAsync(3000);
+    }
+    const combinedReport = await stagesRun;
+    expect(diag.lastRunCoverage.value?.mode).toBe('subsystems');
+
+    const switchedBackToPresetsVm = resolveBenchmarkGroupViewModel(
+      combinedReport,
+      'presets',
+      false,
+      diag.lastRunOutcome.value,
+      diag.lastRunCoverage.value
+    );
+    expect(switchedBackToPresetsVm.displayState).toBe('saved');
+    expect(switchedBackToPresetsVm.displayedCoverage).toMatchObject({ mode: 'presets', measuredCount: 0, rawFrameCount: 1 });
+    expect(switchedBackToPresetsVm.verdictPresentation.isPartialWarning).toBe(true);
+    expect(switchedBackToPresetsVm.verdictPresentation.headline).toBe('Кадры получены без валидных замеров FPS (0/5)');
+
+    // Verify rendered component HTML displays matching previous-saved coverage and raw-frame verdict (not "не выполнялись")
+    const benchFn = compileSfcTemplate('./DiagnosticsRenderBenchmarkGroup.vue');
+    const html = await renderToString(
+      createSSRApp(
+        defineComponent({
+          setup: () => ({
+            isDiagLocked: false,
+            store: { graphicsPreset: 'Balanced', applyGraphicsPreset: () => {} },
+            benchmarkTab: 'presets',
+            activeStage: 'auto',
+            isSweepRunning: false,
+            sweepCurrentStage: null,
+            sweepCurrentPreset: null,
+            sweepProgressPercent: 0,
+            sweepRemainingSec: 0,
+            report: combinedReport,
+            lastRunOutcome: 'completed_empty',
+            lastRunError: null,
+            lastRunCoverage: { mode: 'presets', measuredCount: 0, totalCount: 5, label: '0/5', isComplete: false, rawFrameCount: 0 },
+            ...afterEmptyVm,
+            presetIds: ['Eco', 'Balanced', 'HighFidelity', 'Cinematic', 'Ultra'],
+            stageOptions: [],
+            isConfirmationOpen: false,
+            isDiagJsonCopied: false,
+            effectiveErrorText: null,
+            tabBtnClass: () => '',
+            switchBenchmarkMode: () => {},
+            handleConfirmRun: () => {},
+            handleCopyDiagJson: () => {},
+            formatDelta: () => '—',
+            fmtScalar: () => '—',
+            setDiagnosticStage: () => {},
+          }),
+          render: benchFn,
+        })
+      )
+    );
+    expect(html).toContain('data-testid="benchmark-previous-saved-block"');
+    expect(html).toContain('кадров: 1');
+    expect(html).toContain('Кадры получены без валидных замеров FPS (0/5)');
+    expect(html).not.toContain('Замеры профилей графики не выполнялись');
+
+    // Symmetric check for subsystems mode: raw frames without valid FPS after failed/empty run & mode switch
+    const rawStagesReport = {
+      ...combinedReport,
+      stages: {
+        ...combinedReport.stages,
+        1: { ...combinedReport.stages[1], samplesCount: 2, avgFps: null, minFps: null, frameTimeMs: null },
+        2: { ...combinedReport.stages[2], samplesCount: 0, avgFps: null, minFps: null, frameTimeMs: null },
+        3: { ...combinedReport.stages[3], samplesCount: 0, avgFps: null, minFps: null, frameTimeMs: null },
+        4: { ...combinedReport.stages[4], samplesCount: 0, avgFps: null, minFps: null, frameTimeMs: null },
+      },
+    };
+    const subsystemsAfterEmptyVm = resolveBenchmarkGroupViewModel(
+      rawStagesReport,
+      'subsystems',
+      false,
+      'completed_empty',
+      { mode: 'subsystems', measuredCount: 0, totalCount: 4, label: '0/4', isComplete: false, rawFrameCount: 0 }
+    );
+    expect(subsystemsAfterEmptyVm.displayedCoverage.rawFrameCount).toBe(2);
+    expect(subsystemsAfterEmptyVm.verdictPresentation.isPartialWarning).toBe(true);
+    expect(subsystemsAfterEmptyVm.verdictPresentation.headline).toBe('Кадры получены без валидных замеров этапов (0/4)');
+
+    const subsystemsAfterSwitchVm = resolveBenchmarkGroupViewModel(
+      rawStagesReport,
+      'subsystems',
+      false,
+      'completed_with_samples',
+      { mode: 'presets', measuredCount: 5, totalCount: 5, label: '5/5', isComplete: true, rawFrameCount: 5 }
+    );
+    expect(subsystemsAfterSwitchVm.displayState).toBe('saved');
+    expect(subsystemsAfterSwitchVm.displayedCoverage.rawFrameCount).toBe(2);
+    expect(subsystemsAfterSwitchVm.verdictPresentation.isPartialWarning).toBe(true);
+    expect(subsystemsAfterSwitchVm.verdictPresentation.headline).toBe('Кадры получены без валидных замеров этапов (0/4)');
   });
 });

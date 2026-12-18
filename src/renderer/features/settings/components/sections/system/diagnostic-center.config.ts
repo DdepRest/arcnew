@@ -361,7 +361,11 @@ export function resolveBenchmarkGroupViewModel(
   const displayedCoverage = displayState === 'completed_with_samples' && matchedCoverage
     ? matchedCoverage
     : resolveSavedReportCoverage(report, benchmarkTab);
-  const verdictPresentation = resolveBenchmarkVerdictPresentation(report, benchmarkTab, matchedCoverage);
+  const verdictCoverage =
+    displayState === 'completed_with_samples' && matchedCoverage
+      ? matchedCoverage
+      : displayedCoverage;
+  const verdictPresentation = resolveBenchmarkVerdictPresentation(report, benchmarkTab, verdictCoverage);
   const showPreviousSavedBlock = (displayState === 'failed' || displayState === 'completed_empty') && hasSavedSamples;
   const showDetailsDisclosure = displayState !== 'running' && (showPreviousSavedBlock || (displayState !== 'failed' && displayState !== 'completed_empty'));
   const modeWarningText = benchmarkTab === 'presets'
