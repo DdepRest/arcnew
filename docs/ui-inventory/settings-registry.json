@@ -994,6 +994,42 @@
       "synonyms": ["логирование fps", "консоль разработчика", "devtools", "fps log"]
     },
     {
+      "id": "system.diag.mali_isolation",
+      "path": "settings/system/diag/maliIsolation",
+      "label": "Найти узкие места рендера (OFAT V1–V11)",
+      "type": "action",
+      "description": "Пошаговое обратимое отключение факторов рендера (V1–V11) с парным контролем B→V→B для поиска причины низкого FPS",
+      "file": "src/renderer/features/settings/components/sections/system/MaliBottleneckIsolationCard.vue:12",
+      "docSection": "4.3 Секция diagnostics",
+      "duplicates": [],
+      "frequency": "advanced",
+      "synonyms": ["mali", "ofat", "v1", "v11", "изоляция", "узкие места", "bottleneck", "тормозит", "низкий fps", "arc-100", "просадки"]
+    },
+    {
+      "id": "system.diag.gpu_environment",
+      "path": "settings/system/diag/gpuEnvironment",
+      "label": "Проверить GPU и окружение Реактора",
+      "type": "action",
+      "description": "Комплексная 6-фазная валидация среды WebGL2, MSAA-тиров, 5 профилей графики, PostFX AA и 5 стадий PBR-освещения",
+      "file": "src/renderer/features/settings/components/sections/system/UnifiedGpuDiagnosticsCard.vue:12",
+      "docSection": "4.3 Секция diagnostics",
+      "duplicates": [],
+      "frequency": "advanced",
+      "synonyms": ["gpu", "webgl2", "msaa", "pbr", "окружение", "валидация", "единая диагностика", "arc-068", "html отчет", "освещение"]
+    },
+    {
+      "id": "system.diag.render_stage_mode",
+      "path": "settings/system/diag/renderStageMode",
+      "label": "Сравнить профили и подсистемы графики (Бенчмарк)",
+      "type": "action",
+      "description": "Замер FPS 5 постоянных профилей (Eco → Balanced → High Fidelity → Cinematic → Ultra) и изоляция узлов рендера 1–4",
+      "file": "src/renderer/features/settings/components/sections/system/DiagnosticsRenderBenchmarkGroup.vue:12",
+      "docSection": "4.3 Секция diagnostics",
+      "duplicates": [],
+      "frequency": "advanced",
+      "synonyms": ["бенчмарк", "профили графики", "eco", "balanced", "highfidelity", "cinematic", "ultra", "узлы 1-4", "2d canvas", "pointlight", "частицы", "автоподбор"]
+    },
+    {
       "id": "system.perf.target_fps",
       "path": "settings/system/perf/targetFps",
       "label": "Целевая частота кадров (Target FPS)",

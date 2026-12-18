@@ -1,0 +1,509 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import * as VueRuntime from 'vue';
+import { createSSRApp, defineComponent, h, watch } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { parse as parseSfc, compileTemplate } from '@vue/compiler-sfc';
+import * as ts from 'typescript';
+import { createPinia, setActivePinia } from 'pinia';
+import { useUIStore } from '../../../../../stores/ui.store';
+import { useSettingsStore } from '../../../stores/settings.store';
+import { GRAPHICS_STORAGE_KEYS } from '../../../logic/graphics-presets';
+import {
+  getDiagnosticLockOwner,
+  releaseDiagnosticExecutionLock,
+  tryAcquireDiagnosticExecutionLock,
+  activeDiagnosticLockOwner,
+  type DiagnosticLockOwner,
+} from '../../../logic/diagnostic-execution-lock';
+import {
+  recordDiagnosticFrameSample,
+  registerBottleneckRawSampleListener,
+  resetBenchmarkRunStateForTests,
+  runDiagnosticSweep,
+  runPresetBenchmark,
+  useRenderBottleneckDiag,
+} from '../../../composables/useRenderBottleneckDiag';
+import { searchSettingsInRegistry } from '../../../composables/useSettingsSearch';
+import {
+  DIAGNOSTIC_SCENARIOS,
+  buildBenchmarkExportPayload,
+  isUserDiagnosticScenarioLocked,
+  mapLockOwnerToScenario,
+  resetSelectedDiagnosticScenarioForTests,
+  resolveActiveDiagnosticScenario,
+  resolveBenchmarkDisplayState,
+  resolveBenchmarkVerdictPresentation,
+  resolveScenarioForSearchTarget,
+  selectedScenario,
+} from './diagnostic-center.config';
+
+function compileSfcTemplate(relPath: string) {
+  const fullPath = path.resolve(__dirname, relPath);
+  const src = fs.readFileSync(fullPath, 'utf8');
+  const { descriptor, errors } = parseSfc(src, { filename: fullPath });
+  expect(errors).toEqual([]);
+  const compiled = compileTemplate({
+    source: descriptor.template!.content,
+    filename: fullPath,
+    id: fullPath,
+    compilerOptions: {
+      mode: 'function',
+      isTS: true,
+      expressionPlugins: ['typescript'],
+    },
+  });
+  expect(compiled.errors).toEqual([]);
+  const transpiled = ts.transpileModule(compiled.code, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.None,
+    },
+  });
+  return new Function('Vue', transpiled.outputText)(VueRuntime);
+}
+
+function readLocalSource(relPath: string): string {
+  return fs.readFileSync(path.resolve(__dirname, relPath), 'utf8');
+}
+
+const PassThrough = defineComponent({
+  props: ['title', 'subtitle', 'indexLabel', 'badgeText', 'description', 'label', 'tech', 'statusLabel', 'statusTone', 'items'],
+  setup(_props, { slots }) {
+    return () => h('div', [slots.summary?.(), slots.default?.()]);
+  },
+});
+
+describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => {
+  let storageMap: Record<string, string>;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    storageMap = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => (k in storageMap ? storageMap[k] : null),
+      setItem: (k: string, v: string) => {
+        storageMap[k] = String(v);
+      },
+      removeItem: (k: string) => {
+        delete storageMap[k];
+      },
+      clear: () => {
+        storageMap = {};
+      },
+    });
+    for (const owner of ['arc065', 'preset-benchmark', 'bottleneck-sweep', 'unified-gpu-diag', 'mali-isolation-diag'] as DiagnosticLockOwner[]) {
+      releaseDiagnosticExecutionLock(owner);
+    }
+    resetSelectedDiagnosticScenarioForTests();
+    resetBenchmarkRunStateForTests();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    for (const owner of ['arc065', 'preset-benchmark', 'bottleneck-sweep', 'unified-gpu-diag', 'mali-isolation-diag'] as DiagnosticLockOwner[]) {
+      releaseDiagnosticExecutionLock(owner);
+    }
+  });
+
+  it('defaults to bottleneck-isolation, never persists selectedScenario to localStorage, and resolves locks accurately', () => {
+    expect(selectedScenario.value).toBe('bottleneck-isolation');
+    expect(resolveActiveDiagnosticScenario(selectedScenario.value, null)).toBe('bottleneck-isolation');
+
+    selectedScenario.value = 'gpu-environment';
+    expect(Object.keys(storageMap)).toHaveLength(0);
+
+    expect(mapLockOwnerToScenario('mali-isolation-diag')).toBe('bottleneck-isolation');
+    expect(mapLockOwnerToScenario('unified-gpu-diag')).toBe('gpu-environment');
+    expect(mapLockOwnerToScenario('preset-benchmark')).toBe('render-benchmark');
+    expect(mapLockOwnerToScenario('bottleneck-sweep')).toBe('render-benchmark');
+    expect(mapLockOwnerToScenario('arc065')).toBeNull();
+
+    expect(resolveActiveDiagnosticScenario('gpu-environment', 'arc065')).toBe('gpu-environment');
+    expect(isUserDiagnosticScenarioLocked('arc065')).toBe(false);
+    expect(isUserDiagnosticScenarioLocked('preset-benchmark')).toBe(true);
+    expect(resolveActiveDiagnosticScenario('bottleneck-isolation', 'preset-benchmark')).toBe('render-benchmark');
+  });
+
+  it('updates selectedScenario synchronously on flush:sync lock watcher before runner switches uiStore.activeTab to core', () => {
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const trace: string[] = [];
+
+    const stop = watch(
+      activeDiagnosticLockOwner,
+      (owner) => {
+        const mapped = mapLockOwnerToScenario(owner);
+        if (mapped) {
+          selectedScenario.value = mapped;
+          trace.push(`scenario:${mapped}:tab:${uiStore.activeTab}`);
+        }
+      },
+      { flush: 'sync' }
+    );
+
+    expect(tryAcquireDiagnosticExecutionLock('unified-gpu-diag')).toBe(true);
+    uiStore.activeTab = 'core';
+    trace.push(`tab:${uiStore.activeTab}`);
+
+    expect(selectedScenario.value).toBe('gpu-environment');
+    expect(trace).toEqual(['scenario:gpu-environment:tab:settings', 'tab:core']);
+    stop();
+  });
+
+  it('finds all 3 scenarios in settings-registry.json and prioritizes exact targetId over ambiguous query text', () => {
+    const maliSearch = searchSettingsInRegistry('узкие места mali');
+    expect(maliSearch.detailedResults.some((r) => r.id === 'system.diag.mali_isolation')).toBe(true);
+
+    const gpuSearch = searchSettingsInRegistry('webgl2 окружение gpu');
+    expect(gpuSearch.detailedResults.some((r) => r.id === 'system.diag.gpu_environment')).toBe(true);
+
+    const benchSearch = searchSettingsInRegistry('профили графики бенчмарк');
+    expect(benchSearch.detailedResults.some((r) => r.id === 'system.diag.render_stage_mode')).toBe(true);
+
+    // Exact target ID wins even if query contains another scenario keyword
+    expect(resolveScenarioForSearchTarget('system.diag.gpu_environment', 'mali benchmark')).toBe('gpu-environment');
+    expect(resolveScenarioForSearchTarget('system.diag.mali_isolation', 'eco ultra')).toBe('bottleneck-isolation');
+    expect(resolveScenarioForSearchTarget('system.diag.render_stage_mode', 'gpu webgl2')).toBe('render-benchmark');
+    // Unrelated group-02 row ID does not switch scenario
+    expect(resolveScenarioForSearchTarget('system.diag.status', 'cpu ram')).toBeNull();
+    // Free-text query fallback works when targetId equals query or is absent
+    expect(resolveScenarioForSearchTarget(null, 'pointlight частицы')).toBe('render-benchmark');
+  });
+
+  it('compiles all 5 SFC templates, removes nested SettingsGroups/(Windows) labels, preserves data-testids, and gates DEV ARC-065', async () => {
+    const selectorFn = compileSfcTemplate('./DiagnosticScenarioSelector.vue');
+    const maliFn = compileSfcTemplate('./MaliBottleneckIsolationCard.vue');
+    const gpuFn = compileSfcTemplate('./UnifiedGpuDiagnosticsCard.vue');
+    const benchFn = compileSfcTemplate('./DiagnosticsRenderBenchmarkGroup.vue');
+    const sectionFn = compileSfcTemplate('./DiagnosticsSection.vue');
+    expect(selectorFn).toBeTypeOf('function');
+    expect(maliFn).toBeTypeOf('function');
+    expect(gpuFn).toBeTypeOf('function');
+    expect(benchFn).toBeTypeOf('function');
+    expect(sectionFn).toBeTypeOf('function');
+
+    const maliSrc = readLocalSource('./MaliBottleneckIsolationCard.vue');
+    const gpuSrc = readLocalSource('./UnifiedGpuDiagnosticsCard.vue');
+    const benchSrc = readLocalSource('./DiagnosticsRenderBenchmarkGroup.vue');
+    const sectionSrc = readLocalSource('./DiagnosticsSection.vue');
+
+    expect(maliSrc).not.toContain('<SettingsGroup');
+    expect(gpuSrc).not.toContain('<SettingsGroup');
+    expect(benchSrc).not.toContain('<SettingsGroup');
+    expect(gpuSrc).not.toContain('(Windows)');
+    expect(benchSrc).not.toContain('window.confirm');
+
+    for (const id of ['mali-isolation-card', 'run-mali-isolation-btn', 'cancel-mali-isolation-btn', 'export-mali-json-btn', 'copy-mali-md-btn']) {
+      expect(maliSrc).toContain(`data-testid="${id}"`);
+    }
+    for (const id of ['unified-gpu-diagnostics-card', 'phase5-lighting-preset-select', 'run-unified-gpu-diag-btn', 'cancel-unified-gpu-diag-btn', 'export-unified-gpu-html-btn']) {
+      expect(gpuSrc).toContain(`data-testid="${id}"`);
+    }
+    expect(sectionSrc).toContain('import.meta.env.DEV');
+    expect(sectionSrc).toContain('ReactorDiagnosticsPanel.vue');
+    expect(sectionSrc).toContain('v-show="activeScenario === \'bottleneck-isolation\'"');
+    expect(sectionSrc).toContain('v-show="activeScenario === \'gpu-environment\'"');
+    expect(sectionSrc).toContain('v-show="activeScenario === \'render-benchmark\'"');
+
+    const selectorHtml = await renderToString(
+      createSSRApp(
+        defineComponent({
+          setup: () => ({
+            scenarios: DIAGNOSTIC_SCENARIOS,
+            activeScenario: 'gpu-environment',
+            disabled: false,
+            tabRefs: {},
+            setTabRef: () => {},
+            selectScenario: () => {},
+            handleKeydown: () => {},
+          }),
+          render: selectorFn,
+        })
+      )
+    );
+    expect(selectorHtml).toContain('role="tablist"');
+    expect(selectorHtml).toContain('aria-label="Сценарии диагностики"');
+    expect(selectorHtml).toContain('data-testid="diag-scenario-tab-gpu-environment"');
+    expect(selectorHtml).toContain('aria-selected="true"');
+    expect(selectorHtml).toContain('tabindex="0"');
+    expect(selectorHtml).toContain('tabindex="-1"');
+
+    // Render all key DiagnosticsRenderBenchmarkGroup states cleanly
+    const diag = useRenderBottleneckDiag();
+    const renderBenchState = async (overrides: Record<string, unknown>) =>
+      renderToString(
+        createSSRApp(
+          defineComponent({
+            components: { PassThrough },
+            setup: () => ({
+              isDiagLocked: false,
+              store: { graphicsPreset: 'Balanced', applyGraphicsPreset: () => {} },
+              benchmarkTab: 'presets',
+              activeStage: 'auto',
+              isSweepRunning: false,
+              sweepCurrentStage: null,
+              sweepCurrentPreset: null,
+              sweepProgressPercent: 0,
+              sweepRemainingSec: 0,
+              report: diag.report.value,
+              lastRunOutcome: 'idle',
+              lastRunError: null,
+              lastRunCoverage: null,
+              presetIds: ['Eco', 'Balanced', 'HighFidelity', 'Cinematic', 'Ultra'],
+              stageOptions: [],
+              isConfirmationOpen: false,
+              isDiagJsonCopied: false,
+              modeWarningText: 'Тест ~16 с',
+              effectiveErrorText: overrides.lastRunError ?? null,
+              displayState: resolveBenchmarkDisplayState(
+                Boolean(overrides.isSweepRunning),
+                (overrides.lastRunOutcome as any) || 'idle',
+                Boolean(overrides.hasSavedSamples)
+              ),
+              verdictPresentation: resolveBenchmarkVerdictPresentation(
+                diag.report.value,
+                'presets',
+                (overrides.lastRunCoverage as any) ?? null
+              ),
+              tabBtnClass: () => '',
+              switchBenchmarkMode: () => {},
+              handleConfirmRun: () => {},
+              handleCopyDiagJson: () => {},
+              formatDelta: () => '—',
+              fmtScalar: () => '—',
+              setDiagnosticStage: () => {},
+              ...overrides,
+            }),
+            render: benchFn,
+          })
+        )
+      );
+
+    expect(await renderBenchState({ isConfirmationOpen: true })).toContain('data-testid="benchmark-confirm-box"');
+    expect(await renderBenchState({ lastRunOutcome: 'failed', lastRunError: 'GPU reset' })).toContain('data-testid="benchmark-failed-banner"');
+    expect(await renderBenchState({ lastRunOutcome: 'completed_empty' })).toContain('data-testid="benchmark-empty-run-banner"');
+    expect(await renderBenchState({ isSweepRunning: true, sweepCurrentPreset: 'Balanced', sweepProgressPercent: 40, sweepRemainingSec: 9 })).toContain('role="progressbar"');
+  });
+
+  it('commits preset benchmark atomically with 5/5 coverage, applies recommendedPreset, updates activePreset, and exports metadata', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const uiStore = useUIStore();
+    const settingsStore = useSettingsStore();
+    uiStore.activeTab = 'settings';
+    settingsStore.applyGraphicsPreset('Eco');
+
+    const diag = useRenderBottleneckDiag();
+    const rawTapSamples: number[] = [];
+    const unsub = registerBottleneckRawSampleListener((s) => {
+      if (s.fps !== null) rawTapSamples.push(s.fps);
+    });
+
+    const runPromise = runPresetBenchmark();
+    // Immediately switches tab and acquires lock without touching saved presets yet
+    expect(uiStore.activeTab).toBe('core');
+    expect(getDiagnosticLockOwner()).toBe('preset-benchmark');
+    expect(diag.report.value.presets.Eco.samplesCount).toBe(0);
+
+    const fpsMap = [60, 60, 58, 42, 30];
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({
+        fps: fpsMap[step],
+        frameTime: Number((1000 / fpsMap[step]).toFixed(1)),
+        threeUpdateTime: 2.1,
+        drawCalls: 45,
+        particleCount: 100,
+      });
+      // Still isolated during run!
+      expect(diag.report.value.presets.Eco.samplesCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(2200);
+    }
+
+    const finalReport = await runPromise;
+    unsub();
+
+    expect(rawTapSamples).toHaveLength(5);
+    expect(diag.lastRunOutcome.value).toBe('completed_with_samples');
+    expect(diag.lastRunCoverage.value).toMatchObject({ mode: 'presets', measuredCount: 5, totalCount: 5, label: '5/5', isComplete: true, rawFrameCount: 5 });
+    expect(finalReport.recommendedPreset).toBe('HighFidelity');
+    expect(settingsStore.graphicsPreset).toBe('HighFidelity');
+    expect(finalReport.activePreset).toBe('HighFidelity');
+    expect(JSON.parse(storageMap.arc_render_diag_report_v5).activePreset).toBe('HighFidelity');
+    expect(uiStore.activeTab).toBe('settings');
+    expect(getDiagnosticLockOwner()).toBeNull();
+
+    const payload = buildBenchmarkExportPayload(finalReport, diag.lastRunOutcome.value, diag.lastRunCoverage.value, diag.lastRunError.value);
+    expect(payload.exportMetadata.lastRunOutcome).toBe('completed_with_samples');
+    expect(payload.exportMetadata.lastRunCoverage?.label).toBe('5/5');
+    expect(payload.report.recommendedPreset).toBe('HighFidelity');
+  });
+
+  it('sets completed_empty on 0 frames, preserves prior saved data, and restores original graphics config', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const uiStore = useUIStore();
+    const settingsStore = useSettingsStore();
+    uiStore.activeTab = 'settings';
+    settingsStore.applyGraphicsPreset('Balanced');
+    settingsStore.updateGraphicsParam('bloomStrength', 123);
+
+    // Seed pre-existing successful report in state/localStorage via a complete stage sweep
+    const preSweep = runDiagnosticSweep();
+    for (let st = 0; st < 4; st++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 1.5, drawCalls: 40, particleCount: 88 });
+      await vi.advanceTimersByTimeAsync(3000);
+    }
+    await preSweep;
+    const savedBeforeEmpty = storageMap.arc_render_diag_report_v5;
+
+    // Now run preset benchmark with ZERO frames emitted
+    const emptyPresetRun = runPresetBenchmark();
+    await vi.advanceTimersByTimeAsync(5 * 3200 + 50);
+    await emptyPresetRun;
+
+    const diag = useRenderBottleneckDiag();
+    expect(diag.lastRunOutcome.value).toBe('completed_empty');
+    expect(diag.lastRunCoverage.value).toMatchObject({ measuredCount: 0, rawFrameCount: 0, isComplete: false });
+    expect(storageMap.arc_render_diag_report_v5).toBe(savedBeforeEmpty);
+    // Original user graphics preset and custom tweak restored!
+    expect(settingsStore.graphicsPreset).toBe('Balanced');
+    expect(settingsStore.graphicsConfig.bloomStrength).toBe(123);
+    expect(storageMap[GRAPHICS_STORAGE_KEYS.presetV10]).toBe('Balanced');
+    expect(uiStore.activeTab).toBe('settings');
+  });
+
+  it('handles partial 3/5 and warmup-only 0/5 runs honestly without auto-applying or mixing old measurements', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const settingsStore = useSettingsStore();
+    settingsStore.applyGraphicsPreset('Balanced');
+
+    // Run 1: full 5/5 benchmark
+    const first = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 1.2, drawCalls: 30, particleCount: 60 });
+      await vi.advanceTimersByTimeAsync(2200);
+    }
+    await first;
+    expect(settingsStore.graphicsPreset).toBe('Ultra');
+
+    // Run 2: partial 3/5 (only steps 0, 1, 2 get post-warmup samples; steps 3, 4 get none)
+    settingsStore.applyGraphicsPreset('Eco');
+    const partial = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      if (step < 3) {
+        recordDiagnosticFrameSample({ fps: 55, frameTime: 18.0, threeUpdateTime: 1.4, drawCalls: 30, particleCount: 60 });
+      }
+      await vi.advanceTimersByTimeAsync(2200);
+    }
+    const partialReport = await partial;
+    const diag = useRenderBottleneckDiag();
+    expect(diag.lastRunOutcome.value).toBe('completed_with_samples');
+    expect(diag.lastRunCoverage.value).toMatchObject({ measuredCount: 3, totalCount: 5, label: '3/5', isComplete: false, rawFrameCount: 3 });
+    // Steps 3 and 4 MUST be null (never mixed with Run 1's Ultra/Cinematic numbers!)
+    expect(partialReport.presets.Cinematic.avgFps).toBeNull();
+    expect(partialReport.presets.Ultra.avgFps).toBeNull();
+    // Graphics preset restored to pre-run Eco, NOT switched to HighFidelity!
+    expect(settingsStore.graphicsPreset).toBe('Eco');
+    expect(resolveBenchmarkVerdictPresentation(partialReport, 'presets', diag.lastRunCoverage.value).isPartialWarning).toBe(true);
+
+    // Run 3: warmup-only frame (arrives at +200ms < 750ms) => rawFrameCount=1, coverage=0/5 => completed_with_samples
+    const warmupOnly = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      if (step === 0) {
+        await vi.advanceTimersByTimeAsync(200);
+        recordDiagnosticFrameSample({ fps: 59, frameTime: 16.9, threeUpdateTime: 1.1, drawCalls: 30, particleCount: 60 });
+        await vi.advanceTimersByTimeAsync(3000);
+      } else {
+        await vi.advanceTimersByTimeAsync(3200);
+      }
+    }
+    const warmupReport = await warmupOnly;
+    expect(diag.lastRunOutcome.value).toBe('completed_with_samples');
+    expect(diag.lastRunCoverage.value).toMatchObject({ measuredCount: 0, totalCount: 5, label: '0/5', isComplete: false, rawFrameCount: 1 });
+    expect(resolveBenchmarkVerdictPresentation(warmupReport, 'presets', diag.lastRunCoverage.value).headline).toContain('0/5');
+  });
+
+  it('rolls back staging, storage, and user graphics state on mid-run failure without throwing unhandled rejections or overwriting saved report', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const uiStore = useUIStore();
+    const settingsStore = useSettingsStore();
+    uiStore.activeTab = 'settings';
+    settingsStore.applyGraphicsPreset('Balanced');
+    settingsStore.updateGraphicsParam('bloomStrength', 111);
+
+    // Seed valid saved report first
+    const seed = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 48, frameTime: 20.8, threeUpdateTime: 2.0, drawCalls: 40, particleCount: 60 });
+      await vi.advanceTimersByTimeAsync(2200);
+    }
+    await seed;
+    settingsStore.applyGraphicsPreset('Balanced');
+    settingsStore.updateGraphicsParam('bloomStrength', 111);
+    const savedBeforeFail = storageMap.arc_render_diag_report_v5;
+
+    const origApply = settingsStore.applyGraphicsPreset;
+    vi.spyOn(settingsStore, 'applyGraphicsPreset').mockImplementation((preset) => {
+      if (preset === 'HighFidelity') {
+        throw new Error('Synthetic driver crash at C:\\private\\driver.ts');
+      }
+      origApply(preset);
+    });
+
+    const failing = runPresetBenchmark();
+    const caughtPromise = failing.catch((err) => err);
+    await vi.advanceTimersByTimeAsync(1000);
+    recordDiagnosticFrameSample({ fps: 60, frameTime: 16.6, threeUpdateTime: 1.5, drawCalls: 35, particleCount: 60 });
+    await vi.advanceTimersByTimeAsync(2200);
+    await vi.advanceTimersByTimeAsync(1000);
+    recordDiagnosticFrameSample({ fps: 58, frameTime: 17.2, threeUpdateTime: 1.6, drawCalls: 35, particleCount: 60 });
+    await vi.advanceTimersByTimeAsync(2200);
+
+    const err = await caughtPromise;
+    expect(err).toBeInstanceOf(Error);
+
+    const diag = useRenderBottleneckDiag();
+    expect(diag.lastRunOutcome.value).toBe('failed');
+    expect(diag.lastRunError.value).toContain('[path]');
+    expect(diag.lastRunCoverage.value?.measuredCount).toBe(2);
+    expect(storageMap.arc_render_diag_report_v5).toBe(savedBeforeFail);
+    expect(diag.report.value.presets.Eco.avgFps).toBe(48);
+    expect(settingsStore.graphicsPreset).toBe('Balanced');
+    expect(settingsStore.graphicsConfig.bloomStrength).toBe(111);
+    expect(getDiagnosticLockOwner()).toBeNull();
+    expect(uiStore.activeTab).toBe('settings');
+  });
+
+  it('keeps prior outcome untouched on lock conflict and sets activeMode=auto before persisting stage sweep', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const diag = useRenderBottleneckDiag();
+
+    // Complete a partial 2/4 stage sweep cleanly
+    const partialStages = runDiagnosticSweep();
+    for (let st = 0; st < 4; st++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      if (st < 2) {
+        recordDiagnosticFrameSample({ fps: 55, frameTime: 18.0, threeUpdateTime: 1.5, drawCalls: 30, particleCount: 88 });
+      }
+      await vi.advanceTimersByTimeAsync(3000);
+    }
+    const partialReport = await partialStages;
+    expect(partialReport.activeMode).toBe('auto');
+    expect(JSON.parse(storageMap.arc_render_diag_report_v5).activeMode).toBe('auto');
+    expect(diag.lastRunCoverage.value?.label).toBe('2/4');
+    expect(resolveBenchmarkVerdictPresentation(partialReport, 'subsystems', diag.lastRunCoverage.value).headline).toContain('Недостаточно данных');
+
+    // Lock conflict must NOT wipe lastRunOutcome or lastRunCoverage
+    expect(tryAcquireDiagnosticExecutionLock('unified-gpu-diag')).toBe(true);
+    await runPresetBenchmark();
+    expect(diag.lastRunOutcome.value).toBe('completed_with_samples');
+    expect(diag.lastRunCoverage.value?.label).toBe('2/4');
+  });
+});

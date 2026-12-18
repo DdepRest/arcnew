@@ -4,7 +4,7 @@
       variant="workspace"
       categoryLabel="Система · Подсистема 03"
       title="Диагностика и логи"
-      description="Тестирование 5 профилей графики (Eco → Balanced → High Fidelity → Cinematic → Ultra), пошаговая изоляция узких мест конвейера рендера (CPU/GPU) и журнал событий."
+      description="Единый центр диагностики рендера и GPU с тремя сценариями (изоляция узких мест, проверка окружения, бенчмарк профилей), живой телеметрией и выгрузкой логов."
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
       blockCountText="3 функциональные группы"
@@ -16,24 +16,80 @@
     </SettingsSectionHeader>
 
     <div class="flex flex-col gap-7">
-      <UnifiedGpuDiagnosticsCard />
-      <MaliBottleneckIsolationCard />
+      <SettingsGroup
+        indexLabel="01"
+        title="Центр диагностики рендера и GPU"
+        description="Выберите нужный сценарий проверки: поиск узких мест кадра, комплексную проверку GPU или сравнение профилей графики."
+        :badgeText="centerBadgeText"
+      >
+        <SettingsBlock
+          title="Выбор сценария диагностики"
+          :subtitle="activeScenarioConfig?.title"
+        >
+          <DiagnosticScenarioSelector
+            :scenarios="DIAGNOSTIC_SCENARIOS"
+            :activeScenario="activeScenario"
+            :disabled="isScenarioSelectorDisabled"
+            @select="handleSelectScenario"
+          />
 
-      <DiagnosticsRenderBenchmarkGroup
-        :isDiagLocked="isDiagLocked"
-        :benchmarkTab="benchmarkTab"
-        :activeStage="activeStage"
-        :isSweepRunning="isSweepRunning"
-        :sweepCurrentStage="sweepCurrentStage"
-        :sweepCurrentPreset="sweepCurrentPreset"
-        :sweepProgressPercent="sweepProgressPercent"
-        :sweepRemainingSec="sweepRemainingSec"
-        :report="report"
-        :setDiagnosticStage="setDiagnosticStage"
-        :runDiagnosticSweep="runDiagnosticSweep"
-        :runPresetBenchmark="runPresetBenchmark"
-        @update:benchmarkTab="benchmarkTab = $event"
-      />
+          <div
+            v-if="activeScenarioConfig"
+            class="mx-4 mb-1 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] px-3.5 py-2.5 flex flex-col gap-1"
+          >
+            <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
+              {{ activeScenarioConfig.description }}
+            </div>
+            <div class="text-xs font-mono text-[var(--arc-text-muted)]">
+              {{ activeScenarioConfig.durationHint }} · {{ activeScenarioConfig.limitationsNote }}
+            </div>
+          </div>
+
+          <div
+            id="diag-panel-bottleneck-isolation"
+            role="tabpanel"
+            aria-labelledby="diag-tab-bottleneck-isolation"
+            v-show="activeScenario === 'bottleneck-isolation'"
+          >
+            <MaliBottleneckIsolationCard />
+          </div>
+
+          <div
+            id="diag-panel-gpu-environment"
+            role="tabpanel"
+            aria-labelledby="diag-tab-gpu-environment"
+            v-show="activeScenario === 'gpu-environment'"
+          >
+            <UnifiedGpuDiagnosticsCard />
+          </div>
+
+          <div
+            id="diag-panel-render-benchmark"
+            role="tabpanel"
+            aria-labelledby="diag-tab-render-benchmark"
+            v-show="activeScenario === 'render-benchmark'"
+          >
+            <DiagnosticsRenderBenchmarkGroup
+              :isDiagLocked="isDiagLocked"
+              :benchmarkTab="benchmarkTab"
+              :activeStage="activeStage"
+              :isSweepRunning="isSweepRunning"
+              :sweepCurrentStage="sweepCurrentStage"
+              :sweepCurrentPreset="sweepCurrentPreset"
+              :sweepProgressPercent="sweepProgressPercent"
+              :sweepRemainingSec="sweepRemainingSec"
+              :report="report"
+              :lastRunOutcome="lastRunOutcome"
+              :lastRunError="lastRunError"
+              :lastRunCoverage="lastRunCoverage"
+              :setDiagnosticStage="setDiagnosticStage"
+              :runDiagnosticSweep="runDiagnosticSweep"
+              :runPresetBenchmark="runPresetBenchmark"
+              @update:benchmarkTab="benchmarkTab = $event"
+            />
+          </div>
+        </SettingsBlock>
+      </SettingsGroup>
 
       <SettingsGroup
         indexLabel="02"
@@ -119,15 +175,25 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, defineAsyncComponent, type Component } from 'vue';
+import { ref, computed, watch, onMounted, defineAsyncComponent, type Component } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
 import { useSystemStore } from '../../../../../stores/system.store';
 import { usePerformanceTest } from '../../../composables/usePerformanceTest';
 import { useRenderBottleneckDiag } from '../../../composables/useRenderBottleneckDiag';
 import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
+import DiagnosticScenarioSelector from './DiagnosticScenarioSelector.vue';
 import UnifiedGpuDiagnosticsCard from './UnifiedGpuDiagnosticsCard.vue';
 import MaliBottleneckIsolationCard from './MaliBottleneckIsolationCard.vue';
 import DiagnosticsRenderBenchmarkGroup from './DiagnosticsRenderBenchmarkGroup.vue';
+import {
+  DIAGNOSTIC_SCENARIOS,
+  isUserDiagnosticScenarioLocked,
+  mapLockOwnerToScenario,
+  resolveActiveDiagnosticScenario,
+  resolveScenarioForSearchTarget,
+  selectedScenario,
+  type DiagnosticScenarioId,
+} from './diagnostic-center.config';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
@@ -147,9 +213,45 @@ const systemStore = useSystemStore();
 const { copyTestResults, exportPerformanceLogs } = usePerformanceTest();
 const {
   benchmarkTab, activeStage, isSweepRunning, sweepCurrentStage, sweepCurrentPreset,
-  sweepProgressPercent, sweepRemainingSec, report, setDiagnosticStage, runDiagnosticSweep, runPresetBenchmark,
+  sweepProgressPercent, sweepRemainingSec, lastRunOutcome, lastRunError, lastRunCoverage,
+  report, setDiagnosticStage, runDiagnosticSweep, runPresetBenchmark,
 } = useRenderBottleneckDiag();
+
 const isDiagLocked = computed(() => isSweepRunning.value || activeDiagnosticLockOwner.value !== null);
+const isScenarioSelectorDisabled = computed(() => isUserDiagnosticScenarioLocked(activeDiagnosticLockOwner.value));
+const activeScenario = computed(() => resolveActiveDiagnosticScenario(selectedScenario.value, activeDiagnosticLockOwner.value));
+const activeScenarioConfig = computed(() => DIAGNOSTIC_SCENARIOS.find((s) => s.id === activeScenario.value) ?? DIAGNOSTIC_SCENARIOS[0]);
+
+watch(
+  activeDiagnosticLockOwner,
+  (owner) => {
+    const mapped = mapLockOwnerToScenario(owner);
+    if (mapped) selectedScenario.value = mapped;
+  },
+  { flush: 'sync', immediate: true }
+);
+
+watch(
+  [() => store.pendingHighlightId, () => store.pendingHighlightQuery],
+  ([targetId, query]) => {
+    const resolved = resolveScenarioForSearchTarget(targetId, query);
+    if (resolved && !isScenarioSelectorDisabled.value) {
+      selectedScenario.value = resolved;
+    }
+  },
+  { flush: 'sync', immediate: true }
+);
+
+function handleSelectScenario(scenarioId: DiagnosticScenarioId): void {
+  if (isScenarioSelectorDisabled.value) return;
+  selectedScenario.value = scenarioId;
+}
+
+const centerBadgeText = computed(() => {
+  if (activeDiagnosticLockOwner.value === 'arc065') return 'DEV-тест активен · Выбор свободен';
+  if (isDiagLocked.value) return 'Выполняется тест';
+  return activeScenarioConfig.value.shortTitle;
+});
 
 const isCopied = ref(false);
 const cpuPercent = computed<number | null>(() => {
@@ -172,15 +274,15 @@ const telemetryTechText = computed(() =>
 );
 
 const headerStatus = computed(() => {
-  if (isSweepRunning.value) return { label: 'ТЕСТ АКТИВЕН', tone: 'warn' as const };
+  if (isDiagLocked.value) return { label: 'ТЕСТ АКТИВЕН', tone: 'warn' as const };
   if (hasLiveMetrics.value) return { label: 'ТЕЛЕМЕТРИЯ АКТИВНА', tone: 'ok' as const };
   return { label: 'ОЖИДАНИЕ ЗАМЕРА', tone: 'off' as const };
 });
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
+  { label: 'Сценарий центра', value: activeScenarioConfig.value.shortTitle, tone: isDiagLocked.value ? 'warn' : 'default', detail: isDiagLocked.value ? 'Тест активен' : 'Готов к запуску' },
   { label: 'Нагрузка CPU', value: cpuPercent.value !== null ? `${cpuPercent.value}%` : '—', tone: cpuPercent.value === null ? 'off' : cpuPercent.value < 80 ? 'ok' : 'warn', detail: hasLiveMetrics.value ? 'Вычислительный контур' : 'Ожидание замера' },
   { label: 'Память RAM', value: ramPercent.value !== null ? `${ramPercent.value}%` : '—', tone: ramPercent.value === null ? 'off' : ramPercent.value < 85 ? 'ok' : 'warn', detail: `RSS: ${processRssText.value}` },
-  { label: 'Режим бенчмарка', value: benchmarkTab.value === 'presets' ? '5 профилей' : 'Узлы 1–4', tone: isSweepRunning.value ? 'warn' : 'default', detail: isSweepRunning.value ? 'Идёт замер...' : 'Готов к запуску' },
   { label: 'Логирование FPS', value: store.logFpsToConsole ? 'Включено' : 'Отключено', tone: store.logFpsToConsole ? 'accent' : 'off', detail: 'Консоль DevTools' },
 ]);
 

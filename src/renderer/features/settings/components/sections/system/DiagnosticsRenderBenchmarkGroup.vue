@@ -1,13 +1,21 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
 import { GRAPHICS_PRESET_ORDER } from '../../../logic/graphics-presets';
-import type { DiagnosticStageMode, BenchmarkedPresetId } from '../../../composables/useRenderBottleneckDiag';
-import SettingsGroup from '../../primitives/SettingsGroup.vue';
-import SettingsBlock from '../../primitives/SettingsBlock.vue';
-import SettingsRow from '../../primitives/SettingsRow.vue';
+import type {
+  BenchmarkRunCoverage,
+  BenchmarkRunOutcome,
+  BenchmarkedPresetId,
+  DiagnosticStageMode,
+} from '../../../composables/useRenderBottleneckDiag';
+import {
+  buildBenchmarkExportPayload,
+  hasSavedBenchmarkData,
+  resolveBenchmarkDisplayState,
+  resolveBenchmarkVerdictPresentation,
+} from './diagnostic-center.config';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   isDiagLocked: boolean;
   benchmarkTab: 'presets' | 'subsystems';
   activeStage: DiagnosticStageMode;
@@ -17,10 +25,17 @@ const props = defineProps<{
   sweepProgressPercent: number;
   sweepRemainingSec: number;
   report: any;
+  lastRunOutcome?: BenchmarkRunOutcome;
+  lastRunError?: string | null;
+  lastRunCoverage?: BenchmarkRunCoverage | null;
   setDiagnosticStage: (stage: DiagnosticStageMode) => void;
-  runDiagnosticSweep: () => void;
-  runPresetBenchmark: () => void;
-}>();
+  runDiagnosticSweep: () => Promise<unknown> | void;
+  runPresetBenchmark: () => Promise<unknown> | void;
+}>(), {
+  lastRunOutcome: 'idle',
+  lastRunError: null,
+  lastRunCoverage: null,
+});
 
 const emit = defineEmits<{
   (e: 'update:benchmarkTab', tab: 'presets' | 'subsystems'): void;
@@ -37,6 +52,26 @@ const stageOptions: Array<{ value: DiagnosticStageMode; label: string }> = [
 ];
 
 const isDiagJsonCopied = ref(false);
+const isConfirmationOpen = ref(false);
+const localFailureNotice = ref<string | null>(null);
+
+watch(() => props.isDiagLocked, (locked) => {
+  if (locked) isConfirmationOpen.value = false;
+});
+
+const hasSavedSamples = computed(() => hasSavedBenchmarkData(props.report));
+const displayState = computed(() =>
+  resolveBenchmarkDisplayState(props.isSweepRunning, props.lastRunOutcome, hasSavedSamples.value)
+);
+const verdictPresentation = computed(() =>
+  resolveBenchmarkVerdictPresentation(props.report, props.benchmarkTab, props.lastRunCoverage)
+);
+const effectiveErrorText = computed(() => props.lastRunError || localFailureNotice.value);
+const modeWarningText = computed(() =>
+  props.benchmarkTab === 'presets'
+    ? 'Прогон (~16 с) временно откроет вкладку Реактора, последовательно переключит 5 профилей графики (Eco → Ultra) и при полном сборе 5/5 применит оптимальный профиль. Отменить тест после запуска нельзя.'
+    : 'Прогон (~16 с) временно откроет вкладку Реактора и по очереди отключит 2D-canvas, PointLight и слои частиц. При полном сборе 4/4 параметры оптимизации применяются автоматически. Отменить тест после запуска нельзя.'
+);
 
 function tabBtnClass(active: boolean) {
   return active
@@ -55,8 +90,32 @@ function fmtScalar(val: number | null | undefined, suffix = '', digits?: number)
   return suffix ? `${text} ${suffix}` : text;
 }
 
+function switchBenchmarkMode(mode: 'presets' | 'subsystems') {
+  if (props.isDiagLocked) return;
+  isConfirmationOpen.value = false;
+  emit('update:benchmarkTab', mode);
+}
+
+async function handleConfirmRun() {
+  if (props.isDiagLocked) return;
+  isConfirmationOpen.value = false;
+  localFailureNotice.value = null;
+  try {
+    if (props.benchmarkTab === 'presets') await props.runPresetBenchmark();
+    else await props.runDiagnosticSweep();
+  } catch (err) {
+    localFailureNotice.value = err instanceof Error ? err.message : 'Сбой выполнения бенчмарка';
+  }
+}
+
 function handleCopyDiagJson() {
-  const json = JSON.stringify(props.report, null, 2);
+  const payload = buildBenchmarkExportPayload(
+    props.report,
+    props.lastRunOutcome,
+    props.lastRunCoverage,
+    effectiveErrorText.value
+  );
+  const json = JSON.stringify(payload, null, 2);
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(json).catch(() => {});
   }
@@ -66,132 +125,217 @@ function handleCopyDiagJson() {
 </script>
 
 <template>
-  <SettingsGroup
-    indexLabel="01"
-    title="Бенчмарк графики и изоляция узлов рендера"
-    description="Автоподбор оптимального пресета и диагностика вклада 2D-canvas, освещения и частиц"
-    :badgeText="isDiagLocked ? 'Выполняется замер' : report.recommendedPreset ? `Рекомендовано: ${report.presets[report.recommendedPreset]?.labelRu || store.graphicsPreset}` : 'Замеры не выполнялись'"
+  <div
+    id="system.diag.render_stage_mode"
+    data-setting-id="system.diag.render_stage_mode"
+    data-search="бенчмарк профили графики eco balanced highfidelity cinematic ultra узлы 1-4 2d canvas pointlight частицы автоподбор"
+    data-testid="render-benchmark-panel"
+    class="p-4 flex flex-col gap-4"
   >
-    <SettingsBlock
-      title="Диагностика рендера: Профили графики и Узлы сцены"
-      subtitle="Автоподбор оптимального профиля (Eco → Balanced → High Fidelity → Cinematic → Ultra) и изоляция 2D-canvas / PointLight / Частиц"
-    >
-      <SettingsRow
-        id="system.diag.render_stage_mode"
-        layout="stacked"
-        label="Режим тестирования конвейера (window.__arcDiag)"
-        description="«Профили графики» замеряет FPS на 5 постоянных профилях (Eco–Ultra) и выбирает лучший для GPU. «Изоляция узлов 1–4» проверяет вклад 2D-canvas, источников света и 3 слоёв частиц."
-        data-search="диагностика рендера профили графики eco balanced highfidelity cinematic ultra замеры baseline pointlight частицы fps"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2 w-full">
-          <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-            <button type="button" :disabled="isDiagLocked" @click="emit('update:benchmarkTab', 'presets')" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'presets')">5 профилей (Eco–Ultra)</button>
-            <button type="button" :disabled="isDiagLocked" @click="emit('update:benchmarkTab', 'subsystems')" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'subsystems')">Узлы 1–4 (2D / Свет)</button>
-          </div>
+    <div class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3.5 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 w-full">
+        <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
+          <button type="button" :disabled="isDiagLocked" @click="switchBenchmarkMode('presets')" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'presets')">5 профилей (Eco–Ultra)</button>
+          <button type="button" :disabled="isDiagLocked" @click="switchBenchmarkMode('subsystems')" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'subsystems')">Узлы 1–4 (2D / Свет)</button>
+        </div>
 
-          <button v-if="benchmarkTab === 'presets'" type="button" :disabled="isDiagLocked" @click="runPresetBenchmark()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
-            {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Тест 5 профилей (16 с)' }}
+        <button
+          type="button"
+          data-testid="open-benchmark-confirm-btn"
+          :disabled="isDiagLocked || isConfirmationOpen"
+          @click="isConfirmationOpen = true"
+          class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[rgba(var(--accent-rgb),0.55)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{
+            isSweepRunning && sweepCurrentPreset
+              ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)`
+              : isSweepRunning && sweepCurrentStage
+                ? `Этап ${sweepCurrentStage}/4 (${sweepRemainingSec} с)`
+                : benchmarkTab === 'presets'
+                  ? 'Запустить тест 5 профилей (~16 с)'
+                  : 'Запустить изоляцию узлов 1–4 (~16 с)'
+          }}
+        </button>
+      </div>
+
+      <p class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
+        {{ modeWarningText }}
+      </p>
+
+      <div
+        v-if="isConfirmationOpen && !isSweepRunning"
+        data-testid="benchmark-confirm-box"
+        class="rounded-[10px] border border-[rgba(var(--accent-rgb),0.45)] bg-[var(--arc-block)] p-3 flex flex-col gap-2.5"
+      >
+        <div class="text-xs text-[var(--arc-text-primary)] font-medium">
+          Подтверждение запуска: {{ benchmarkTab === 'presets' ? 'Тест 5 профилей (Eco → Ultra)' : 'Изоляция узлов 1–4' }}
+        </div>
+        <div class="text-xs text-[var(--arc-text-hint)] leading-relaxed">
+          {{ modeWarningText }}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="confirm-render-benchmark-btn"
+            :disabled="isDiagLocked"
+            @click="handleConfirmRun"
+            class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-selected)] border border-[rgba(var(--accent-rgb),0.55)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+          >
+            Подтвердить и запустить (~16 с)
           </button>
-          <button v-else type="button" :disabled="isDiagLocked" @click="runDiagnosticSweep()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
-            {{ isSweepRunning && sweepCurrentStage ? `Этап ${sweepCurrentStage}/4 (${sweepRemainingSec} с)` : 'Автопрогон узлов 1–4 (16 с)' }}
+          <button
+            type="button"
+            data-testid="cancel-render-benchmark-confirm-btn"
+            @click="isConfirmationOpen = false"
+            class="px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+          >
+            Отмена
           </button>
         </div>
-      </SettingsRow>
+      </div>
+    </div>
 
-      <div class="px-4 pb-4 pt-1 flex flex-col gap-3">
+    <div v-if="displayState === 'running'" class="flex flex-col gap-1.5">
+      <div class="flex items-center justify-between text-xs font-mono text-[var(--arc-text-secondary)]">
+        <span>{{ sweepCurrentPreset ? `Профиль ${sweepCurrentPreset}` : sweepCurrentStage ? `Этап ${sweepCurrentStage}/4` : 'Подготовка прогона...' }} · осталось ~{{ sweepRemainingSec }} с</span>
+        <span>{{ sweepProgressPercent }}%</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Прогресс бенчмарка рендера"
+        :aria-valuenow="sweepProgressPercent"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        class="w-full h-2 rounded-full bg-[var(--arc-plane)] overflow-hidden border border-[var(--arc-hairline)]"
+      >
+        <div class="h-full bg-[var(--accent)] transition-all duration-200" :style="{ width: `${sweepProgressPercent}%` }" />
+      </div>
+    </div>
+
+    <div
+      v-if="displayState === 'failed'"
+      data-testid="benchmark-failed-banner"
+      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col gap-2"
+    >
+      <div class="text-xs font-mono font-semibold text-[var(--status-err)]">
+        Прогон завершился с ошибкой — прежние сохранённые результаты и профиль графики восстановлены.
+      </div>
+      <details v-if="effectiveErrorText" class="text-xs font-mono text-[var(--arc-text-secondary)]">
+        <summary class="cursor-pointer text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]">
+          Техническая причина сбоя
+        </summary>
+        <div class="mt-1.5 rounded-[8px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] px-2.5 py-2 text-[var(--status-err)]">
+          {{ effectiveErrorText }}
+        </div>
+      </details>
+    </div>
+
+    <div
+      v-if="displayState === 'completed_empty'"
+      data-testid="benchmark-empty-run-banner"
+      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col gap-1"
+    >
+      <div class="text-xs font-mono font-semibold text-[var(--status-warn)]">
+        Тест завершился без замеров кадров (0 кадров).
+      </div>
+      <div class="text-xs text-[var(--arc-text-secondary)]">
+        Возможна пауза рендера или потеря фокуса; настройки графики и прежние сохранённые результаты сохранены без изменений.
+      </div>
+    </div>
+
+    <div
+      v-if="displayState !== 'empty'"
+      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+    >
+      <div class="flex flex-col gap-1 min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-mono font-semibold" :class="verdictPresentation.isPartialWarning ? 'text-[var(--status-warn)]' : 'text-[var(--accent)]'">
+            {{ verdictPresentation.headline }}
+          </span>
+          <span v-if="lastRunCoverage" class="px-2 py-0.5 rounded-[6px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-xs font-mono text-[var(--arc-text-secondary)]">
+            Покрытие: {{ lastRunCoverage.label }} · кадров: {{ lastRunCoverage.rawFrameCount }}
+          </span>
+        </div>
+        <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">{{ verdictPresentation.detail }}</div>
+      </div>
+      <button type="button" data-testid="copy-benchmark-json-btn" @click="handleCopyDiagJson" class="shrink-0 px-3 py-1.5 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer">
+        {{ isDiagJsonCopied ? '✓ JSON скопирован' : 'Копировать замеры JSON' }}
+      </button>
+    </div>
+    <div v-else class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 text-xs text-[var(--arc-text-secondary)]">
+      Замеры не выполнялись. Нажмите «Запустить тест 5 профилей (~16 с)» или переключитесь на «Узлы 1–4» выше.
+    </div>
+
+    <details class="group rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden">
+      <summary class="flex items-center justify-between px-4 py-2.5 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none">
+        <span>Подробная таблица замеров и ручное переключение</span>
+        <span class="transition-transform duration-200 group-open:rotate-180">▼</span>
+      </summary>
+      <div class="p-3 border-t border-[var(--arc-divider)] flex flex-col gap-3 bg-[var(--arc-plane)]">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-xs text-[var(--arc-text-muted)] font-mono">
-            {{ benchmarkTab === 'presets' ? 'РУЧНОЕ ПЕРЕКЛЮЧЕНИЕ ПРЕСЕТА ГРАФИКИ:' : 'РУЧНОЕ ПЕРЕКЛЮЧЕНИЕ ЭТАПА ИЗОЛЯЦИИ:' }}
+            {{ benchmarkTab === 'presets' ? 'РУЧНОЕ ПЕРЕКЛЮЧЕНИЕ ПРЕСЕТА:' : 'РУЧНОЙ ЭТАП ИЗОЛЯЦИИ:' }}
           </span>
-
           <div v-if="benchmarkTab === 'presets'" class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-            <button v-for="pId in presetIds" :key="pId" type="button" :disabled="isDiagLocked" @click="store.applyGraphicsPreset(pId)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(store.graphicsPreset === pId)">
-              {{ report.presets[pId].labelRu }}
-            </button>
+            <button v-for="pId in presetIds" :key="pId" type="button" :disabled="isDiagLocked" @click="store.applyGraphicsPreset(pId)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(store.graphicsPreset === pId)">{{ report.presets[pId].labelRu }}</button>
           </div>
           <div v-else class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-            <button v-for="opt in stageOptions" :key="String(opt.value)" type="button" :disabled="isDiagLocked" @click="setDiagnosticStage(opt.value)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(activeStage === opt.value)">
-              {{ opt.label }}
-            </button>
+            <button v-for="opt in stageOptions" :key="String(opt.value)" type="button" :disabled="isDiagLocked" @click="setDiagnosticStage(opt.value)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(activeStage === opt.value)">{{ opt.label }}</button>
           </div>
         </div>
 
-        <div v-if="isSweepRunning" class="w-full h-1.5 rounded-full bg-[var(--arc-plane)] overflow-hidden border border-[var(--arc-hairline)]">
-          <div class="h-full bg-[var(--accent)] transition-all duration-200" :style="{ width: `${sweepProgressPercent}%` }"></div>
-        </div>
-
-        <div v-if="benchmarkTab === 'presets'" class="overflow-x-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
+        <div v-if="benchmarkTab === 'presets'" class="overflow-x-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)]">
           <table class="w-full text-left border-collapse font-mono text-xs tabular-nums">
             <thead>
               <tr class="border-b border-[var(--arc-hairline)] text-[var(--arc-text-muted)]">
-                <th class="py-2 px-3 font-medium">Пресет графики</th>
-                <th class="py-2 px-3 font-medium">Параметры конвейера</th>
+                <th class="py-2 px-3 font-medium">Пресет</th>
+                <th class="py-2 px-3 font-medium">Параметры</th>
                 <th class="py-2 px-3 font-medium text-right">Средний FPS</th>
                 <th class="py-2 px-3 font-medium text-right">Min FPS</th>
                 <th class="py-2 px-3 font-medium text-right">Кадр (ms)</th>
                 <th class="py-2 px-3 font-medium text-right">3D CPU</th>
-                <th class="py-2 px-3 font-medium text-right">Частицы</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--arc-hairline)]">
               <tr v-for="pId in presetIds" :key="pId" class="transition-colors cursor-pointer" :class="store.graphicsPreset === pId ? 'bg-[var(--arc-selected)]' : 'hover:bg-[var(--arc-hover)]'" @click="!isDiagLocked && store.applyGraphicsPreset(pId)">
-                <td class="py-2 px-3 font-semibold text-[var(--arc-text-primary)] flex items-center gap-2">
-                  <span>{{ report.presets[pId].labelRu }}</span>
-                  <span v-if="report.recommendedPreset === pId" class="px-1.5 py-0.5 rounded-[5px] text-xs font-mono bg-[var(--arc-block)] text-[var(--status-ok)] border border-[var(--arc-hairline)]">ОПТИМУМ GPU</span>
-                </td>
+                <td class="py-2 px-3 font-semibold text-[var(--arc-text-primary)]">{{ report.presets[pId].labelRu }}</td>
                 <td class="py-2 px-3 font-sans text-xs text-[var(--arc-text-secondary)]">{{ report.presets[pId].configSummary }}</td>
-                <td class="py-2 px-3 text-right font-semibold" :class="report.presets[pId].avgFps === null ? 'text-[var(--arc-text-muted)]' : report.presets[pId].avgFps >= 45 ? 'text-[var(--status-ok)]' : report.presets[pId].avgFps >= 28 ? 'text-[var(--arc-text-primary)]' : 'text-[var(--status-warn)]'">{{ fmtScalar(report.presets[pId].avgFps, 'fps') }}</td>
+                <td class="py-2 px-3 text-right font-semibold text-[var(--arc-text-primary)]">{{ fmtScalar(report.presets[pId].avgFps, 'fps') }}</td>
                 <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.presets[pId].minFps, 'fps') }}</td>
                 <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.presets[pId].frameTimeMs, 'ms', 1) }}</td>
                 <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.presets[pId].threeUpdateTimeMs, 'ms', 1) }}</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-primary)]">{{ fmtScalar(report.presets[pId].particleCount) }}</td>
               </tr>
             </tbody>
           </table>
         </div>
-
-        <div v-else class="overflow-x-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
+        <div v-else class="overflow-x-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)]">
           <table class="w-full text-left border-collapse font-mono text-xs tabular-nums">
             <thead>
               <tr class="border-b border-[var(--arc-hairline)] text-[var(--arc-text-muted)]">
-                <th class="py-2 px-3 font-medium">Этап изоляции</th>
-                <th class="py-2 px-3 font-medium">Конфигурация узлов</th>
+                <th class="py-2 px-3 font-medium">Этап</th>
+                <th class="py-2 px-3 font-medium">Конфигурация</th>
                 <th class="py-2 px-3 font-medium text-right">FPS</th>
                 <th class="py-2 px-3 font-medium text-right">Кадр (ms)</th>
-                <th class="py-2 px-3 font-medium text-right">Дельта шага</th>
-                <th class="py-2 px-3 font-medium text-right">3D CPU</th>
-                <th class="py-2 px-3 font-medium text-right">Частицы</th>
+                <th class="py-2 px-3 font-medium text-right">Дельта</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--arc-hairline)]">
-              <tr v-for="st in ([1, 2, 3, 4] as const)" :key="st" class="transition-colors" :class="activeStage === st ? 'bg-[var(--arc-selected)]' : 'hover:bg-[var(--arc-hover)]'">
+              <tr v-for="st in ([1, 2, 3, 4] as const)" :key="st" :class="activeStage === st ? 'bg-[var(--arc-selected)]' : 'hover:bg-[var(--arc-hover)]'">
                 <td class="py-2 px-3 font-semibold text-[var(--arc-text-primary)]">{{ report.stages[st].name }}</td>
                 <td class="py-2 px-3 font-sans text-xs text-[var(--arc-text-secondary)]">{{ report.stages[st].configSummary }}</td>
                 <td class="py-2 px-3 text-right font-semibold text-[var(--arc-text-primary)]">{{ fmtScalar(report.stages[st].avgFps, 'fps') }}</td>
                 <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.stages[st].frameTimeMs, 'ms', 1) }}</td>
-                <td class="py-2 px-3 text-right">
-                  <span v-if="st === 1" class="text-[var(--arc-text-muted)]">Эталон</span>
-                  <span v-else-if="st === 2" :class="report.deltas.fps2vs1 === null ? 'text-[var(--arc-text-muted)]' : report.deltas.fps2vs1 >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps2vs1, 'fps') }} · {{ formatDelta(report.deltas.ms2vs1, 'ms') }}</span>
-                  <span v-else-if="st === 3" :class="report.deltas.fps3vs2 === null ? 'text-[var(--arc-text-muted)]' : report.deltas.fps3vs2 >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps3vs2, 'fps') }} · {{ formatDelta(report.deltas.ms3vs2, 'ms') }}</span>
-                  <span v-else :class="report.deltas.ms4vs3 === null ? 'text-[var(--arc-text-muted)]' : Math.abs(report.deltas.ms4vs3) <= 1.2 ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ formatDelta(report.deltas.fps4vs3, 'fps') }} · {{ formatDelta(report.deltas.ms4vs3, 'ms') }}</span>
+                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">
+                  <span v-if="st === 1">Эталон</span>
+                  <span v-else-if="st === 2">{{ formatDelta(report.deltas.fps2vs1, 'fps') }} · {{ formatDelta(report.deltas.ms2vs1, 'ms') }}</span>
+                  <span v-else-if="st === 3">{{ formatDelta(report.deltas.fps3vs2, 'fps') }} · {{ formatDelta(report.deltas.ms3vs2, 'ms') }}</span>
+                  <span v-else>{{ formatDelta(report.deltas.fps4vs3, 'fps') }} · {{ formatDelta(report.deltas.ms4vs3, 'ms') }}</span>
                 </td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-secondary)]">{{ fmtScalar(report.stages[st].threeUpdateTimeMs, 'ms', 1) }}</td>
-                <td class="py-2 px-3 text-right text-[var(--arc-text-primary)]">{{ fmtScalar(report.stages[st].particleCount) }}</td>
               </tr>
             </tbody>
           </table>
         </div>
-
-        <div class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex flex-col gap-1">
-            <div class="text-xs font-mono font-semibold text-[var(--accent)]">{{ benchmarkTab === 'presets' ? report.presetVerdict : report.appliedProfile.summary }}</div>
-            <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">{{ report.bottleneckVerdict }}</div>
-          </div>
-          <button type="button" @click="handleCopyDiagJson" class="shrink-0 px-3 py-1.5 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer">
-            {{ isDiagJsonCopied ? '✓ JSON скопирован' : 'Копировать замеры JSON' }}
-          </button>
-        </div>
       </div>
-    </SettingsBlock>
-  </SettingsGroup>
+    </details>
+  </div>
 </template>
