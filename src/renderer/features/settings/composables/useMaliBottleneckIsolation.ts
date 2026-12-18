@@ -5,15 +5,15 @@ import { useSettingsStore, cloneAdaptiveRuntimeState } from '../stores/settings.
 import { cloneGraphicsConfig, type GraphicsConfig } from '../logic/graphics-presets';
 import { getDiagnosticLockOwner, releaseDiagnosticExecutionLock, tryAcquireDiagnosticExecutionLock } from '../logic/diagnostic-execution-lock';
 import { getActiveBottleneckStage, getRegisteredBottleneckRawSampleListenerCount } from './useRenderBottleneckDiag';
-import { DiagnosticAbortError, getPendingReactorFrameWaiterCount, getReactorGpuAuditBridge, getReactorValidationCapturePort, isDiagnosticAbortError, waitForCompletedReactorFrames } from '../../../components/reactor/modules/reactor-stage1-diagnostics-registry';
+import { DiagnosticAbortError, getPendingReactorFrameWaiterCount, getReactorGpuAuditBridge, getReactorValidationCapturePort, isDiagnosticAbortError } from '../../../components/reactor/modules/reactor-stage1-diagnostics-registry';
 import type { DiagnosticFrameSampleEvent, ReactorGpuAuditBridge, ReactorValidationCapturePort, Stage1ManualOverrideSnapshot } from '../../../components/reactor/modules/reactor-diagnostics-types';
-import type { GpuTimingMode, RuntimeProfilerSnapshot } from '../../../components/reactor/modules/reactor-runtime-profiler';
+import type { GpuTimingMode } from '../../../components/reactor/modules/reactor-runtime-profiler';
 import { captureRawGraphicsStorage, executeTransactionalRestorationR1ToR8 } from '../logic/unified-gpu-diagnostics-restoration';
 import type { TransactionalRestorationOutcome, UserDiagnosticStateSnapshot } from '../logic/unified-gpu-diagnostics.types';
-import { waitAbortableMs } from '../logic/unified-gpu-diagnostics-phases';
-import { MALI_EXCLUDED_FACTORS, MALI_ISOLATION_VARIANTS, buildFailedStepDiagnostic, buildMaliEnvironmentInfo, buildMaliVariantConfig, classifyDiagnosticSampleEvent, computeDualConfigAudit, createFailedPreflightReport, createMaliSampleAccumulator, createSkippedDprScreeningResult, formatMaliReportMarkdown, type MaliSampleAccumulator, type MaliStepDiagContext } from '../logic/mali-isolation-variants';
-import { aggregateStepSamples, buildRankedConfirmedBottlenecks, evaluateConfirmatoryPair, evaluatePairedScreening, round2, selectConfirmatoryCandidates } from '../logic/mali-isolation-stats';
+import { MALI_EXCLUDED_FACTORS, MALI_ISOLATION_VARIANTS, buildMaliEnvironmentInfo, buildMaliVariantConfig, classifyDiagnosticSampleEvent, computeDualConfigAudit, createFailedPreflightReport, formatMaliReportMarkdown } from '../logic/mali-isolation-variants';
+import { buildRankedConfirmedBottlenecks, evaluateConfirmatoryPair, evaluatePairedScreening, selectConfirmatoryCandidates } from '../logic/mali-isolation-stats';
 import { MALI_ISOLATION_SCHEMA_VERSION, type MaliConfirmatoryResult, type MaliFailedStepDiagnostic, type MaliIsolationProgressState, type MaliIsolationReport, type MaliReportOutcomeStatus, type MaliRunState, type MaliStepKind, type MaliStepMeasurement, type MaliVariantScreeningResult, type RunMaliIsolationOptions } from '../logic/mali-isolation.types';
+import { runSingleMeasurementStep, type MaliDprProbeConfig, type ResolvedMaliIsolationOpts } from './mali-isolation-step-runner';
 
 const runState = ref<MaliRunState>('idle');
 const progressState = ref<MaliIsolationProgressState>({ runState: 'idle', phaseLabel: '', currentStepId: null, currentStepIndex: 0, totalStepsPlanned: 0, progressPercent: 0, elapsedMs: 0 });
@@ -22,9 +22,6 @@ const lastActionMessage = ref<string | null>(null);
 const lastActionError = ref<string | null>(null);
 let activeAbortController: AbortController | null = null;
 let activeAbortReason: string | null = null;
-
-type ResolvedOpts = Required<Omit<RunMaliIsolationOptions, 'variantIds'>>;
-type StepInitialCtx = { stepStartMs: number; stepStartSnap: RuntimeProfilerSnapshot | null; dprProbeDurationMs: number | null };
 
 export function cancelMaliBottleneckIsolation(reason = 'Cancelled by user'): void {
   if (runState.value === 'running' && activeAbortController) {
@@ -38,108 +35,6 @@ export function isValidActiveRenderSample(ev: DiagnosticFrameSampleEvent): boole
   return classifyDiagnosticSampleEvent(ev).valid;
 }
 
-async function collectSamplesUntil(params: {
-  capturePort: ReactorValidationCapturePort; minValidSamples: number; minDurationMs: number; maxDurationMs: number;
-  signal: AbortSignal; setActiveCleanup: (fn: (() => void) | null) => void; accumulator?: MaliSampleAccumulator; retainEvents?: boolean;
-}): Promise<{ events: DiagnosticFrameSampleEvent[]; validCount: number; elapsedMs: number }> {
-  const { capturePort, minValidSamples, minDurationMs, maxDurationMs, signal, setActiveCleanup, accumulator, retainEvents = true } = params;
-  if (signal.aborted) throw new DiagnosticAbortError('Aborted before sample collection');
-  const events: DiagnosticFrameSampleEvent[] = [];
-  const startMs = performance.now();
-  let validCount = 0;
-  return new Promise((resolve, reject) => {
-    let settled = false, minTimer: ReturnType<typeof setTimeout> | null = null, maxTimer: ReturnType<typeof setTimeout> | null = null, unsub: (() => void) | null = null;
-    const cleanup = () => {
-      if (minTimer !== null) { clearTimeout(minTimer); minTimer = null; }
-      if (maxTimer !== null) { clearTimeout(maxTimer); maxTimer = null; }
-      signal.removeEventListener('abort', onAbort);
-      if (unsub) { const fn = unsub; unsub = null; try { fn(); } catch {} }
-      setActiveCleanup(null);
-    };
-    const tryFinish = () => {
-      if (settled) return;
-      const elapsed = performance.now() - startMs;
-      if (elapsed >= minDurationMs && validCount >= minValidSamples) { settled = true; cleanup(); resolve({ events, validCount, elapsedMs: elapsed }); }
-    };
-    const onAbort = () => { if (!settled) { settled = true; cleanup(); reject(new DiagnosticAbortError('Aborted during sample collection')); } };
-    signal.addEventListener('abort', onAbort, { once: true });
-    unsub = capturePort.subscribeDiagnosticFrameSamples?.((ev) => {
-      if (settled) return;
-      const valid = accumulator ? accumulator.record(ev, performance.now()).valid : isValidActiveRenderSample(ev);
-      if (retainEvents) events.push(ev);
-      if (valid) validCount++;
-      tryFinish();
-    }) ?? (() => {});
-    setActiveCleanup(() => { if (unsub) { const fn = unsub; unsub = null; fn(); } });
-    const scheduleMinTimer = (delayMs: number) => {
-      minTimer = setTimeout(() => {
-        minTimer = null;
-        if (settled) return;
-        const rem = minDurationMs - (performance.now() - startMs);
-        if (rem > 0) scheduleMinTimer(Math.ceil(rem)); else tryFinish();
-      }, Math.max(0, delayMs));
-    };
-    scheduleMinTimer(minDurationMs);
-    maxTimer = setTimeout(() => { if (!settled) { settled = true; cleanup(); resolve({ events, validCount, elapsedMs: performance.now() - startMs }); } }, Math.max(minDurationMs, maxDurationMs));
-  });
-}
-
-async function runSingleMeasurementStep(params: {
-  stepId: string; kind: MaliStepKind; variantId: MaliStepMeasurement['variantId']; label: string; config: GraphicsConfig;
-  isB0: boolean; capturePort: ReactorValidationCapturePort; gpuBridge: ReactorGpuAuditBridge; opts: ResolvedOpts;
-  signal: AbortSignal; setActiveCleanup: (fn: (() => void) | null) => void; initialCtx?: StepInitialCtx;
-  onStepFailed: (diag: MaliFailedStepDiagnostic | null) => void;
-}): Promise<MaliStepMeasurement> {
-  const { stepId, kind, variantId, label, config, isB0, capturePort, gpuBridge, opts, signal, setActiveCleanup, initialCtx, onStepFailed } = params;
-  const ctx: MaliStepDiagContext = {
-    stepId, kind, variantId, label, isB0, stepStartMs: initialCtx?.stepStartMs ?? performance.now(),
-    stepStartSnap: initialCtx ? initialCtx.stepStartSnap : (gpuBridge.getRuntimeProfilerSnapshot?.() ?? null),
-    phase: 'config_apply', phaseStartSnap: gpuBridge.getRuntimeProfilerSnapshot?.() ?? null,
-    configApplyDurationMs: null, dprProbeDurationMs: initialCtx?.dprProbeDurationMs ?? null,
-    pbrWaitDurationMs: null, textureReadiness: null, actualWarmupElapsedMs: null, actualMeasurementElapsedMs: null, activeAccumulator: null,
-  };
-  try {
-    const appliedCfg = cloneGraphicsConfig(config);
-    const cfgStart = performance.now();
-    try { capturePort.setTransientDiagnosticConfig(appliedCfg); } finally { ctx.configApplyDurationMs = Math.max(0, round2(performance.now() - cfgStart) ?? 0); }
-
-    ctx.phase = 'pbr_wait'; ctx.phaseStartSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
-    const expectedTier = capturePort.getExpectedPbrTier(appliedCfg.textureResolution);
-    const pbrStart = performance.now();
-    try {
-      while (capturePort.getActivePbrTier() !== expectedTier && performance.now() - pbrStart < opts.pbrTimeoutMs) await waitAbortableMs(opts.pbrPollIntervalMs, signal);
-    } finally {
-      ctx.pbrWaitDurationMs = Math.max(0, round2(performance.now() - pbrStart) ?? 0);
-      ctx.textureReadiness = capturePort.getActivePbrTier() === expectedTier ? 'READY' : 'TIMEOUT';
-    }
-    const textureWaitMs = ctx.pbrWaitDurationMs, textureReadiness = ctx.textureReadiness;
-
-    ctx.phase = 'warmup'; ctx.phaseStartSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
-    const warmFramesTarget = isB0 ? opts.b0WarmupMinFrames : opts.stepWarmupMinFrames, warmMsTarget = isB0 ? opts.b0WarmupMinMs : opts.stepWarmupMinMs;
-    const warmupStart = performance.now();
-    ctx.activeAccumulator = createMaliSampleAccumulator(warmupStart);
-    let warmupRes: { events: DiagnosticFrameSampleEvent[]; validCount: number; elapsedMs: number };
-    try { warmupRes = await collectSamplesUntil({ capturePort, minValidSamples: warmFramesTarget, minDurationMs: warmMsTarget, maxDurationMs: warmMsTarget + opts.frameTimeoutMs, signal, setActiveCleanup, accumulator: ctx.activeAccumulator, retainEvents: false }); } finally { ctx.actualWarmupElapsedMs = Math.max(0, round2(performance.now() - warmupStart) ?? 0); }
-    if (warmupRes.validCount < warmFramesTarget) throw new Error(`Warm-up timed out on step ${stepId}: collected ${warmupRes.validCount}/${warmFramesTarget} valid active render samples before measurement.`);
-
-    ctx.phase = 'measurement';
-    const startSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
-    ctx.phaseStartSnap = startSnap;
-    const measStart = performance.now();
-    ctx.activeAccumulator = createMaliSampleAccumulator(measStart);
-    let measRes: { events: DiagnosticFrameSampleEvent[]; validCount: number; elapsedMs: number };
-    try { measRes = await collectSamplesUntil({ capturePort, minValidSamples: opts.minValidSamples, minDurationMs: opts.measureMinMs, maxDurationMs: opts.measureMaxMs, signal, setActiveCleanup, accumulator: ctx.activeAccumulator, retainEvents: true }); } finally { ctx.actualMeasurementElapsedMs = Math.max(0, round2(performance.now() - measStart) ?? 0); }
-    const endSnap = gpuBridge.getRuntimeProfilerSnapshot?.() ?? null, dims = gpuBridge.getRuntimeDimensions?.() ?? null;
-    return aggregateStepSamples({
-      stepId, kind, variantId, label, appliedConfig: appliedCfg, effectiveConfig: cloneGraphicsConfig(capturePort.getEffectiveGraphicsConfig()),
-      effectiveDpr: capturePort.getEffectiveDpr?.() ?? gpuBridge.getPixelRatio?.() ?? 1, effectiveRenderScale: gpuBridge.getEffectiveRenderScale?.() ?? appliedCfg.renderScale,
-      drawingBufferWidth: dims?.drawingBufferWidth ?? 0, drawingBufferHeight: dims?.drawingBufferHeight ?? 0,
-      memoryTargetInfo: capturePort.getMemoryTargetInfo?.() ?? null, enabledPassLabels: gpuBridge.getEnabledPassLabels?.() ?? [],
-      events: measRes.events, startSnap, endSnap, textureReadiness, textureWaitMs, warmupFrames: warmupRes.validCount, warmupDurationMs: warmupRes.elapsedMs,
-      measurementElapsedMs: measRes.elapsedMs, minValidSamples: opts.minValidSamples, gpuTimerSupported: Boolean(gpuBridge.capabilities?.supportsDisjointTimerQuery), trianglesLast: gpuBridge.getInfo?.()?.triangles ?? null,
-    });
-  } catch (stepErr) { onStepFailed(buildFailedStepDiagnostic(ctx, stepErr, gpuBridge, opts)); throw stepErr; }
-}
 
 export async function runMaliBottleneckIsolation(options: RunMaliIsolationOptions = {}): Promise<MaliIsolationReport | null> {
   if (runState.value === 'running' || !tryAcquireDiagnosticExecutionLock('mali-isolation-diag')) return lastReport.value;
@@ -224,7 +119,7 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
       baselinePendingFrameWaiterCount: getPendingReactorFrameWaiterCount(), initialGpuTimingMode: initialTimingMode,
       uiActiveTab: uiStore.activeTab, activeBottleneckStage: getActiveBottleneckStage(), ecoOverrideActiveAtStart: Boolean(ecoStore.isDiagnosticEcoOverrideActive),
     };
-    const opts: ResolvedOpts = {
+    const opts: ResolvedMaliIsolationOpts = {
       b0WarmupMinFrames: options.b0WarmupMinFrames ?? 8, b0WarmupMinMs: options.b0WarmupMinMs ?? 1500, stepWarmupMinFrames: options.stepWarmupMinFrames ?? 6,
       stepWarmupMinMs: options.stepWarmupMinMs ?? 1000, minValidSamples: options.minValidSamples ?? 30, measureMinMs: options.measureMinMs ?? 3500,
       measureMaxMs: options.measureMaxMs ?? 12000, pbrTimeoutMs: options.pbrTimeoutMs ?? 15000, pbrPollIntervalMs: options.pbrPollIntervalMs ?? 50, frameTimeoutMs: options.frameTimeoutMs ?? 4500,
@@ -260,44 +155,46 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
         if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('webglcontextlost', onContextLost, true);
       };
       const recordFailedStep = (diag: MaliFailedStepDiagnostic | null) => { if (!failedStep && diag) failedStep = diag; };
-      const measureStep = (stepId: string, kind: MaliStepKind, label: string, config: GraphicsConfig, variantId: MaliStepMeasurement['variantId'] = null, isB0 = false, initialCtx?: StepInitialCtx) =>
-        runSingleMeasurementStep({ stepId, kind, variantId, label, config, isB0, capturePort: validCapturePort, gpuBridge: validGpuBridge, opts, signal, setActiveCleanup: (fn) => { activeRawListenerCleanup.current = fn; }, initialCtx, onStepFailed: recordFailedStep });
+      const measureStep = (stepId: string, kind: MaliStepKind, label: string, config: GraphicsConfig, variantId: MaliStepMeasurement['variantId'] = null, isB0 = false, dprProbe?: MaliDprProbeConfig) =>
+        runSingleMeasurementStep({ stepId, kind, variantId, label, config, isB0, capturePort: validCapturePort, gpuBridge: validGpuBridge, opts, signal, setActiveCleanup: (fn) => { activeRawListenerCleanup.current = fn; }, dprProbe, onStepFailed: recordFailedStep });
 
       updateProgress('B0', 'Stage 1: Measuring initial baseline B0...');
-      const b0 = await measureStep('B0', 'baseline', 'Baseline (B0)', baselineAudit.savedConfig, null, true);
+      const b0Res = await measureStep('B0', 'baseline', 'Baseline (B0)', baselineAudit.savedConfig, null, true);
+      if (!('measurement' in b0Res)) throw new Error('Unexpected skipped result for B0');
+      const b0 = b0Res.measurement;
       steps.push(b0);
       let prevBase = b0, baseNum = 1;
       for (const variant of selectedVariants) {
         if (signal.aborted) throw new DiagnosticAbortError(activeAbortReason || 'Cancelled by user');
         const vConfig = buildMaliVariantConfig(baselineAudit.savedConfig, variant);
-        let initialCtx: StepInitialCtx | undefined;
-        if (variant.isDprProbe) {
-          const v1StartSnap = validGpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
-          const v1Ctx: MaliStepDiagContext = {
-            stepId: variant.id, kind: 'variant', variantId: variant.id, label: variant.label, isB0: false, stepStartMs: performance.now(), stepStartSnap: v1StartSnap,
-            phase: 'config_apply', phaseStartSnap: v1StartSnap, configApplyDurationMs: null, dprProbeDurationMs: null, pbrWaitDurationMs: null, textureReadiness: null, actualWarmupElapsedMs: null, actualMeasurementElapsedMs: null, activeAccumulator: null,
-          };
-          try {
-            const cfgStart = performance.now();
-            try { validCapturePort.setTransientDiagnosticConfig(cloneGraphicsConfig(vConfig)); } finally { v1Ctx.configApplyDurationMs = Math.max(0, round2(performance.now() - cfgStart) ?? 0); }
-            v1Ctx.phase = 'dpr_probe'; v1Ctx.phaseStartSnap = validGpuBridge.getRuntimeProfilerSnapshot?.() ?? null;
-            const probeStart = performance.now();
-            try { await waitForCompletedReactorFrames(1, { timeoutMs: opts.frameTimeoutMs, signal }); } finally { v1Ctx.dprProbeDurationMs = Math.max(0, round2(performance.now() - probeStart) ?? 0); }
-          } catch (v1Err) { recordFailedStep(buildFailedStepDiagnostic(v1Ctx, v1Err, validGpuBridge, opts)); throw v1Err; }
-          initialCtx = { stepStartMs: v1Ctx.stepStartMs, stepStartSnap: v1Ctx.stepStartSnap, dprProbeDurationMs: v1Ctx.dprProbeDurationMs };
-          const vEffDpr = validCapturePort.getEffectiveDpr?.() ?? validGpuBridge.getPixelRatio?.() ?? prevBase.effectiveDpr, vDims = validGpuBridge.getRuntimeDimensions?.() ?? null;
-          const vW = vDims?.drawingBufferWidth ?? prevBase.drawingBufferWidth, vH = vDims?.drawingBufferHeight ?? prevBase.drawingBufferHeight, baseArea = Math.max(1, prevBase.drawingBufferWidth * prevBase.drawingBufferHeight);
-          if (Math.abs(vEffDpr - prevBase.effectiveDpr) < 1e-4) {
-            screeningResults.push(createSkippedDprScreeningResult({ variant, baselineTargetDpr: baselineAudit.savedConfig.targetDpr, variantTargetDpr: vConfig.targetDpr, prevBase, variantEffectiveDpr: vEffDpr, variantW: vW, variantH: vH, areaDeltaPercent: round2(((vW * vH - baseArea) / baseArea) * 100) ?? 0 }));
-            stepIndex += 2; continue;
-          }
-        }
         updateProgress(variant.id, `Stage 1: Measuring ${variant.id} (${variant.label})...`);
-        const vStep = await measureStep(variant.id, 'variant', variant.label, vConfig, variant.id, false, initialCtx);
+        const vRes = await measureStep(
+          variant.id,
+          'variant',
+          variant.label,
+          vConfig,
+          variant.id,
+          false,
+          variant.isDprProbe ? { variant, baselineTargetDpr: baselineAudit.savedConfig.targetDpr, prevBase } : undefined
+        );
+        if (!('measurement' in vRes)) {
+          screeningResults.push(vRes.screeningResult);
+          stepIndex += 1;
+          progressState.value = {
+            ...progressState.value,
+            currentStepIndex: stepIndex,
+            progressPercent: Math.min(95, Math.round((stepIndex / Math.max(1, totalScreeningPlanned)) * 85)),
+            elapsedMs: Math.round(performance.now() - startedAtMs),
+          };
+          continue;
+        }
+        const vStep = vRes.measurement;
         steps.push(vStep);
         const bPostId = `B${baseNum++}`;
         updateProgress(bPostId, `Stage 1: Measuring paired baseline ${bPostId}...`);
-        const bPost = await measureStep(bPostId, 'baseline', `Baseline (${bPostId})`, baselineAudit.savedConfig);
+        const bPostRes = await measureStep(bPostId, 'baseline', `Baseline (${bPostId})`, baselineAudit.savedConfig);
+        if (!('measurement' in bPostRes)) throw new Error(`Unexpected skipped result for ${bPostId}`);
+        const bPost = bPostRes.measurement;
         steps.push(bPost);
         screeningResults.push(evaluatePairedScreening({ variant, bPre: prevBase, variantStep: vStep, bPost }));
         prevBase = bPost;
@@ -306,17 +203,23 @@ export async function runMaliBottleneckIsolation(options: RunMaliIsolationOption
       const candidates = selectConfirmatoryCandidates(screeningResults, 3);
       if (candidates.length > 0 && !signal.aborted) {
         updateProgress('Bc0', 'Stage 2: Measuring confirmatory baseline Bc0...');
-        let bcPre = await measureStep('Bc0', 'confirmatory_baseline', 'Confirmatory Baseline (Bc0)', baselineAudit.savedConfig);
+        const bcPreRes = await measureStep('Bc0', 'confirmatory_baseline', 'Confirmatory Baseline (Bc0)', baselineAudit.savedConfig);
+        if (!('measurement' in bcPreRes)) throw new Error('Unexpected skipped result for Bc0');
+        let bcPre = bcPreRes.measurement;
         steps.push(bcPre);
         for (let i = 0; i < candidates.length; i++) {
           const cand = candidates[i], vDef = MALI_ISOLATION_VARIANTS.find((v) => v.id === cand.variantId)!;
           const vConfirmId = `Vc${i + 1}_${cand.variantId}`;
           updateProgress(vConfirmId, `Stage 2: Reverse confirmation ${cand.variantId} (${vDef.label})...`);
-          const vConfirm = await measureStep(vConfirmId, 'confirmatory_variant', `Confirm ${vDef.label}`, buildMaliVariantConfig(baselineAudit.savedConfig, vDef), cand.variantId);
+          const vConfirmRes = await measureStep(vConfirmId, 'confirmatory_variant', `Confirm ${vDef.label}`, buildMaliVariantConfig(baselineAudit.savedConfig, vDef), cand.variantId);
+          if (!('measurement' in vConfirmRes)) throw new Error(`Unexpected skipped result for ${vConfirmId}`);
+          const vConfirm = vConfirmRes.measurement;
           steps.push(vConfirm);
           const bcPostId = `Bc${i + 1}`;
           updateProgress(bcPostId, `Stage 2: Measuring confirmatory baseline ${bcPostId}...`);
-          const bcPost = await measureStep(bcPostId, 'confirmatory_baseline', `Confirmatory Baseline (${bcPostId})`, baselineAudit.savedConfig);
+          const bcPostRes = await measureStep(bcPostId, 'confirmatory_baseline', `Confirmatory Baseline (${bcPostId})`, baselineAudit.savedConfig);
+          if (!('measurement' in bcPostRes)) throw new Error(`Unexpected skipped result for ${bcPostId}`);
+          const bcPost = bcPostRes.measurement;
           steps.push(bcPost);
           confirmatoryResults.push(evaluateConfirmatoryPair({ screening: cand, reverseOrderIndex: i + 1, bPre: bcPre, variantStep: vConfirm, bPost: bcPost }));
           bcPre = bcPost;

@@ -5,6 +5,7 @@ import { GRAPHICS_PRESETS, GRAPHICS_STORAGE_KEYS, cloneGraphicsConfig } from './
 import { createGraphicsQualityManager } from '../../../components/reactor/modules/reactor-quality-manager';
 import type { GpuCapabilities } from '../../../components/reactor/modules/reactor-gpu-capabilities';
 import {
+  getPendingReactorFrameWaiterCount,
   registerReactorGpuAuditBridge,
   registerReactorValidationCapturePort,
   recordReactorCompletedFrame,
@@ -1234,11 +1235,18 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       getDiagnosticFrameSampleSubscriberCount: () => listeners.size, getEffectiveDpr: () => 1.15,
     });
 
+    let v5TransitionCompleted = false;
     let v5Events = 0;
     const pump = setInterval(() => {
-      recordReactorCompletedFrame();
       const eff = qm.getEffectiveConfig();
       if (eff.shadowQuality === 'off') {
+        if (!v5TransitionCompleted) {
+          if (listeners.size === 0) {
+            v5TransitionCompleted = true;
+            recordReactorCompletedFrame();
+          }
+          return;
+        }
         v5Events++;
         // Emit >20 events on V5 warm-up (2 valid + 23 scheduler_paused/aborts) to verify Markdown 10+10 slicing
         if (v5Events <= 2) {
@@ -1248,9 +1256,11 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
           profiler.abortMeasuredFrame('scheduler_paused');
           for (const l of Array.from(listeners)) l(makeSample(120, { reason: 'scheduler_paused' }));
         }
+        recordReactorCompletedFrame();
         return;
       }
       for (const l of Array.from(listeners)) l(makeSample(140));
+      recordReactorCompletedFrame();
     }, 2);
 
     try {
@@ -1335,14 +1345,44 @@ describe('ARC-100 Mali-G57 Bottleneck Isolation (Preflight, Stats, Restoration, 
       hMeas.cleanup();
     }
 
-    // 2. V1 DPR probe timeout (no completed frames during waitForCompletedReactorFrames)
+    // 2. V1 DPR probe timeout (B0 completes with frames, pump stops before V1 waits for completed frame)
     const hDpr = registerHarness({ initialTimingMode: 'frame' });
+    let allowDprPump = true;
+    const dprPump = setInterval(() => {
+      if (!allowDprPump) return;
+      for (const l of Array.from(hDpr.listeners)) l(makeSample(140));
+      recordReactorCompletedFrame();
+    }, 2);
     try {
-      const rDpr = await runMaliBottleneckIsolation({ frameTimeoutMs: 25, variantIds: ['V1'] });
+      const origSetCfg = hDpr.qm.setTransientDiagnosticConfig.bind(hDpr.qm);
+      vi.spyOn(hDpr.qm, 'setTransientDiagnosticConfig').mockImplementation((cfg) => {
+        origSetCfg(cfg);
+        if (cfg && cfg.targetDpr === 1.0) allowDprPump = false;
+      });
+      const rDpr = await runMaliBottleneckIsolation({
+        b0WarmupMinFrames: 2,
+        b0WarmupMinMs: 4,
+        minValidSamples: 5,
+        measureMinMs: 8,
+        measureMaxMs: 200,
+        pbrPollIntervalMs: 2,
+        frameTimeoutMs: 25,
+        variantIds: ['V1'],
+      });
       expect(rDpr?.runState).toBe('failed');
-      // B0 has no pump here -> wait: let's pump during B0 only, then stop pump for V1!
-      expect(rDpr?.failedStep?.stepId).toBe('B0');
-    } finally { hDpr.cleanup(); }
+      expect(rDpr?.steps.map((s) => s.stepId)).toEqual(['B0']);
+      expect(rDpr?.failedStep?.stepId).toBe('V1');
+      expect(rDpr?.failedStep?.failurePhase).toBe('dpr_probe');
+      expect(rDpr?.failedStep?.dprProbeDurationMs).toBeGreaterThanOrEqual(0);
+      expect(rDpr?.failedStep?.totalEventsObserved).toBe(0);
+      expect(rDpr?.failedStep?.actualWarmupElapsedMs).toBeNull();
+      expect(rDpr?.restorationStatus).toBe('PASS');
+      expect(getPendingReactorFrameWaiterCount()).toBe(0);
+      expect(getDiagnosticLockOwner()).toBeNull();
+    } finally {
+      clearInterval(dprPump);
+      hDpr.cleanup();
+    }
 
     const hV1 = registerHarness({ initialTimingMode: 'frame' });
     let allowPump = true;
