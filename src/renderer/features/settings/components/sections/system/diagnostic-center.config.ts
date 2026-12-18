@@ -143,13 +143,21 @@ export function resolveScenarioForSearchTarget(
 export function resolveBenchmarkDisplayState(
   isSweepRunning: boolean,
   lastRunOutcome: BenchmarkRunOutcome,
-  hasSavedSamples: boolean
+  hasSavedForMode: boolean,
+  benchmarkTab?: 'presets' | 'subsystems',
+  lastRunCoverage?: BenchmarkRunCoverage | null
 ): BenchmarkDisplayState {
   if (isSweepRunning) return 'running';
-  if (lastRunOutcome === 'failed') return 'failed';
-  if (lastRunOutcome === 'completed_empty') return 'completed_empty';
-  if (lastRunOutcome === 'completed_with_samples') return 'completed_with_samples';
-  return hasSavedSamples ? 'saved' : 'empty';
+  const runMatchesMode =
+    benchmarkTab !== undefined
+      ? Boolean(lastRunCoverage && lastRunCoverage.mode === benchmarkTab)
+      : true;
+  if (runMatchesMode) {
+    if (lastRunOutcome === 'failed') return 'failed';
+    if (lastRunOutcome === 'completed_empty') return 'completed_empty';
+    if (lastRunOutcome === 'completed_with_samples') return 'completed_with_samples';
+  }
+  return hasSavedForMode ? 'saved' : 'empty';
 }
 
 export function hasPresetSamples(report: DiagnosticSweepReport | null | undefined): boolean {
@@ -166,6 +174,13 @@ export function hasStageSamples(report: DiagnosticSweepReport | null | undefined
     const s = report.stages[st];
     return Boolean(s && (s.samplesCount > 0 || s.avgFps !== null));
   });
+}
+
+export function hasSavedBenchmarkDataForMode(
+  report: DiagnosticSweepReport | null | undefined,
+  mode: 'presets' | 'subsystems'
+): boolean {
+  return mode === 'presets' ? hasPresetSamples(report) : hasStageSamples(report);
 }
 
 export function hasSavedBenchmarkData(report: DiagnosticSweepReport | null | undefined): boolean {
@@ -194,6 +209,25 @@ export function resolveModeCoverageSummary(
       }).length
     : 0;
   return { measuredCount, totalCount, label: `${measuredCount}/${totalCount}`, isComplete: measuredCount === totalCount };
+}
+
+export function resolveSavedReportCoverage(
+  report: DiagnosticSweepReport | null | undefined,
+  mode: 'presets' | 'subsystems'
+): BenchmarkRunCoverage {
+  const summary = resolveModeCoverageSummary(report, mode);
+  const rawFrameCount =
+    mode === 'presets'
+      ? GRAPHICS_PRESET_ORDER.reduce((acc, id) => acc + (report?.presets?.[id]?.samplesCount ?? 0), 0)
+      : ([1, 2, 3, 4] as const).reduce((acc, st) => acc + (report?.stages?.[st]?.samplesCount ?? 0), 0);
+  return {
+    mode,
+    measuredCount: summary.measuredCount,
+    totalCount: summary.totalCount,
+    label: summary.label,
+    isComplete: summary.isComplete,
+    rawFrameCount,
+  };
 }
 
 export function resolveBenchmarkVerdictPresentation(
@@ -261,7 +295,9 @@ export interface BenchmarkExportPayload {
     exportedAt: string;
     lastRunOutcome: BenchmarkRunOutcome;
     lastRunError: string | null;
-    lastRunCoverage: BenchmarkRunCoverage | null;
+    savedMeasurementsFromLastRun: boolean;
+    incompleteOrAbortedRun: boolean;
+    coverage: BenchmarkRunCoverage;
     activeScenario: 'render-benchmark';
   };
   report: DiagnosticSweepReport;
@@ -271,16 +307,65 @@ export function buildBenchmarkExportPayload(
   report: DiagnosticSweepReport,
   outcome: BenchmarkRunOutcome,
   coverage: BenchmarkRunCoverage | null,
-  error: string | null
+  error: string | null,
+  mode?: 'presets' | 'subsystems'
 ): BenchmarkExportPayload {
+  const fallbackMode = mode ?? report?.benchmarkMode ?? 'presets';
+  const effectiveCoverage: BenchmarkRunCoverage =
+    outcome !== 'idle' && coverage
+      ? { ...coverage }
+      : resolveSavedReportCoverage(report, fallbackMode);
+
   return {
     exportMetadata: {
       exportedAt: new Date().toISOString(),
       lastRunOutcome: outcome,
       lastRunError: error,
-      lastRunCoverage: coverage,
+      savedMeasurementsFromLastRun: outcome === 'completed_with_samples',
+      incompleteOrAbortedRun: outcome === 'failed',
+      coverage: effectiveCoverage,
       activeScenario: 'render-benchmark',
     },
     report,
   };
+}
+
+export const BENCHMARK_STAGE_OPTIONS: ReadonlyArray<{ value: 'auto' | 1 | 2 | 3 | 4; label: string }> = [
+  { value: 'auto', label: 'Авто (Оптимум)' },
+  { value: 1, label: '1 · Baseline' },
+  { value: 2, label: '2 · No-2D' },
+  { value: 3, label: '3 · No-Lights' },
+  { value: 4, label: '4 · Particles' },
+];
+
+export function formatBenchmarkDelta(val: number | null | undefined, unit: 'fps' | 'ms'): string {
+  return val === null || val === undefined || !Number.isFinite(val) ? '—' : `${val > 0 ? '+' : ''}${val} ${unit}`;
+}
+
+export function formatBenchmarkScalar(val: number | null | undefined, suffix = '', digits?: number): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const text = digits !== undefined ? val.toFixed(digits) : String(val);
+  return suffix ? `${text} ${suffix}` : text;
+}
+
+export function resolveBenchmarkGroupViewModel(
+  report: DiagnosticSweepReport,
+  benchmarkTab: 'presets' | 'subsystems',
+  isSweepRunning: boolean,
+  lastRunOutcome: BenchmarkRunOutcome,
+  lastRunCoverage: BenchmarkRunCoverage | null
+) {
+  const hasSavedSamples = hasSavedBenchmarkDataForMode(report, benchmarkTab);
+  const displayState = resolveBenchmarkDisplayState(isSweepRunning, lastRunOutcome, hasSavedSamples, benchmarkTab, lastRunCoverage);
+  const matchedCoverage = lastRunCoverage?.mode === benchmarkTab ? lastRunCoverage : null;
+  const displayedCoverage = displayState === 'completed_with_samples' && matchedCoverage
+    ? matchedCoverage
+    : resolveSavedReportCoverage(report, benchmarkTab);
+  const verdictPresentation = resolveBenchmarkVerdictPresentation(report, benchmarkTab, matchedCoverage);
+  const showPreviousSavedBlock = (displayState === 'failed' || displayState === 'completed_empty') && hasSavedSamples;
+  const showDetailsDisclosure = displayState !== 'running' && (showPreviousSavedBlock || (displayState !== 'failed' && displayState !== 'completed_empty'));
+  const modeWarningText = benchmarkTab === 'presets'
+    ? 'Прогон (~16 с) временно откроет вкладку Реактора, последовательно переключит 5 профилей графики (Eco → Ultra) и при полном сборе 5/5 применит оптимальный профиль. Отменить тест после запуска нельзя.'
+    : 'Прогон (~16 с) временно откроет вкладку Реактора и по очереди отключит 2D-canvas, PointLight и слои частиц. При полном сборе 4/4 параметры оптимизации применяются автоматически. Отменить тест после запуска нельзя.';
+  return { hasSavedSamples, displayState, displayedCoverage, verdictPresentation, showPreviousSavedBlock, showDetailsDisclosure, modeWarningText };
 }

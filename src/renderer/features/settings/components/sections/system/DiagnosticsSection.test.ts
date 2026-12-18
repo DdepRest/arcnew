@@ -29,12 +29,14 @@ import { searchSettingsInRegistry } from '../../../composables/useSettingsSearch
 import {
   DIAGNOSTIC_SCENARIOS,
   buildBenchmarkExportPayload,
+  hasSavedBenchmarkDataForMode,
   isUserDiagnosticScenarioLocked,
   mapLockOwnerToScenario,
   resetSelectedDiagnosticScenarioForTests,
   resolveActiveDiagnosticScenario,
   resolveBenchmarkDisplayState,
   resolveBenchmarkVerdictPresentation,
+  resolveSavedReportCoverage,
   resolveScenarioForSearchTarget,
   selectedScenario,
 } from './diagnostic-center.config';
@@ -234,40 +236,57 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
 
     // Render all key DiagnosticsRenderBenchmarkGroup states cleanly
     const diag = useRenderBottleneckDiag();
-    const renderBenchState = async (overrides: Record<string, unknown>) =>
-      renderToString(
+    const renderBenchState = async (overrides: Record<string, unknown>) => {
+      const tab = (overrides.benchmarkTab as 'presets' | 'subsystems') || 'presets';
+      const activeReport = (overrides.report as any) || diag.report.value;
+      const savedForMode =
+        typeof overrides.hasSavedSamples === 'boolean'
+          ? overrides.hasSavedSamples
+          : hasSavedBenchmarkDataForMode(activeReport, tab);
+      const outcome = (overrides.lastRunOutcome as any) || 'idle';
+      const cov = (overrides.lastRunCoverage as any) ?? null;
+      const running = Boolean(overrides.isSweepRunning);
+      const state = resolveBenchmarkDisplayState(running, outcome, savedForMode, tab, cov);
+      const prevBlock = (state === 'failed' || state === 'completed_empty') && savedForMode;
+      const detailsVisible = state !== 'running' && (prevBlock || (state !== 'failed' && state !== 'completed_empty'));
+      const dispCov =
+        state === 'completed_with_samples' && cov?.mode === tab
+          ? cov
+          : resolveSavedReportCoverage(activeReport, tab);
+
+      return renderToString(
         createSSRApp(
           defineComponent({
             components: { PassThrough },
             setup: () => ({
               isDiagLocked: false,
               store: { graphicsPreset: 'Balanced', applyGraphicsPreset: () => {} },
-              benchmarkTab: 'presets',
+              benchmarkTab: tab,
               activeStage: 'auto',
-              isSweepRunning: false,
+              isSweepRunning: running,
               sweepCurrentStage: null,
               sweepCurrentPreset: null,
               sweepProgressPercent: 0,
               sweepRemainingSec: 0,
-              report: diag.report.value,
-              lastRunOutcome: 'idle',
+              report: activeReport,
+              lastRunOutcome: outcome,
               lastRunError: null,
-              lastRunCoverage: null,
+              lastRunCoverage: cov,
+              displayedCoverage: dispCov,
+              hasSavedSamples: savedForMode,
+              showPreviousSavedBlock: prevBlock,
+              showDetailsDisclosure: detailsVisible,
               presetIds: ['Eco', 'Balanced', 'HighFidelity', 'Cinematic', 'Ultra'],
               stageOptions: [],
               isConfirmationOpen: false,
               isDiagJsonCopied: false,
               modeWarningText: 'Тест ~16 с',
               effectiveErrorText: overrides.lastRunError ?? null,
-              displayState: resolveBenchmarkDisplayState(
-                Boolean(overrides.isSweepRunning),
-                (overrides.lastRunOutcome as any) || 'idle',
-                Boolean(overrides.hasSavedSamples)
-              ),
+              displayState: state,
               verdictPresentation: resolveBenchmarkVerdictPresentation(
-                diag.report.value,
-                'presets',
-                (overrides.lastRunCoverage as any) ?? null
+                activeReport,
+                tab,
+                cov?.mode === tab ? cov : null
               ),
               tabBtnClass: () => '',
               switchBenchmarkMode: () => {},
@@ -282,11 +301,47 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
           })
         )
       );
+    };
 
     expect(await renderBenchState({ isConfirmationOpen: true })).toContain('data-testid="benchmark-confirm-box"');
-    expect(await renderBenchState({ lastRunOutcome: 'failed', lastRunError: 'GPU reset' })).toContain('data-testid="benchmark-failed-banner"');
-    expect(await renderBenchState({ lastRunOutcome: 'completed_empty' })).toContain('data-testid="benchmark-empty-run-banner"');
-    expect(await renderBenchState({ isSweepRunning: true, sweepCurrentPreset: 'Balanced', sweepProgressPercent: 40, sweepRemainingSec: 9 })).toContain('role="progressbar"');
+
+    // running: ONLY progressbar + stage/time; NO verdict card, NO JSON export, NO <details>
+    const runningHtml = await renderBenchState({
+      isSweepRunning: true,
+      sweepCurrentPreset: 'Balanced',
+      sweepProgressPercent: 40,
+      sweepRemainingSec: 9,
+      hasSavedSamples: true,
+    });
+    expect(runningHtml).toContain('role="progressbar"');
+    expect(runningHtml).not.toContain('data-testid="benchmark-verdict-card"');
+    expect(runningHtml).not.toContain('data-testid="copy-benchmark-json-btn"');
+    expect(runningHtml).not.toContain('Подробная таблица замеров');
+
+    // failed without saved data: error banner + JSON export; NO verdict card, NO <details>
+    const failedEmptyHtml = await renderBenchState({
+      lastRunOutcome: 'failed',
+      lastRunError: 'GPU reset',
+      lastRunCoverage: { mode: 'presets', measuredCount: 0, totalCount: 5, label: '0/5', isComplete: false, rawFrameCount: 0 },
+      hasSavedSamples: false,
+    });
+    expect(failedEmptyHtml).toContain('data-testid="benchmark-failed-banner"');
+    expect(failedEmptyHtml).toContain('data-testid="copy-benchmark-json-btn"');
+    expect(failedEmptyHtml).not.toContain('data-testid="benchmark-verdict-card"');
+    expect(failedEmptyHtml).not.toContain('data-testid="benchmark-previous-saved-block"');
+    expect(failedEmptyHtml).not.toContain('<details class="group');
+
+    // completed_empty with saved data: empty-run banner + JSON export + explicitly labeled previous report
+    const emptyWithSavedHtml = await renderBenchState({
+      lastRunOutcome: 'completed_empty',
+      lastRunCoverage: { mode: 'presets', measuredCount: 0, totalCount: 5, label: '0/5', isComplete: false, rawFrameCount: 0 },
+      hasSavedSamples: true,
+    });
+    expect(emptyWithSavedHtml).toContain('data-testid="benchmark-empty-run-banner"');
+    expect(emptyWithSavedHtml).toContain('data-testid="copy-benchmark-json-btn"');
+    expect(emptyWithSavedHtml).toContain('data-testid="benchmark-previous-saved-block"');
+    expect(emptyWithSavedHtml).toContain('Сохранённый отчёт предыдущего запуска');
+    expect(emptyWithSavedHtml).not.toContain('data-testid="benchmark-verdict-card"');
   });
 
   it('commits preset benchmark atomically with 5/5 coverage, applies recommendedPreset, updates activePreset, and exports metadata', async () => {
@@ -336,9 +391,12 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     expect(uiStore.activeTab).toBe('settings');
     expect(getDiagnosticLockOwner()).toBeNull();
 
-    const payload = buildBenchmarkExportPayload(finalReport, diag.lastRunOutcome.value, diag.lastRunCoverage.value, diag.lastRunError.value);
+    const payload = buildBenchmarkExportPayload(finalReport, diag.lastRunOutcome.value, diag.lastRunCoverage.value, diag.lastRunError.value, 'presets');
     expect(payload.exportMetadata.lastRunOutcome).toBe('completed_with_samples');
-    expect(payload.exportMetadata.lastRunCoverage?.label).toBe('5/5');
+    expect(payload.exportMetadata.savedMeasurementsFromLastRun).toBe(true);
+    expect(payload.exportMetadata.incompleteOrAbortedRun).toBe(false);
+    expect(payload.exportMetadata.coverage).toMatchObject({ mode: 'presets', measuredCount: 5, totalCount: 5, label: '5/5', isComplete: true, rawFrameCount: 5 });
+    expect('lastRunCoverage' in payload.exportMetadata).toBe(false);
     expect(payload.report.recommendedPreset).toBe('HighFidelity');
   });
 
@@ -505,5 +563,94 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     await runPresetBenchmark();
     expect(diag.lastRunOutcome.value).toBe('completed_with_samples');
     expect(diag.lastRunCoverage.value?.label).toBe('2/4');
+  });
+
+  it('binds benchmark displayState to active tab mode and enforces full JSON export metadata contract across idle/failed/empty', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    const diag = useRenderBottleneckDiag();
+
+    // 1. Idle export with saved report in presets must compute coverage from saved report (never null)
+    const presetRun = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 60, frameTime: 16.6, threeUpdateTime: 1.5, drawCalls: 40, particleCount: 80 });
+      await vi.advanceTimersByTimeAsync(2200);
+    }
+    const seededReport = await presetRun;
+
+    // Simulate switching to subsystems when stages have NO saved samples:
+    expect(hasSavedBenchmarkDataForMode(seededReport, 'presets')).toBe(true);
+    expect(hasSavedBenchmarkDataForMode(seededReport, 'subsystems')).toBe(false);
+    expect(
+      resolveBenchmarkDisplayState(
+        false,
+        diag.lastRunOutcome.value,
+        hasSavedBenchmarkDataForMode(seededReport, 'subsystems'),
+        'subsystems',
+        diag.lastRunCoverage.value
+      )
+    ).toBe('empty');
+
+    // Now seed stages separately, run presets again => subsystems must resolve to 'saved' (NOT 'completed_with_samples')
+    const stageRun = runDiagnosticSweep();
+    for (let st = 0; st < 4; st++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 55, frameTime: 18.0, threeUpdateTime: 1.4, drawCalls: 30, particleCount: 88 });
+      await vi.advanceTimersByTimeAsync(3000);
+    }
+    await stageRun;
+
+    const presetRun2 = runPresetBenchmark();
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      recordDiagnosticFrameSample({ fps: 59, frameTime: 16.9, threeUpdateTime: 1.5, drawCalls: 40, particleCount: 80 });
+      await vi.advanceTimersByTimeAsync(2200);
+    }
+    const bothSavedReport = await presetRun2;
+    expect(
+      resolveBenchmarkDisplayState(
+        false,
+        'completed_with_samples',
+        hasSavedBenchmarkDataForMode(bothSavedReport, 'subsystems'),
+        'subsystems',
+        { mode: 'presets', measuredCount: 5, totalCount: 5, label: '5/5', isComplete: true, rawFrameCount: 5 }
+      )
+    ).toBe('saved');
+
+    // 2. JSON export metadata contract across idle / completed_empty / failed
+    const idlePayload = buildBenchmarkExportPayload(bothSavedReport, 'idle', null, null, 'presets');
+    expect(idlePayload.exportMetadata.savedMeasurementsFromLastRun).toBe(false);
+    expect(idlePayload.exportMetadata.incompleteOrAbortedRun).toBe(false);
+    expect(idlePayload.exportMetadata.coverage).toMatchObject({
+      mode: 'presets',
+      measuredCount: 5,
+      totalCount: 5,
+      label: '5/5',
+      isComplete: true,
+      rawFrameCount: 5,
+    });
+
+    const emptyPayload = buildBenchmarkExportPayload(
+      bothSavedReport,
+      'completed_empty',
+      { mode: 'subsystems', measuredCount: 0, totalCount: 4, label: '0/4', isComplete: false, rawFrameCount: 0 },
+      null,
+      'subsystems'
+    );
+    expect(emptyPayload.exportMetadata.savedMeasurementsFromLastRun).toBe(false);
+    expect(emptyPayload.exportMetadata.incompleteOrAbortedRun).toBe(false);
+    expect(emptyPayload.exportMetadata.coverage.label).toBe('0/4');
+
+    const failedPayload = buildBenchmarkExportPayload(
+      bothSavedReport,
+      'failed',
+      { mode: 'presets', measuredCount: 2, totalCount: 5, label: '2/5', isComplete: false, rawFrameCount: 2 },
+      'WebGL context lost',
+      'presets'
+    );
+    expect(failedPayload.exportMetadata.savedMeasurementsFromLastRun).toBe(false);
+    expect(failedPayload.exportMetadata.incompleteOrAbortedRun).toBe(true);
+    expect(failedPayload.exportMetadata.lastRunError).toBe('WebGL context lost');
+    expect(failedPayload.exportMetadata.coverage.label).toBe('2/5');
   });
 });

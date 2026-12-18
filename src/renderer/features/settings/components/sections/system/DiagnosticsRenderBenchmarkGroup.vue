@@ -9,10 +9,11 @@ import type {
   DiagnosticStageMode,
 } from '../../../composables/useRenderBottleneckDiag';
 import {
+  BENCHMARK_STAGE_OPTIONS,
   buildBenchmarkExportPayload,
-  hasSavedBenchmarkData,
-  resolveBenchmarkDisplayState,
-  resolveBenchmarkVerdictPresentation,
+  formatBenchmarkDelta as formatDelta,
+  formatBenchmarkScalar as fmtScalar,
+  resolveBenchmarkGroupViewModel,
 } from './diagnostic-center.config';
 
 const props = withDefaults(defineProps<{
@@ -43,13 +44,7 @@ const emit = defineEmits<{
 
 const store = useSettingsStore();
 const presetIds: BenchmarkedPresetId[] = [...GRAPHICS_PRESET_ORDER];
-const stageOptions: Array<{ value: DiagnosticStageMode; label: string }> = [
-  { value: 'auto', label: 'Авто (Оптимум)' },
-  { value: 1, label: '1 · Baseline' },
-  { value: 2, label: '2 · No-2D' },
-  { value: 3, label: '3 · No-Lights' },
-  { value: 4, label: '4 · Particles' },
-];
+const stageOptions = BENCHMARK_STAGE_OPTIONS;
 
 const isDiagJsonCopied = ref(false);
 const isConfirmationOpen = ref(false);
@@ -59,35 +54,27 @@ watch(() => props.isDiagLocked, (locked) => {
   if (locked) isConfirmationOpen.value = false;
 });
 
-const hasSavedSamples = computed(() => hasSavedBenchmarkData(props.report));
-const displayState = computed(() =>
-  resolveBenchmarkDisplayState(props.isSweepRunning, props.lastRunOutcome, hasSavedSamples.value)
+const vm = computed(() =>
+  resolveBenchmarkGroupViewModel(
+    props.report,
+    props.benchmarkTab,
+    props.isSweepRunning,
+    props.lastRunOutcome,
+    props.lastRunCoverage
+  )
 );
-const verdictPresentation = computed(() =>
-  resolveBenchmarkVerdictPresentation(props.report, props.benchmarkTab, props.lastRunCoverage)
-);
+const displayState = computed(() => vm.value.displayState);
+const displayedCoverage = computed(() => vm.value.displayedCoverage);
+const verdictPresentation = computed(() => vm.value.verdictPresentation);
+const showPreviousSavedBlock = computed(() => vm.value.showPreviousSavedBlock);
+const showDetailsDisclosure = computed(() => vm.value.showDetailsDisclosure);
+const modeWarningText = computed(() => vm.value.modeWarningText);
 const effectiveErrorText = computed(() => props.lastRunError || localFailureNotice.value);
-const modeWarningText = computed(() =>
-  props.benchmarkTab === 'presets'
-    ? 'Прогон (~16 с) временно откроет вкладку Реактора, последовательно переключит 5 профилей графики (Eco → Ultra) и при полном сборе 5/5 применит оптимальный профиль. Отменить тест после запуска нельзя.'
-    : 'Прогон (~16 с) временно откроет вкладку Реактора и по очереди отключит 2D-canvas, PointLight и слои частиц. При полном сборе 4/4 параметры оптимизации применяются автоматически. Отменить тест после запуска нельзя.'
-);
 
 function tabBtnClass(active: boolean) {
   return active
     ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold'
     : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent';
-}
-
-function formatDelta(val: number | null | undefined, unit: 'fps' | 'ms'): string {
-  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
-  return `${val > 0 ? '+' : ''}${val} ${unit}`;
-}
-
-function fmtScalar(val: number | null | undefined, suffix = '', digits?: number): string {
-  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
-  const text = digits !== undefined ? val.toFixed(digits) : String(val);
-  return suffix ? `${text} ${suffix}` : text;
 }
 
 function switchBenchmarkMode(mode: 'presets' | 'subsystems') {
@@ -113,7 +100,8 @@ function handleCopyDiagJson() {
     props.report,
     props.lastRunOutcome,
     props.lastRunCoverage,
-    effectiveErrorText.value
+    effectiveErrorText.value,
+    props.benchmarkTab
   );
   const json = JSON.stringify(payload, null, 2);
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -217,8 +205,13 @@ function handleCopyDiagJson() {
       data-testid="benchmark-failed-banner"
       class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col gap-2"
     >
-      <div class="text-xs font-mono font-semibold text-[var(--status-err)]">
-        Прогон завершился с ошибкой — прежние сохранённые результаты и профиль графики восстановлены.
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="text-xs font-mono font-semibold text-[var(--status-err)]">
+          Прогон завершился с ошибкой — прежние сохранённые результаты и профиль графики восстановлены.
+        </div>
+        <button type="button" data-testid="copy-benchmark-json-btn" @click="handleCopyDiagJson" class="shrink-0 px-3 py-1.5 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer">
+          {{ isDiagJsonCopied ? '✓ JSON скопирован' : 'Копировать замеры JSON' }}
+        </button>
       </div>
       <details v-if="effectiveErrorText" class="text-xs font-mono text-[var(--arc-text-secondary)]">
         <summary class="cursor-pointer text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]">
@@ -233,27 +226,39 @@ function handleCopyDiagJson() {
     <div
       v-if="displayState === 'completed_empty'"
       data-testid="benchmark-empty-run-banner"
-      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col gap-1"
+      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
-      <div class="text-xs font-mono font-semibold text-[var(--status-warn)]">
-        Тест завершился без замеров кадров (0 кадров).
+      <div class="flex flex-col gap-1 min-w-0">
+        <div class="text-xs font-mono font-semibold text-[var(--status-warn)]">
+          Тест завершился без замеров кадров (0 кадров).
+        </div>
+        <div class="text-xs text-[var(--arc-text-secondary)]">
+          Возможна пауза рендера или потеря фокуса; настройки графики и прежние сохранённые результаты сохранены без изменений.
+        </div>
       </div>
-      <div class="text-xs text-[var(--arc-text-secondary)]">
-        Возможна пауза рендера или потеря фокуса; настройки графики и прежние сохранённые результаты сохранены без изменений.
-      </div>
+      <button type="button" data-testid="copy-benchmark-json-btn" @click="handleCopyDiagJson" class="shrink-0 px-3 py-1.5 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer">
+        {{ isDiagJsonCopied ? '✓ JSON скопирован' : 'Копировать замеры JSON' }}
+      </button>
     </div>
 
     <div
-      v-if="displayState !== 'empty'"
+      v-if="displayState === 'completed_with_samples' || displayState === 'saved'"
+      data-testid="benchmark-verdict-card"
       class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
       <div class="flex flex-col gap-1 min-w-0">
         <div class="flex flex-wrap items-center gap-2">
+          <span
+            v-if="displayState === 'saved'"
+            class="px-2 py-0.5 rounded-[6px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-xs font-mono text-[var(--arc-text-muted)]"
+          >
+            Сохранённый отчёт предыдущего запуска
+          </span>
           <span class="text-xs font-mono font-semibold" :class="verdictPresentation.isPartialWarning ? 'text-[var(--status-warn)]' : 'text-[var(--accent)]'">
             {{ verdictPresentation.headline }}
           </span>
-          <span v-if="lastRunCoverage" class="px-2 py-0.5 rounded-[6px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-xs font-mono text-[var(--arc-text-secondary)]">
-            Покрытие: {{ lastRunCoverage.label }} · кадров: {{ lastRunCoverage.rawFrameCount }}
+          <span class="px-2 py-0.5 rounded-[6px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-xs font-mono text-[var(--arc-text-secondary)]">
+            Покрытие: {{ displayedCoverage.label }} · кадров: {{ displayedCoverage.rawFrameCount }}
           </span>
         </div>
         <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">{{ verdictPresentation.detail }}</div>
@@ -262,13 +267,43 @@ function handleCopyDiagJson() {
         {{ isDiagJsonCopied ? '✓ JSON скопирован' : 'Копировать замеры JSON' }}
       </button>
     </div>
-    <div v-else class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 text-xs text-[var(--arc-text-secondary)]">
-      Замеры не выполнялись. Нажмите «Запустить тест 5 профилей (~16 с)» или переключитесь на «Узлы 1–4» выше.
+
+    <div
+      v-if="showPreviousSavedBlock"
+      data-testid="benchmark-previous-saved-block"
+      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] p-3 flex flex-col gap-1"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-mono uppercase tracking-wider text-[var(--arc-text-muted)]">
+          Сохранённый отчёт предыдущего запуска
+        </span>
+        <span class="px-2 py-0.5 rounded-[6px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-xs font-mono text-[var(--arc-text-secondary)]">
+          Покрытие: {{ displayedCoverage.label }} · кадров: {{ displayedCoverage.rawFrameCount }}
+        </span>
+      </div>
+      <div class="text-xs font-mono font-semibold" :class="verdictPresentation.isPartialWarning ? 'text-[var(--status-warn)]' : 'text-[var(--arc-text-primary)]'">
+        {{ verdictPresentation.headline }}
+      </div>
+      <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">{{ verdictPresentation.detail }}</div>
     </div>
 
-    <details class="group rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden">
+    <div
+      v-if="displayState === 'empty'"
+      data-testid="benchmark-empty-state"
+      class="rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3 text-xs text-[var(--arc-text-secondary)]"
+    >
+      {{
+        benchmarkTab === 'presets'
+          ? 'Сохранённых замеров профилей графики пока нет. Нажмите «Запустить тест 5 профилей (~16 с)» или переключитесь на «Узлы 1–4» выше.'
+          : 'Сохранённых замеров узлов рендера (1–4) пока нет. Нажмите «Запустить изоляцию узлов 1–4 (~16 с)» или переключитесь на «5 профилей» выше.'
+      }}
+    </div>
+
+    <details v-if="showDetailsDisclosure" class="group rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden">
       <summary class="flex items-center justify-between px-4 py-2.5 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none">
-        <span>Подробная таблица замеров и ручное переключение</span>
+        <span>
+          {{ showPreviousSavedBlock ? 'Сохранённый отчёт предыдущего запуска · таблица замеров и ручное переключение' : 'Подробная таблица замеров и ручное переключение' }}
+        </span>
         <span class="transition-transform duration-200 group-open:rotate-180">▼</span>
       </summary>
       <div class="p-3 border-t border-[var(--arc-divider)] flex flex-col gap-3 bg-[var(--arc-plane)]">
