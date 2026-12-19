@@ -37,11 +37,68 @@ export function initSysLogs() {
   let errorCount = 0;
   let lastDownloadLogTime = 0;
   let lastWakeHitFalseTime = 0;
+  let lastWasDownload = false;
+  let isFlushing = false;
+  let flushScheduled = false;
+
+  type PendingSysLogOp = { kind: 'push' | 'replace-last'; entry: string };
+  const pendingOps: PendingSysLogOp[] = [];
+  const MAX_PENDING_OPS = MAX_LOGS * 2;
+
+  const flushPending = () => {
+    flushScheduled = false;
+    if (isFlushing || pendingOps.length === 0) return;
+    isFlushing = true;
+    try {
+      const batch = pendingOps.splice(0, pendingOps.length);
+      const next = systemLogs.value.slice();
+      for (let i = 0; i < batch.length; i++) {
+        const op = batch[i];
+        if (op.kind === 'replace-last' && next.length > 0) {
+          next[next.length - 1] = op.entry;
+        } else {
+          next.push(op.entry);
+        }
+      }
+      if (next.length > MAX_LOGS) {
+        next.splice(0, next.length - MAX_LOGS);
+      }
+      systemLogs.value = next;
+    } finally {
+      isFlushing = false;
+      if (pendingOps.length > 0 && !flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(flushPending);
+      }
+    }
+  };
+
+  const enqueueOp = (kind: 'push' | 'replace-last', entry: string) => {
+    if (kind === 'replace-last' && pendingOps.length > 0) {
+      pendingOps[pendingOps.length - 1] = {
+        kind: pendingOps[pendingOps.length - 1].kind,
+        entry
+      };
+    } else {
+      pendingOps.push({ kind, entry });
+      if (pendingOps.length > MAX_PENDING_OPS) {
+        pendingOps.splice(0, pendingOps.length - MAX_PENDING_OPS);
+      }
+    }
+    if (!flushScheduled) {
+      flushScheduled = true;
+      queueMicrotask(flushPending);
+    }
+  };
 
   const isProd = process.env.NODE_ENV === 'production';
 
   const intercept = (originalFn: any, level: string) => {
     return (...args: any[]) => {
+      if (isFlushing) {
+        originalFn.apply(console, args);
+        return;
+      }
       const msg = args.map(a => safeStringifyLog(a)).join(' ');
 
       // Filter benign ONNX/ort-wasm noise from console and system telemetry logs
@@ -59,10 +116,10 @@ export function initSysLogs() {
       const ts = new Date().toISOString().substring(11, 19);
 
       // Throttling: BuiltIn-LLM Download (at most once every 2 seconds in console, update last in UI)
-      if (msg.includes('[BuiltIn-LLM Download]') || msg.includes('[BuiltIn-LLM] Download')) {
-        const lastIdx = systemLogs.value.length - 1;
-        if (lastIdx >= 0 && (systemLogs.value[lastIdx].includes('[BuiltIn-LLM Download]') || systemLogs.value[lastIdx].includes('[BuiltIn-LLM] Download'))) {
-          systemLogs.value[lastIdx] = `[${ts}] [${level}] ${msg}`;
+      const isDownloadMsg = msg.includes('[BuiltIn-LLM Download]') || msg.includes('[BuiltIn-LLM] Download');
+      if (isDownloadMsg) {
+        if (lastWasDownload) {
+          enqueueOp('replace-last', `[${ts}] [${level}] ${msg}`);
           if (now - lastDownloadLogTime < 2000) {
             return; // Suppress rapid stdout spam
           }
@@ -88,11 +145,7 @@ export function initSysLogs() {
       if (level === 'ERROR' || level === 'WARN') {
         if (msg === lastErrorMsg) {
           errorCount++;
-          // Update the last log entry with a counter in-place
-          const lastIndex = systemLogs.value.length - 1;
-          if (lastIndex >= 0) {
-            systemLogs.value[lastIndex] = `[${ts}] [${level}] ${msg} (x${errorCount + 1})`;
-          }
+          enqueueOp('replace-last', `[${ts}] [${level}] ${msg} (x${errorCount + 1})`);
           return; // Skip console output for repeats to prevent terminal spam
         } else {
           lastErrorMsg = msg;
@@ -105,13 +158,8 @@ export function initSysLogs() {
       }
 
       originalFn.apply(console, args);
-      
-      systemLogs.value.push(`[${ts}] [${level}] ${msg}`);
-      
-      // Ring buffer cap: maintain at most MAX_LOGS entries without excessive shifting
-      if (systemLogs.value.length > MAX_LOGS) {
-        systemLogs.value.splice(0, systemLogs.value.length - MAX_LOGS);
-      }
+      lastWasDownload = isDownloadMsg;
+      enqueueOp('push', `[${ts}] [${level}] ${msg}`);
     };
   };
 

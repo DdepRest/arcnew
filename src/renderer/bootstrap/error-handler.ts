@@ -20,16 +20,46 @@ export function setupErrorHandlers(pinia: Pinia) {
   const originalConsoleError = console.error;
   const originalConsoleInfo = console.info;
 
+  const MAX_PENDING = 100;
   let lastMsg = '';
   let lastLogAt = 0;
+  let isFlushing = false;
+  let flushScheduled = false;
+  const pending: Array<{ level: 'INFO' | 'WARN' | 'ERROR'; msg: string }> = [];
+
+  const flushPending = () => {
+    flushScheduled = false;
+    if (isFlushing || pending.length === 0) return;
+    isFlushing = true;
+    try {
+      const batch = pending.splice(0, pending.length);
+      for (let i = 0; i < batch.length; i++) {
+        terminalStore.addLog(batch[i].level, batch[i].msg);
+      }
+    } finally {
+      isFlushing = false;
+      if (pending.length > 0 && !flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(flushPending);
+      }
+    }
+  };
 
   const pushTerminal = (level: 'INFO' | 'WARN' | 'ERROR', args: any[]) => {
+    if (isFlushing) return;
     const msg = args.map(formatTerminalArg).join(' ');
     const now = Date.now();
     if (msg === lastMsg && now - lastLogAt < 500) return;
     lastMsg = msg;
     lastLogAt = now;
-    terminalStore.addLog(level, msg);
+    pending.push({ level, msg });
+    if (pending.length > MAX_PENDING) {
+      pending.splice(0, pending.length - MAX_PENDING);
+    }
+    if (!flushScheduled) {
+      flushScheduled = true;
+      queueMicrotask(flushPending);
+    }
   };
 
   console.log = (...args) => {

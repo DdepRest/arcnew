@@ -60,10 +60,36 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     resolve: {
+      dedupe: ['vue', 'pinia', 'three'],
       alias: {
         '@': resolve(__dirname, 'src/renderer'),
         '@shared': resolve(__dirname, 'src/shared')
       }
+    },
+    optimizeDeps: {
+      include: [
+        'vue',
+        'pinia',
+        'lucide-vue-next',
+        'dompurify',
+        'marked',
+        'jsep',
+        'litegraph.js',
+        'three',
+        'three/addons/utils/BufferGeometryUtils.js',
+        'three/examples/jsm/lights/RectAreaLightUniformsLib.js',
+        'three/examples/jsm/postprocessing/BokehPass.js',
+        'three/examples/jsm/postprocessing/EffectComposer.js',
+        'three/examples/jsm/postprocessing/GTAOPass.js',
+        'three/examples/jsm/postprocessing/OutputPass.js',
+        'three/examples/jsm/postprocessing/Pass.js',
+        'three/examples/jsm/postprocessing/RenderPass.js',
+        'three/examples/jsm/postprocessing/ShaderPass.js',
+        'three/examples/jsm/postprocessing/UnrealBloomPass.js',
+        'three/examples/jsm/shaders/CopyShader.js',
+        'three/examples/jsm/shaders/FXAAShader.js',
+        'three/examples/jsm/shaders/LuminosityHighPassShader.js'
+      ]
     },
     server: {
       port: 3000,

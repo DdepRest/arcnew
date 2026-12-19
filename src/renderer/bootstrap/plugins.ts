@@ -209,6 +209,7 @@ export function persistencePlugin({ store }: PiniaPluginContext) {
           delete sanitizedPatch.showcaseRemainingSec;
           delete sanitizedPatch.showcasePreviousTab;
           delete sanitizedPatch.adaptiveRuntimeState;
+          delete sanitizedPatch.appliedDisableVsync;
 
           // v10 graphics storage is authoritative when present; otherwise migrate/normalize legacy snapshot values
           const v10PresetRaw = localStorage.getItem(GRAPHICS_STORAGE_KEYS.presetV10);
@@ -279,6 +280,7 @@ export function persistencePlugin({ store }: PiniaPluginContext) {
           delete (stateToSave as any).showcaseRemainingSec;
           delete (stateToSave as any).showcasePreviousTab;
           delete (stateToSave as any).adaptiveRuntimeState;
+          delete (stateToSave as any).appliedDisableVsync;
         }
 
         const json = safeStringify(stateToSave);
