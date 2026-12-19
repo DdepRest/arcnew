@@ -52,7 +52,6 @@ function fastRandom(seed: { val: number }): number {
  */
 export function createBrushedMetalTexture(width = 256, height = 256): THREE.CanvasTexture {
   if (cachedBrushedMetal) {
-    cachedBrushedMetal.needsUpdate = true;
     return cachedBrushedMetal;
   }
   const canvas = document.createElement('canvas');
@@ -95,7 +94,6 @@ export function createBrushedMetalTexture(width = 256, height = 256): THREE.Canv
  */
 export function createCarbonFiberTexture(width = 256, height = 256): THREE.CanvasTexture {
   if (cachedCarbonFiber) {
-    cachedCarbonFiber.needsUpdate = true;
     return cachedCarbonFiber;
   }
   const canvas = document.createElement('canvas');
@@ -215,7 +213,6 @@ export function createPlasmaEnergyTexture(size = 256, hexColor = 0x00d4ff): THRE
  */
 export function createCoreThermalTexture(size = 512): THREE.CanvasTexture {
   if (cachedCoreThermal) {
-    cachedCoreThermal.needsUpdate = true;
     return cachedCoreThermal;
   }
   const canvas = document.createElement('canvas');
@@ -307,7 +304,6 @@ export function createCoreThermalTexture(size = 512): THREE.CanvasTexture {
  */
 export function createHotCoreTexture(size = 256): THREE.CanvasTexture {
   if (cachedHotCore) {
-    cachedHotCore.needsUpdate = true;
     return cachedHotCore;
   }
   const canvas = document.createElement('canvas');
@@ -369,7 +365,6 @@ export function createHotCoreTexture(size = 256): THREE.CanvasTexture {
  */
 export function createOuterEnvelopeTexture(size = 256): THREE.CanvasTexture {
   if (cachedOuterEnvelope) {
-    cachedOuterEnvelope.needsUpdate = true;
     return cachedOuterEnvelope;
   }
   const canvas = document.createElement('canvas');
@@ -457,7 +452,6 @@ export function createGlowParticleTexture(size = 128, hexColor = 0x00d4ff): THRE
  */
 export function createHolographicReticleTexture(size = 512): THREE.CanvasTexture {
   if (cachedHoloReticle) {
-    cachedHoloReticle.needsUpdate = true;
     return cachedHoloReticle;
   }
   const canvas = document.createElement('canvas');
@@ -518,7 +512,6 @@ export function createHolographicReticleTexture(size = 512): THREE.CanvasTexture
  */
 export function createTriangularReticleTexture(size = 512): THREE.CanvasTexture {
   if (cachedTriangularReticle) {
-    cachedTriangularReticle.needsUpdate = true;
     return cachedTriangularReticle;
   }
   const canvas = document.createElement('canvas');

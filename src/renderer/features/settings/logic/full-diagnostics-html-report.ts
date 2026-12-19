@@ -5,6 +5,8 @@ import {
 } from '../../../../shared/diagnostics/unified-gpu-report-html';
 import type { FullDiagnosticsSuiteReport } from '../composables/useFullDiagnosticsSuite';
 import type { UnifiedLightingStageResult } from './unified-gpu-diagnostics.types';
+import { renderLightingIsolationSection } from './full-diagnostics-html-lighting';
+import { asArray } from './lighting-isolation-presentation';
 
 export const FULL_DIAGNOSTICS_HTML_TITLE =
   'A.R.C. — Полный диагностический отчёт со скриншотами';
@@ -64,16 +66,18 @@ function renderRestorationTable(
   steps: ReadonlyArray<{ stepId: string; titleRu: string; status: string; detail: string; errors: string[] }> | undefined,
   errors: readonly string[] | undefined
 ): string {
-  if (!steps || steps.length === 0) {
-    return errors && errors.length > 0
-      ? `<div class="warn-line">Ошибки восстановления: ${escapeHtml(errors.join('; '))}</div>`
+  const safeSteps = asArray<{ stepId: string; titleRu: string; status: string; detail: string; errors: string[] }>(steps);
+  const safeErrors = asArray<string>(errors);
+  if (safeSteps.length === 0) {
+    return safeErrors.length > 0
+      ? `<div class="warn-line">Ошибки восстановления: ${escapeHtml(safeErrors.join('; '))}</div>`
       : '<div class="empty-note">Таблица R1–R8 отсутствует.</div>';
   }
-  const rows = steps
-    .map(
-      (r) =>
-        `<tr><td><code>${escapeHtml(r.stepId)}</code></td><td>${escapeHtml(r.titleRu)}</td><td>${badge(r.status)}</td><td>${escapeHtml(r.detail)}${r.errors.length ? ` · <strong>${escapeHtml(r.errors.join('; '))}</strong>` : ''}</td></tr>`
-    )
+  const rows = safeSteps
+    .map((r) => {
+      const rowErrors = asArray<string>(r?.errors);
+      return `<tr><td><code>${escapeHtml(r.stepId)}</code></td><td>${escapeHtml(r.titleRu)}</td><td>${badge(r.status)}</td><td>${escapeHtml(r.detail)}${rowErrors.length ? ` · <strong>${escapeHtml(rowErrors.join('; '))}</strong>` : ''}</td></tr>`;
+    })
     .join('\n');
   return `<table><thead><tr><th>Шаг</th><th>Операция</th><th>Статус</th><th>Детали</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -98,38 +102,6 @@ function renderBottleneckSection(report: FullDiagnosticsSuiteReport): string {
   return `${head}<div class="card">${envLine}${rep.abortReason ? `<div class="warn-line">Причина остановки: ${escapeHtml(rep.abortReason)}</div>` : ''}${table}</div>`;
 }
 
-function renderLightingIsolationSection(report: FullDiagnosticsSuiteReport): string {
-  const stage = report.stages.lightingIsolation;
-  const rep = stage.report;
-  const head = `<h2>3. ARC-107 · Изоляция групп освещения (L1–L10) ${badge(stage.status)}</h2>`;
-  if (!rep) {
-    return `${head}<div class="empty-note">${escapeHtml(stage.error || 'Этап не выполнялся.')}</div>`;
-  }
-  const inv = rep.inventorySummary;
-  const rect = inv?.groups?.trenchRectLights;
-  const invLine = inv
-    ? `Инвентарь: <strong>${escapeHtml(inv.totalLightsExpected)}</strong> (${escapeHtml(inv.studioLightCount)} studio + ${escapeHtml(inv.dynamicLightCount)} dynamic)${rect ? ` · trenchRectLights: <code>${escapeHtml(rect.enabledCount)}/${escapeHtml(rect.totalCount)}</code>` : ''}`
-    : 'Инвентарь недоступен';
-  const b0 = rep.steps.find((s) => s.stepId === 'B0');
-  const b0Line = b0
-    ? ` · B0: <code>${escapeHtml(fmtNum(b0.p50FrameMs, 'ms'))} / ${escapeHtml(fmtNum(b0.fpsMedian, 'fps'))}</code>`
-    : '';
-  const allRows = [
-    ...rep.screeningResults,
-    ...rep.radiometricControlResults,
-    ...(rep.coupledControlResult ? [rep.coupledControlResult] : []),
-  ];
-  const rows = allRows
-    .map(
-      (r) =>
-        `<tr><td><code>${escapeHtml(r.lightingVariantId)}</code></td><td>${escapeHtml(r.label)}</td><td><code>${escapeHtml(r.lightType)} (${escapeHtml(r.lightCount)})</code></td><td>${badge(r.status)}${r.skipReason ? ` <span class="muted">(${escapeHtml(r.skipReason)})</span>` : ''}</td><td>${escapeHtml(fmtNum(r.pairedBaselineP50Ms, 'ms'))}</td><td>${escapeHtml(fmtNum(r.variantP50Ms, 'ms'))}</td><td>${escapeHtml(fmtNum(r.deltaMedianMs, 'ms'))} (${escapeHtml(fmtNum(r.deltaPercent, '%'))})</td></tr>`
-    )
-    .join('\n');
-  const table = rows
-    ? `<table><thead><tr><th>ID</th><th>Группа</th><th>Тип</th><th>Статус</th><th>Base P50</th><th>Var P50</th><th>Δ ms (%)</th></tr></thead><tbody>${rows}</tbody></table>`
-    : '<div class="empty-note">Нет строк скрининга освещения.</div>';
-  return `${head}<div class="card"><div class="meta-line">Outcome: <code>${escapeHtml(rep.outcomeStatus)}</code> · ${invLine}${b0Line} · Restoration: ${badge(rep.restorationStatus)}</div>${rep.abortReason ? `<div class="warn-line">Причина остановки: ${escapeHtml(rep.abortReason)}</div>` : ''}${table}<h3 class="sub-h">Восстановление ARC-107 (R1–R8)</h3>${renderRestorationTable(rep.restorationSteps, rep.restorationErrors)}</div>`;
-}
 
 function renderGpuEnvSection(report: FullDiagnosticsSuiteReport): string {
   const stage = report.stages.gpuEnvironment;
@@ -231,7 +203,7 @@ export function renderFullDiagnosticsHtmlReport(report: FullDiagnosticsSuiteRepo
   ${renderStageScreenshots(shotStages, true)}
 
   ${renderBottleneckSection(report)}
-  ${renderLightingIsolationSection(report)}
+  ${renderLightingIsolationSection(report, { badge, fmtNum, renderRestorationTable })}
   ${renderGpuEnvSection(report)}
 </body>
 </html>`;

@@ -3,10 +3,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js'; import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'; import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
 import { resolveSupportedMsaaForFormat, type GpuCapabilities } from './reactor-gpu-capabilities';
 import {
@@ -23,6 +21,7 @@ import {
 } from './reactor-postfx-shaders';
 import { ARC098_PIPELINE_FLAGS, ArcMsaaScenePass } from './reactor-postfx-msaa';
 import { ArcLinearBloomPass } from './reactor-postfx-bloom';
+import { attachArcGtaoAdapter, type ArcGtaoAdapterResult } from './reactor-postfx-gtao';
 import { attachGtaoScissorController, type GtaoScissorController } from './reactor-postfx-scissor';
 import { resolveComposerPassLabels } from './reactor-runtime-profiler-metrics';
 
@@ -86,10 +85,7 @@ export function createReactorPostFX(
   const useFusedPostFxOutput = Boolean(ARC098_PIPELINE_FLAGS.fusedPostFxOutput);
 
   const resolveBufferType = (cfg: GraphicsConfig, caps: GpuCapabilities): THREE.TextureDataType =>
-    cfg.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer
-      ? THREE.HalfFloatType
-      : THREE.UnsignedByteType;
-
+    cfg.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer ? THREE.HalfFloatType : THREE.UnsignedByteType;
   const resolveSamples = (cfg: GraphicsConfig, caps: GpuCapabilities): number =>
     resolveSupportedMsaaForFormat(cfg.msaaSamples, cfg.colorBufferPrecision, caps);
 
@@ -141,7 +137,7 @@ export function createReactorPostFX(
   }
 
   let gtaoPass: GTAOPass | null = null; let gtaoFailed = false;
-  let gtaoScissor: GtaoScissorController | null = null;
+  let gtaoScissor: GtaoScissorController | null = null; let gtaoAdapter: ArcGtaoAdapterResult | null = null;
 
   let bokehPass: BokehPass | null = null; let bokehFailed = false;
   const initBloomScale = computeBloomScale(activeConfig);
@@ -176,29 +172,28 @@ export function createReactorPostFX(
     composer.addPass(legacyOutputPass);
   }
 
-  const fxaaPass = new ShaderPass(FXAAShader);
-  Object.assign(fxaaPass, { name: 'FXAAPass' });
-  fxaaPass.enabled = resolveEffectiveFxaa(activeConfig.fxaaEnabled, currentEffectiveSamples, requestedMsaaOverride ?? activeConfig.msaaSamples);
-  composer.addPass(fxaaPass);
+  const fxaaPass = new ShaderPass(FXAAShader); Object.assign(fxaaPass, { name: 'FXAAPass' });
+  fxaaPass.enabled = resolveEffectiveFxaa(activeConfig.fxaaEnabled, currentEffectiveSamples, requestedMsaaOverride ?? activeConfig.msaaSamples); composer.addPass(fxaaPass);
 
   const ensureGtaoPass = (effW: number, effH: number, gScale: number): GTAOPass | null => {
     if (gtaoPass || gtaoFailed || !activeCaps.supportsHalfFloatColorBuffer || activeCaps.isSoftwareGl) return gtaoPass;
+    let created: GTAOPass | null = null; let adapter: ArcGtaoAdapterResult | null = null;
+    let scissor: GtaoScissorController | null = null; let inserted = false;
     try {
-      const created = new GTAOPass(scene, camera, Math.max(1, Math.round(effW * gScale)), Math.max(1, Math.round(effH * gScale)));
-      Object.assign(created, { name: 'GTAOPass' });
-      created.output = GTAOPass.OUTPUT.Default;
+      created = new GTAOPass(scene, camera, Math.max(1, Math.round(effW * gScale)), Math.max(1, Math.round(effH * gScale)));
+      Object.assign(created, { name: 'GTAOPass' }); created.output = GTAOPass.OUTPUT.Default;
       const initGtao = resolveGtaoPassSettings(activeConfig.aoMode === 'gtao');
-      created.updateGtaoMaterial(initGtao.gtaoMaterial);
-      created.updatePdMaterial({ ...GTAO_DENOISE_CONFIG });
+      created.updateGtaoMaterial(initGtao.gtaoMaterial); created.updatePdMaterial({ ...GTAO_DENOISE_CONFIG });
       created.blendIntensity = initGtao.blendIntensity; created.enabled = false;
-      gtaoScissor = attachGtaoScissorController(created);
+      adapter = attachArcGtaoAdapter(created); scissor = attachGtaoScissorController(created);
       const anchorIdx = composer.passes.findIndex((p) => p === msaaScenePass || p?.constructor?.name === 'RenderPass');
-      if (anchorIdx >= 0) composer.passes.splice(anchorIdx + 1, 0, created);
-      else composer.passes.unshift(created);
-      gtaoPass = created;
+      if (anchorIdx >= 0) composer.passes.splice(anchorIdx + 1, 0, created); else composer.passes.unshift(created);
+      inserted = true; gtaoAdapter = adapter; gtaoScissor = scissor; gtaoPass = created;
     } catch (err) {
+      if (inserted && created) { const idx = composer.passes.indexOf(created); if (idx >= 0) composer.passes.splice(idx, 1); }
+      for (const res of [scissor, adapter, created]) { try { res?.dispose(); } catch {} }
       console.warn('[ReactorPostFX] GTAOPass unavailable, continuing without AO:', err);
-      gtaoFailed = true; gtaoPass = null; gtaoScissor = null;
+      gtaoFailed = true; gtaoPass = null; gtaoScissor = null; gtaoAdapter = null;
     }
     return gtaoPass;
   };
@@ -328,9 +323,10 @@ export function createReactorPostFX(
   };
 
   const dispose = () => {
-    for (const item of [gtaoScissor, msaaScenePass, composer, gtaoPass, bokehPass, bloomPass, fusedOutputPass, legacyColorGradePass, legacyOutputPass, fxaaPass]) {
+    for (const item of [gtaoScissor, gtaoAdapter, msaaScenePass, composer, gtaoPass, bokehPass, bloomPass, fusedOutputPass, legacyColorGradePass, legacyOutputPass, fxaaPass]) {
       try { item?.dispose(); } catch {}
     }
+    gtaoScissor = null; gtaoAdapter = null; gtaoPass = null;
   };
 
   return {

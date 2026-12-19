@@ -72,6 +72,9 @@ function createLinearSeparableBlurMaterial(kernelRadius: number): THREE.ShaderMa
   const pairCount = kernel.offsets.length;
 
   return new THREE.ShaderMaterial({
+    blending: THREE.NoBlending,
+    depthTest: false,
+    depthWrite: false,
     defines: {
       PAIR_COUNT: pairCount,
     },
@@ -115,6 +118,9 @@ function createLinearSeparableBlurMaterial(kernelRadius: number): THREE.ShaderMa
 
 function createBloomCompositeMaterial(nMips: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    blending: THREE.NoBlending,
+    depthTest: false,
+    depthWrite: false,
     defines: { NUM_MIPS: nMips },
     uniforms: {
       blurTexture1: { value: null },
@@ -200,8 +206,6 @@ export class ArcLinearBloomPass extends Pass {
   private readonly compositeMaterial: THREE.ShaderMaterial;
   private readonly materialCopy: THREE.ShaderMaterial;
   private readonly fsQuad: FullScreenQuad;
-  private readonly clearColor = new THREE.Color(0, 0, 0);
-  private readonly oldClearColor = new THREE.Color();
   private disposed = false;
 
   constructor(
@@ -261,6 +265,9 @@ export class ArcLinearBloomPass extends Pass {
     this.highPassUniforms.luminosityThreshold.value = threshold;
     this.highPassUniforms.smoothWidth.value = 0.01;
     this.materialHighPassFilter = new THREE.ShaderMaterial({
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
       uniforms: this.highPassUniforms,
       vertexShader: LuminosityHighPassShader.vertexShader,
       fragmentShader: LuminosityHighPassShader.fragmentShader,
@@ -315,13 +322,11 @@ export class ArcLinearBloomPass extends Pass {
     _writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
   ): void {
-    renderer.getClearColor(this.oldClearColor);
-    const oldClearAlpha = renderer.getClearAlpha();
+    if (this.strength <= 0.0001) return;
+
     const oldAutoClear = renderer.autoClear;
     const oldRenderTarget = renderer.getRenderTarget();
-
     renderer.autoClear = false;
-    renderer.setClearColor(this.clearColor, 0);
 
     try {
       // 1. Extract bright areas
@@ -329,7 +334,6 @@ export class ArcLinearBloomPass extends Pass {
       this.highPassUniforms.luminosityThreshold.value = this.threshold;
       this.fsQuad.material = this.materialHighPassFilter;
       renderer.setRenderTarget(this.renderTargetBright);
-      renderer.clear();
       this.fsQuad.render(renderer);
 
       // 2. Separable bilinear-paired Gaussian pyramid across 5 mips
@@ -341,13 +345,11 @@ export class ArcLinearBloomPass extends Pass {
         blurMat.uniforms.colorTexture.value = inputRenderTarget.texture;
         blurMat.uniforms.direction.value = BLUR_DIR_X;
         renderer.setRenderTarget(this.renderTargetsHorizontal[i]);
-        renderer.clear();
         this.fsQuad.render(renderer);
 
         blurMat.uniforms.colorTexture.value = this.renderTargetsHorizontal[i].texture;
         blurMat.uniforms.direction.value = BLUR_DIR_Y;
         renderer.setRenderTarget(this.renderTargetsVertical[i]);
-        renderer.clear();
         this.fsQuad.render(renderer);
 
         inputRenderTarget = this.renderTargetsVertical[i];
@@ -358,7 +360,6 @@ export class ArcLinearBloomPass extends Pass {
       this.compositeMaterial.uniforms.bloomRadius.value = this.radius;
       this.fsQuad.material = this.compositeMaterial;
       renderer.setRenderTarget(this.renderTargetsHorizontal[0]);
-      renderer.clear();
       this.fsQuad.render(renderer);
 
       // 4. Additive blend onto readBuffer ONLY when fused output is disabled or rendering to screen
@@ -369,7 +370,6 @@ export class ArcLinearBloomPass extends Pass {
         this.fsQuad.render(renderer);
       }
     } finally {
-      renderer.setClearColor(this.oldClearColor, oldClearAlpha);
       renderer.autoClear = oldAutoClear;
       renderer.setRenderTarget(oldRenderTarget);
     }

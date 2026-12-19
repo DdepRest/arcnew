@@ -1121,13 +1121,20 @@ export function useReactor3D(
     if (import.meta.env.DEV) {
       const bridgeGen = ++devBridgeInitGeneration;
       const activeRuntimeProfiler = runtimeProfiler;
-      void import("./modules/reactor-stage1-debug-bridge").then(({ attachStage1DevDebugBridge }) => {
-        if (bridgeGen !== devBridgeInitGeneration || stage1Diagnostics !== activeStage1) {
-          return;
-        }
-        cleanupDevDebugBridge?.();
-        cleanupDevDebugBridge = attachStage1DevDebugBridge(activeStage1);
-      });
+      void import("./modules/reactor-stage1-debug-bridge")
+        .then(({ attachStage1DevDebugBridge }) => {
+          if (bridgeGen !== devBridgeInitGeneration || stage1Diagnostics !== activeStage1) {
+            return;
+          }
+          cleanupDevDebugBridge?.();
+          cleanupDevDebugBridge = attachStage1DevDebugBridge(activeStage1);
+        })
+        .catch((err) => {
+          if (bridgeGen !== devBridgeInitGeneration || stage1Diagnostics !== activeStage1) {
+            return;
+          }
+          console.warn("[Reactor3D] DEV debug bridge unavailable:", err);
+        });
 
       let pendingBenchmarkInit: Promise<ReactorBenchmarkController> | null = null;
       const ensureBenchmarkController = (): Promise<ReactorBenchmarkController> => {

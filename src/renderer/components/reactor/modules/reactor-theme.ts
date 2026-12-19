@@ -37,10 +37,7 @@ export function clearThemeTextureCache(): void {
 
 export function getThemeTextures(theme: string): ThemeTextureCache {
   if (textureCache.has(theme)) {
-    const cached = textureCache.get(theme)!;
-    cached.plasmaMap.needsUpdate = true;
-    cached.glowMap.needsUpdate = true;
-    return cached;
+    return textureCache.get(theme)!;
   }
   
   const hex = themeAccentHex(theme);

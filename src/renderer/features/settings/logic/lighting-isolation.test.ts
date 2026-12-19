@@ -526,4 +526,256 @@ describe('ARC-107 Lighting Isolation Logic', () => {
     expect(restrictedMd).toContain('21 lights (5 studio + 16 dynamic;');
     expect(restrictedMd).toContain('SKIPPED (rect_area_unavailable)');
   });
+
+  it('ARC-114 Markdown exposes all 12 verdicts, role_unknown, all 3 categories, Stage 2, independent counters, and missing collections', () => {
+    const extractMdRow = (md: string, id: string): string => {
+      const line = md.split('\n').find((l) => l.startsWith(`| ${id} |`));
+      expect(line, `expected Markdown row for ${id}`).toBeDefined();
+      return line!;
+    };
+
+    const row = (id: string, overrides: Record<string, unknown>) =>
+      makeScreeningRow({
+        lightingVariantId: id,
+        label: `Group ${id}`,
+        baselinePreStepId: 'B0',
+        baselinePostStepId: 'B1',
+        pairedBaselineP50Ms: 66.5,
+        variantP50Ms: 50.0,
+        deltaMedianMs: 16.5,
+        deltaPercent: 24.81,
+        pairSpreadMs: 0.4,
+        noiseFloorMs: 16.6,
+        significanceThresholdMs: 24.9,
+        baselineDriftRatio: 0.02,
+        measurementReliable: true,
+        unreliableReasons: [],
+        significantCandidate: false,
+        ...overrides,
+      } as Partial<LightingVariantScreeningResult>);
+
+    const report: any = {
+      schemaVersion: LIGHTING_ISOLATION_SCHEMA_VERSION,
+      reportId: 'arc114-md',
+      generatedAtIso: '2026-12-19T10:00:00.000Z',
+      totalDurationMs: 12000,
+      runState: 'completed',
+      outcomeStatus: 'completed_with_confirmed_lighting_bottleneck',
+      abortReason: null,
+      environment: { gpuRenderer: 'Mali-G57 MC2', gpuTimerSupported: false },
+      baselineAudit: { savedPreset: 'Ultra', savedConfig: { dynamicPointLights: 'full' } },
+      inventorySummary: null,
+      steps: [
+        { stepId: 'B0', p50FrameMs: 66.5, iqrFrameMs: 16.6, sampleCount: 42 },
+        { stepId: 'B1', p50FrameMs: 66.5, iqrFrameMs: 8.3, sampleCount: 39 },
+      ],
+      screeningResults: [
+        row('V_SKIP', { status: 'SKIPPED', skipReason: 'rect_area_unavailable' }),
+        row('V_ABORT', { status: 'ABORTED', skipReason: 'aborted_step' }),
+        row('V_UNREL', {
+          status: 'UNRELIABLE',
+          measurementReliable: false,
+          baselineDriftRatio: 0.182,
+          unreliableReasons: ['baseline_drift (18.2% > 15%)'],
+        }),
+        row('V_REL_UNK', { measurementReliable: undefined }),
+        row('V_NO_DELTA_NULL_T', { deltaMedianMs: null, significantCandidate: true }),
+        row('V_NO_DELTA_NULL_F', { deltaMedianMs: null, significantCandidate: false }),
+        row('V_NO_DELTA_NAN_T', { deltaMedianMs: Number.NaN, significantCandidate: true }),
+        row('V_NO_DELTA_NAN_F', { deltaMedianMs: Number.NaN, significantCandidate: false }),
+        row('V_VERDICT_MISS', { deltaMedianMs: 10, significantCandidate: undefined }),
+        row('V_CAND_1', { deltaMedianMs: 30, significanceThresholdMs: 20, significantCandidate: true }),
+        row('V_CAND_2', { deltaMedianMs: 28, significanceThresholdMs: 20, significantCandidate: true }),
+        row('V_CAND_3', { deltaMedianMs: 26, significanceThresholdMs: 20, significantCandidate: true }),
+        row('V_CAND_4', { deltaMedianMs: 25, significanceThresholdMs: 20, significantCandidate: true }),
+        row('V_NON_POS', { deltaMedianMs: 0, significantCandidate: true }),
+        row('V_NO_THR', { deltaMedianMs: 16.6, significanceThresholdMs: null, significantCandidate: false }),
+        row('V_NO_SPEED', { deltaMedianMs: -2.5, significantCandidate: false }),
+        row('V_BELOW', { deltaMedianMs: 16.6, significanceThresholdMs: 24.9, significantCandidate: false }),
+        row('V_BELOW_EQ', { deltaMedianMs: 24.9, significanceThresholdMs: 24.9, significantCandidate: false }),
+        row('V_NOT_SEL', { deltaMedianMs: 30, significanceThresholdMs: 20, significantCandidate: false }),
+        row('V_ROLE_MISS', { role: undefined, deltaMedianMs: 30, significantCandidate: true }),
+        row('V_ROLE_BAD', { role: 'mystery_role', deltaMedianMs: 30, significantCandidate: true }),
+        row('V_ROLE_SKIP', { role: undefined, status: 'SKIPPED', skipReason: 'skip_unk' }),
+        row('V_ROLE_ABORT', { role: 'unknown_role', status: 'ABORTED', skipReason: 'abort_unk' }),
+      ],
+      radiometricControlResults: [
+        row('L9', { role: 'radiometric_control', label: 'Studio Eco', deltaMedianMs: 10 }),
+      ],
+      coupledControlResult: row('L_ALL_PERIPH', {
+        role: 'coupled_control',
+        label: 'All Peripheral',
+        deltaMedianMs: 33,
+      }),
+      confirmatoryCandidates: ['WRONG_SOURCE_ONLY'],
+      confirmatoryResults: [
+        {
+          lightingVariantId: 'V_CAND_1',
+          label: 'Group V_CAND_1',
+          role: 'performance_ofat',
+          reverseOrderIndex: 1,
+          screeningDeltaMedianMs: 30,
+          screeningDeltaPercent: 45,
+          confirmatoryBaselinePreP50Ms: 66.5,
+          confirmatoryBaselinePostP50Ms: 66.5,
+          confirmatoryPairedBaselineP50Ms: 66.5,
+          confirmatoryVariantP50Ms: 36.5,
+          confirmatoryDeltaMedianMs: 30,
+          confirmatoryDeltaPercent: 45.11,
+          confirmatoryNoiseFloorMs: 8.3,
+          confirmatorySignificanceThresholdMs: 12.45,
+          confirmatoryBaselineDriftRatio: 0.042,
+          measurementReliable: true,
+          unreliableReasons: [],
+          effectConfirmed: true,
+          confirmationReason: 'Confirmed in reverse order',
+        },
+        {
+          lightingVariantId: 'V_CAND_2',
+          label: 'Group V_CAND_2',
+          role: 'performance_ofat',
+          reverseOrderIndex: 2,
+          screeningDeltaMedianMs: 28,
+          screeningDeltaPercent: 42,
+          confirmatoryBaselinePreP50Ms: 66.5,
+          confirmatoryBaselinePostP50Ms: 66.5,
+          confirmatoryPairedBaselineP50Ms: 66.5,
+          confirmatoryVariantP50Ms: 55.0,
+          confirmatoryDeltaMedianMs: 11.5,
+          confirmatoryDeltaPercent: 17.29,
+          confirmatoryNoiseFloorMs: 16.6,
+          confirmatorySignificanceThresholdMs: 24.9,
+          confirmatoryBaselineDriftRatio: 0.182,
+          measurementReliable: false,
+          unreliableReasons: ['baseline_drift (18.2% > 15%)'],
+          effectConfirmed: false,
+          confirmationReason: 'Failed reliability check',
+        },
+      ],
+      rankedConfirmedLightingGroups: [
+        {
+          rank: 1,
+          lightingVariantId: 'V_CAND_1',
+          label: 'Group V_CAND_1',
+          targetGroupId: 'trenchLights',
+          lightType: 'PointLight',
+          lightCount: 3,
+          screeningDeltaMedianMs: 30,
+          screeningDeltaPercent: 45,
+          confirmatoryDeltaMedianMs: 30,
+          confirmatoryDeltaPercent: 45.11,
+          averagedConfirmedDeltaMs: 30,
+          cpuUpdateDeltaMs: null,
+          cpuSubmitDeltaMs: null,
+          unaccountedGapChangeMs: null,
+          drawCallsDelta: null,
+        },
+      ],
+      restorationStatus: 'PASS',
+      restorationSteps: [],
+      restorationErrors: [],
+      warnings: [],
+    };
+
+    const md = formatLightingReportMarkdown(report);
+
+    expect(extractMdRow(md, 'V_SKIP')).toContain('| skipped |');
+    expect(extractMdRow(md, 'V_SKIP')).toContain('SKIPPED (rect_area_unavailable)');
+    expect(extractMdRow(md, 'V_ABORT')).toContain('| aborted |');
+
+    const unrel = extractMdRow(md, 'V_UNREL');
+    expect(unrel).toContain('| unreliable |');
+    expect(unrel).toContain('18.2%');
+    expect(unrel).not.toContain('0.182%');
+    expect(unrel).toContain('baseline_drift (18.2% > 15%)');
+
+    expect(extractMdRow(md, 'V_REL_UNK')).toContain('| reliability_unknown |');
+    for (const id of ['V_NO_DELTA_NULL_T', 'V_NO_DELTA_NULL_F', 'V_NO_DELTA_NAN_T', 'V_NO_DELTA_NAN_F']) {
+      const r = extractMdRow(md, id);
+      expect(r).toContain('| no_delta_data |');
+      expect(r).not.toContain('non_positive_delta');
+      expect(r).not.toContain('below_threshold');
+    }
+    expect(extractMdRow(md, 'V_VERDICT_MISS')).toContain('| verdict_data_missing |');
+    expect(extractMdRow(md, 'V_CAND_1')).toContain('| candidate |');
+    expect(extractMdRow(md, 'V_NON_POS')).toContain('| non_positive_delta |');
+    expect(extractMdRow(md, 'V_NON_POS')).not.toContain('no_speedup');
+
+    const noThr = extractMdRow(md, 'V_NO_THR');
+    expect(noThr).toContain('| no_threshold_data |');
+    expect(noThr).not.toContain('below_threshold');
+
+    const noSpeed = extractMdRow(md, 'V_NO_SPEED');
+    expect(noSpeed).toContain('| no_speedup |');
+    expect(noSpeed).not.toContain('non_positive_delta');
+
+    const below = extractMdRow(md, 'V_BELOW');
+    expect(below).toContain('| below_threshold |');
+    expect(below).toContain('bPre(IQR=16.60 ms, n=42)');
+    expect(below).toContain('bPost(IQR=8.30 ms, n=39)');
+    expect(extractMdRow(md, 'V_BELOW_EQ')).toContain('| below_threshold |');
+    expect(extractMdRow(md, 'V_NOT_SEL')).toContain('| not_selected |');
+
+    expect(extractMdRow(md, 'V_ROLE_MISS')).toContain('role_unknown / Роль не определена');
+    expect(extractMdRow(md, 'V_ROLE_MISS')).toContain('| role_unknown |');
+    expect(extractMdRow(md, 'V_ROLE_BAD')).toContain('role_unknown / Роль не определена');
+    expect(extractMdRow(md, 'V_ROLE_BAD')).toContain('| role_unknown |');
+    expect(extractMdRow(md, 'V_ROLE_SKIP')).toContain('role_unknown / Роль не определена');
+    expect(extractMdRow(md, 'V_ROLE_SKIP')).toContain('| skipped |');
+    expect(extractMdRow(md, 'V_ROLE_ABORT')).toContain('role_unknown / Роль не определена');
+    expect(extractMdRow(md, 'V_ROLE_ABORT')).toContain('| aborted |');
+
+    expect(extractMdRow(md, 'L9')).toContain('control_only (excluded)');
+    expect(extractMdRow(md, 'L_ALL_PERIPH')).toContain('control_only (excluded)');
+
+    expect(md).toContain('**Прошли скрининг (performance_ofat)**: 4');
+    expect(md).toContain('**Получили результат Stage 2**: 2 (V_CAND_1, V_CAND_2)');
+    expect(md).toContain('**Подтверждены**: 1');
+    expect(md).not.toContain('WRONG_SOURCE_ONLY');
+    expect(md).toContain('## Radiometric Controls (L9–L10, Excluded from Ranking)');
+    expect(md).toContain('## Coupled Control (L_ALL_PERIPH, Excluded from Ranking)');
+    expect(md).toContain('## Confirmatory Results (Stage 2)');
+    expect(md).toContain('Confirmed in reverse order');
+    expect(md).toContain('Failed reliability check');
+    expect(md).toContain('4.2%');
+
+    const emptyMissingMd = formatLightingReportMarkdown({
+      schemaVersion: LIGHTING_ISOLATION_SCHEMA_VERSION,
+      reportId: 'arc114-empty',
+      generatedAtIso: '2026-12-19T10:00:00.000Z',
+      outcomeStatus: 'no_significant_lighting_bottleneck_confirmed',
+      restorationStatus: 'PASS',
+      environment: { gpuRenderer: 'Mali-G57 MC2', gpuTimerSupported: false },
+      baselineAudit: { savedPreset: 'Ultra', savedConfig: { dynamicPointLights: 'full' } },
+      // Omit steps, screeningResults, radiometricControlResults, confirmatoryCandidates,
+      // confirmatoryResults, rankedConfirmedLightingGroups, warnings
+    } as any);
+    expect(emptyMissingMd).toContain(
+      'Stage 2 не требовался (прошли скрининг: 0, получили результат Stage 2: 0, подтверждены: 0)'
+    );
+
+    const interruptedMd = formatLightingReportMarkdown({
+      schemaVersion: LIGHTING_ISOLATION_SCHEMA_VERSION,
+      reportId: 'arc114-interrupted',
+      generatedAtIso: '2026-12-19T10:00:00.000Z',
+      outcomeStatus: 'aborted_or_failed',
+      restorationStatus: 'PASS',
+      environment: { gpuRenderer: 'Mali-G57 MC2', gpuTimerSupported: false },
+      baselineAudit: { savedPreset: 'Ultra', savedConfig: { dynamicPointLights: 'full' } },
+      screeningResults: [
+        row('L2', {
+          measurementReliable: true,
+          significantCandidate: true,
+          deltaMedianMs: 25,
+          significanceThresholdMs: 12,
+        }),
+      ],
+      confirmatoryResults: [],
+    } as any);
+    expect(interruptedMd).toContain(
+      'Нет завершённых результатов Stage 2 (прошли скрининг: 1, получили результат Stage 2: 0, подтверждены: 0)'
+    );
+    expect(interruptedMd).not.toContain('Stage 2 не требовался');
+    expect(interruptedMd).not.toContain('не запускался');
+  });
 });
