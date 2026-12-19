@@ -72,6 +72,7 @@ import { computed } from 'vue';
 import { useUnifiedGpuDiagnostics } from '../../features/settings/composables/useUnifiedGpuDiagnostics';
 import { useMaliBottleneckIsolation } from '../../features/settings/composables/useMaliBottleneckIsolation';
 import { useLightingIsolationDiag } from '../../features/settings/composables/useLightingIsolationDiag';
+import { useFullDiagnosticsSuite } from '../../features/settings/composables/useFullDiagnosticsSuite';
 import { formatDiagDuration } from '../../features/settings/logic/mali-isolation-progress';
 
 const props = defineProps<{
@@ -98,11 +99,18 @@ const {
   cancelLightingIsolationDiag,
 } = useLightingIsolationDiag();
 
+const {
+  runState: fullRunState,
+  progressState: fullProgress,
+  cancelFullDiagnosticsSuite,
+} = useFullDiagnosticsSuite();
+
+const isFullSuiteActive = computed(() => fullRunState.value === 'running');
 const isLightingActive = computed(() => lightingRunState.value === 'running');
 const isMaliActive = computed(() => maliRunState.value === 'running');
 const isUnifiedActive = computed(() => unifiedRunState.value === 'running');
 const isVisible = computed(
-  () => (isLightingActive.value || isMaliActive.value || isUnifiedActive.value) && !props.isCanvasActive
+  () => (isFullSuiteActive.value || isLightingActive.value || isMaliActive.value || isUnifiedActive.value) && !props.isCanvasActive
 );
 
 const activeTestId = computed(() =>
@@ -114,9 +122,11 @@ const activeCancelTestId = computed(() =>
 const activeProgress = computed(() => (isLightingActive.value ? lightingProgress.value : maliProgress.value));
 
 const bannerTitle = computed(() => {
-  if (isLightingActive.value) return lightingProgress.value.stageLabel || 'Изоляция освещения (L1–L10)';
-  if (isMaliActive.value) return maliProgress.value.stageLabel || 'Диагностика узких мест (V1–V11)';
-  return unifiedStepLabel.value || 'Выполняется проверка GPU и 3D-реактора...';
+  const prefix = isFullSuiteActive.value ? `Полная диагностика · Этап ${fullProgress.value.stageIndex}/3 · ` : '';
+  if (isLightingActive.value) return `${prefix}${lightingProgress.value.stageLabel || 'Проверка освещения'}`;
+  if (isMaliActive.value) return `${prefix}${maliProgress.value.stageLabel || 'Проверка узких мест'}`;
+  if (isUnifiedActive.value) return `${prefix}${unifiedStepLabel.value || 'Проверка GPU и профилей...'}`;
+  return isFullSuiteActive.value ? `${prefix}${fullProgress.value.stageTitleRu}` : 'Выполняется проверка GPU...';
 });
 
 const bannerSubtitle = computed(() => {
@@ -151,6 +161,10 @@ const timingSummary = computed(() => {
 });
 
 function handleCancel(): void {
+  if (isFullSuiteActive.value) {
+    cancelFullDiagnosticsSuite();
+    return;
+  }
   if (isLightingActive.value) {
     cancelLightingIsolationDiag();
     return;

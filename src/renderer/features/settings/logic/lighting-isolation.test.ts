@@ -10,9 +10,11 @@ import {
 import {
   MAX_LIGHTING_CONFIRMATORY_CANDIDATES,
   aggregateLightingStepSamples,
+  createSkippedLightingScreeningResult,
   evaluateLightingPairedScreening,
   selectLightingConfirmatoryCandidates,
 } from './lighting-isolation-stats';
+import { formatLightingReportMarkdown } from './lighting-isolation-report';
 import { executeTransactionalRestorationR1ToR8 } from './unified-gpu-diagnostics-restoration';
 import {
   getDiagnosticLockOwner,
@@ -23,7 +25,11 @@ import {
 import { getActiveBottleneckStage } from '../composables/useRenderBottleneckDiag';
 import type { DiagnosticFrameSampleEvent } from '../../../components/reactor/modules/reactor-diagnostics-types';
 import type { ReactorLightingGroupSnapshot } from '../../../components/reactor/modules/reactor-lighting-diag-override';
-import type { LightingVariantScreeningResult } from './lighting-isolation.types';
+import {
+  LIGHTING_ISOLATION_SCHEMA_VERSION,
+  type LightingIsolationReport,
+  type LightingVariantScreeningResult,
+} from './lighting-isolation.types';
 
 function makeEvents(count: number, frameMs: number): DiagnosticFrameSampleEvent[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -395,5 +401,129 @@ describe('ARC-107 Lighting Isolation Logic', () => {
     });
     expect(s.deltaMedianMs).toBe(5);
     expect(s.significantCandidate).toBe(true);
+  });
+
+  it('keeps arc-107-v1 schema and 21 (5+16) inventory compatible for historical and restricted-GPU reports', () => {
+    const ultra = cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra);
+    const l1Variant = LIGHTING_ISOLATION_MATRIX[0];
+    const baseReport = (
+      reportId: string,
+      gpuRenderer: string,
+      trenchRectEnabledCount: number,
+      outcomeStatus: LightingIsolationReport['outcomeStatus'],
+      l1Row: LightingVariantScreeningResult
+    ): LightingIsolationReport => {
+      const snap = makeLightingSnap({ trenchRectLights: trenchRectEnabledCount });
+      snap.activeLightCounts.rectArea = trenchRectEnabledCount;
+      snap.activeLightCounts.totalVisible = 18 + trenchRectEnabledCount;
+      return {
+        schemaVersion: LIGHTING_ISOLATION_SCHEMA_VERSION,
+        reportId,
+        generatedAtIso: '2026-12-18T00:00:00.000Z',
+        totalDurationMs: 12000,
+        runState: 'completed',
+        outcomeStatus,
+        abortReason: null,
+        environment: {
+          gpuVendor: 'Test',
+          gpuRenderer,
+          isSoftwareGl: false,
+          isWebGL2: true,
+          maxTextureSize: 4096,
+          maxAnisotropy: 8,
+          maxSamples: 4,
+          supportsHalfFloatColorBuffer: true,
+          gpuTimerSupported: false,
+          initialTimingMode: 'frame',
+          configuredTargetFps: 60,
+        } as any,
+        baselineAudit: {
+          savedPreset: 'Ultra',
+          savedConfig: ultra,
+          preRunEffectiveConfig: ultra,
+          configDriftDetected: false,
+          adaptiveStepAtStart: 0,
+          adaptiveReasonAtStart: null,
+          adaptiveOverridesAtStart: {},
+        } as any,
+        frozenEnergyState: null,
+        inventorySummary: {
+          totalLightsExpected: 21,
+          studioLightCount: 5,
+          dynamicLightCount: 16,
+          aliasNote: 'outerClampLights aliases arc-clamp-light-0..2',
+          studioLightsEnabledCount: 5,
+          groups: {
+            trenchRectLights: { totalCount: 3, enabledCount: trenchRectEnabledCount },
+            trenchLights: { totalCount: 3, enabledCount: 3 },
+            vertexLights: { totalCount: 3, enabledCount: 3 },
+            outerClampLights: { totalCount: 3, enabledCount: 3 },
+            coreLight: { totalCount: 1, enabledCount: 1 },
+            coreSpillLight: { totalCount: 1, enabledCount: 1 },
+            innerChamberLight: { totalCount: 1, enabledCount: 1 },
+            rimLight: { totalCount: 1, enabledCount: 1 },
+          },
+        },
+        preRunLightingSnapshot: snap,
+        steps: [],
+        screeningResults: [l1Row],
+        radiometricControlResults: [],
+        coupledControlTriggered: false,
+        coupledControlResult: null,
+        confirmatoryCandidates: [],
+        confirmatoryResults: [],
+        rankedConfirmedLightingGroups: [],
+        restorationStatus: 'PASS',
+        restorationDurationMs: 25,
+        restorationSteps: [],
+        restorationErrors: [],
+        warnings: [],
+      };
+    };
+
+    const historicalReport = baseReport(
+      'hist-1',
+      'NVIDIA GeForce RTX 4070',
+      3,
+      'completed_with_confirmed_lighting_bottleneck',
+      makeScreeningRow({
+        lightingVariantId: 'L1',
+        label: l1Variant.label,
+        targetGroupId: 'trenchRectLights',
+        lightType: 'RectAreaLight',
+        status: 'MEASURED',
+        skipReason: null,
+        pairedBaselineP50Ms: 133,
+        variantP50Ms: 66.5,
+        deltaMedianMs: 66.5,
+        deltaPercent: 50,
+      })
+    );
+    const historicalMd = formatLightingReportMarkdown(historicalReport);
+    expect(historicalMd).toContain(`(${LIGHTING_ISOLATION_SCHEMA_VERSION})`);
+    expect(historicalMd).toContain('21 lights (5 studio + 16 dynamic;');
+    expect(historicalMd).toContain('| L1 |');
+    expect(historicalMd).toContain('MEASURED');
+
+    const restrictedReport = baseReport(
+      'mali-1',
+      'Mali-G57 MC2',
+      0,
+      'no_significant_lighting_bottleneck_confirmed',
+      createSkippedLightingScreeningResult({
+        variant: l1Variant,
+        baselinePreStepId: 'B0',
+        skipReason: 'rect_area_unavailable',
+      })
+    );
+    expect(restrictedReport.inventorySummary?.totalLightsExpected).toBe(21);
+    expect(restrictedReport.inventorySummary?.groups.trenchRectLights).toEqual({
+      totalCount: 3,
+      enabledCount: 0,
+    });
+    const restrictedMd = formatLightingReportMarkdown(restrictedReport);
+    expect(restrictedMd).toContain(`(${LIGHTING_ISOLATION_SCHEMA_VERSION})`);
+    expect(restrictedMd).toContain('21 lights (5 studio + 16 dynamic;');
+    expect(restrictedMd).toContain('SKIPPED (rect_area_unavailable)');
   });
 });

@@ -16,6 +16,14 @@ import {
 
 let rectAreaLtcInitialized = false;
 
+/** ARC-108 (C2): Disable high-cost trench RectAreaLight LTC shading only on confirmed Mali-G57 or Software GL. */
+export function supportsHighCostRectAreaLights(caps?: GpuCapabilities | null): boolean {
+  if (caps?.isSoftwareGl === true) return false;
+  const rendererName = caps?.rendererName;
+  if (typeof rendererName === 'string' && /mali-g57\b/i.test(rendererName)) return false;
+  return true;
+}
+
 export interface ShadowMapTelemetry {
   manualShadowCachingEnabled: boolean;
   shadowInvalidationRequests: number;
@@ -50,6 +58,7 @@ export interface ReactorLighting {
     renderer: THREE.WebGLRenderer,
     caps?: GpuCapabilities | null
   ) => void;
+  isTrenchRectLightsAllowed: () => boolean;
   invalidateShadowMap?: (renderer: THREE.WebGLRenderer) => void;
   setManualShadowCaching?: (enabled: boolean, renderer?: THREE.WebGLRenderer) => void;
   isManualShadowCachingEnabled?: () => boolean;
@@ -84,14 +93,6 @@ export function createReactorLighting(
   scene: THREE.Scene,
   initialColorHex: number
 ): ReactorLighting {
-  if (!rectAreaLtcInitialized) {
-    try {
-      RectAreaLightUniformsLib.init();
-      rectAreaLtcInitialized = true;
-    } catch {
-      // Headless or mocked test environment where LTC texture init is unavailable
-    }
-  }
   const hemiLight = new THREE.HemisphereLight(
     STUDIO_LIGHT_PRESETS.hemi.skyColor,
     STUDIO_LIGHT_PRESETS.hemi.groundColor,
@@ -319,7 +320,16 @@ export function createReactorLighting(
     lastProfileStudioIntensities.neutralRim = isEco ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed : STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard;
     topSpot.visible = true;
     neutralRimLight.visible = true;
-    lastProfileShowRectArea = config.dynamicPointLights === 'full' && !caps?.isSoftwareGl;
+    lastProfileShowRectArea =
+      config.dynamicPointLights === 'full' && supportsHighCostRectAreaLights(caps);
+    if (lastProfileShowRectArea && !rectAreaLtcInitialized) {
+      try {
+        RectAreaLightUniformsLib.init();
+        rectAreaLtcInitialized = true;
+      } catch {
+        // Headless or mocked test environment where LTC texture init is unavailable
+      }
+    }
     applyDiagnosticLightingOverrideNow();
   };
 
@@ -367,6 +377,7 @@ export function createReactorLighting(
     getCurrentShadowMapSize: () => currentShadowMapSize,
     attachShadowCasterHooks, recordShadowEligibleFrame, getShadowTelemetry, resetShadowTelemetry,
     getActiveLightCounts, setDiagnosticLightingOverride, getDiagnosticLightingOverride,
-    getLightingGroupSnapshot, restoreLightingGroupSnapshot, dispose,
+    getLightingGroupSnapshot, restoreLightingGroupSnapshot,
+    isTrenchRectLightsAllowed: () => lastProfileShowRectArea, dispose,
   };
 }

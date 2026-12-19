@@ -18,76 +18,92 @@
     <div class="flex flex-col gap-7">
       <SettingsGroup
         indexLabel="01"
-        title="Центр диагностики рендера и GPU"
-        description="Выберите нужный сценарий проверки: поиск узких мест кадра, комплексную проверку GPU или сравнение профилей графики."
+        title="Диагностика рендера и GPU"
+        description="Одна кнопка запускает все проверки по очереди и сохраняет один общий JSON-файл."
         :badgeText="centerBadgeText"
       >
         <SettingsBlock
-          title="Выбор сценария диагностики"
-          :subtitle="activeScenarioConfig?.title"
+          title="Полная диагностика"
+          subtitle="Один запуск — общий отчёт"
         >
-          <DiagnosticScenarioSelector
-            :scenarios="DIAGNOSTIC_SCENARIOS"
-            :activeScenario="activeScenario"
-            :disabled="isScenarioSelectorDisabled"
-            @select="handleSelectScenario"
-          />
+          <FullDiagnosticsCard />
 
-          <div
-            v-if="activeScenarioConfig"
-            class="mx-4 mb-1 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] px-3.5 py-2.5 flex flex-col gap-1"
+          <details
+            :open="isAdvancedOpen"
+            data-testid="advanced-diagnostics-disclosure"
+            class="group mx-4 mt-2 mb-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden"
+            @toggle="isAdvancedOpen = ($event.target as HTMLDetailsElement).open"
           >
-            <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
-              {{ activeScenarioConfig.description }}
+            <summary class="flex items-center justify-between px-3.5 py-2.5 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none">
+              <span>Отдельные проверки (для разработчиков)</span>
+              <span class="transition-transform duration-200 group-open:rotate-180">▼</span>
+            </summary>
+
+            <div class="pt-2 border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]">
+              <DiagnosticScenarioSelector
+                :scenarios="DIAGNOSTIC_SCENARIOS"
+                :activeScenario="activeScenario"
+                :disabled="isScenarioSelectorDisabled"
+                @select="handleSelectScenario"
+              />
+
+              <div
+                v-if="activeScenarioConfig"
+                class="mx-4 mb-1 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] px-3.5 py-2.5 flex flex-col gap-1"
+              >
+                <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
+                  {{ activeScenarioConfig.description }}
+                </div>
+                <div class="text-xs font-mono text-[var(--arc-text-muted)]">
+                  {{ activeScenarioConfig.durationHint }} · {{ activeScenarioConfig.limitationsNote }}
+                </div>
+              </div>
+
+              <div
+                id="diag-panel-bottleneck-isolation"
+                role="tabpanel"
+                aria-labelledby="diag-tab-bottleneck-isolation"
+                v-show="activeScenario === 'bottleneck-isolation'"
+              >
+                <MaliBottleneckIsolationCard />
+              </div>
+
+              <div
+                id="diag-panel-gpu-environment"
+                role="tabpanel"
+                aria-labelledby="diag-tab-gpu-environment"
+                v-show="activeScenario === 'gpu-environment'"
+              >
+                <UnifiedGpuDiagnosticsCard />
+              </div>
+
+              <div
+                id="diag-panel-render-benchmark"
+                role="tabpanel"
+                aria-labelledby="diag-tab-render-benchmark"
+                v-show="activeScenario === 'render-benchmark'"
+              >
+                <DiagnosticsRenderBenchmarkGroup
+                  :isDiagLocked="isDiagLocked"
+                  :benchmarkTab="benchmarkTab"
+                  :activeStage="activeStage"
+                  :isSweepRunning="isSweepRunning"
+                  :sweepCurrentStage="sweepCurrentStage"
+                  :sweepCurrentPreset="sweepCurrentPreset"
+                  :sweepProgressPercent="sweepProgressPercent"
+                  :sweepRemainingSec="sweepRemainingSec"
+                  :report="report"
+                  :lastRunOutcome="lastRunOutcome"
+                  :lastRunError="lastRunError"
+                  :lastRunCoverage="lastRunCoverage"
+                  :setDiagnosticStage="setDiagnosticStage"
+                  :runDiagnosticSweep="runDiagnosticSweep"
+                  :runPresetBenchmark="runPresetBenchmark"
+                  @update:benchmarkTab="benchmarkTab = $event"
+                />
+              </div>
             </div>
-            <div class="text-xs font-mono text-[var(--arc-text-muted)]">
-              {{ activeScenarioConfig.durationHint }} · {{ activeScenarioConfig.limitationsNote }}
-            </div>
-          </div>
-
-          <div
-            id="diag-panel-bottleneck-isolation"
-            role="tabpanel"
-            aria-labelledby="diag-tab-bottleneck-isolation"
-            v-show="activeScenario === 'bottleneck-isolation'"
-          >
-            <MaliBottleneckIsolationCard />
-          </div>
-
-          <div
-            id="diag-panel-gpu-environment"
-            role="tabpanel"
-            aria-labelledby="diag-tab-gpu-environment"
-            v-show="activeScenario === 'gpu-environment'"
-          >
-            <UnifiedGpuDiagnosticsCard />
-          </div>
-
-          <div
-            id="diag-panel-render-benchmark"
-            role="tabpanel"
-            aria-labelledby="diag-tab-render-benchmark"
-            v-show="activeScenario === 'render-benchmark'"
-          >
-            <DiagnosticsRenderBenchmarkGroup
-              :isDiagLocked="isDiagLocked"
-              :benchmarkTab="benchmarkTab"
-              :activeStage="activeStage"
-              :isSweepRunning="isSweepRunning"
-              :sweepCurrentStage="sweepCurrentStage"
-              :sweepCurrentPreset="sweepCurrentPreset"
-              :sweepProgressPercent="sweepProgressPercent"
-              :sweepRemainingSec="sweepRemainingSec"
-              :report="report"
-              :lastRunOutcome="lastRunOutcome"
-              :lastRunError="lastRunError"
-              :lastRunCoverage="lastRunCoverage"
-              :setDiagnosticStage="setDiagnosticStage"
-              :runDiagnosticSweep="runDiagnosticSweep"
-              :runPresetBenchmark="runPresetBenchmark"
-              @update:benchmarkTab="benchmarkTab = $event"
-            />
-          </div>
+          </details>
         </SettingsBlock>
       </SettingsGroup>
 
@@ -181,6 +197,7 @@ import { useSystemStore } from '../../../../../stores/system.store';
 import { usePerformanceTest } from '../../../composables/usePerformanceTest';
 import { useRenderBottleneckDiag } from '../../../composables/useRenderBottleneckDiag';
 import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
+import FullDiagnosticsCard from './FullDiagnosticsCard.vue';
 import DiagnosticScenarioSelector from './DiagnosticScenarioSelector.vue';
 import UnifiedGpuDiagnosticsCard from './UnifiedGpuDiagnosticsCard.vue';
 import MaliBottleneckIsolationCard from './MaliBottleneckIsolationCard.vue';
@@ -231,12 +248,15 @@ watch(
   { flush: 'sync', immediate: true }
 );
 
+const isAdvancedOpen = ref(false);
+
 watch(
   [() => store.pendingHighlightId, () => store.pendingHighlightQuery],
   ([targetId, query]) => {
     const resolved = resolveScenarioForSearchTarget(targetId, query);
     if (resolved && !isScenarioSelectorDisabled.value) {
       selectedScenario.value = resolved;
+      isAdvancedOpen.value = true;
     }
   },
   { flush: 'sync', immediate: true }

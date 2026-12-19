@@ -1,6 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
-import { createReactorLighting, STUDIO_LIGHT_PRESETS } from '../modules/reactor-lighting';
+import {
+  createReactorLighting,
+  STUDIO_LIGHT_PRESETS,
+  supportsHighCostRectAreaLights,
+} from '../modules/reactor-lighting';
+import type { GpuCapabilities } from '../modules/reactor-gpu-capabilities';
 import {
   createReactorEnergyIlluminationController,
   type AudioEnvelopeState,
@@ -298,5 +303,235 @@ describe('ARC-107 Reactor Lighting Isolation', () => {
     lighting.restoreLightingGroupSnapshot!(saved, refs);
     const after = lighting.getLightingGroupSnapshot!(refs);
     expect(compareLightingSnapshotsForRestoration(saved, after)).toEqual({ ok: true, errors: [] });
+  });
+});
+
+describe('ARC-108 Conservative Trench RectAreaLight GPU Gating', () => {
+  const makeCaps = (overrides?: Partial<GpuCapabilities>): GpuCapabilities => ({
+    isWebGL2: true,
+    maxTextureSize: 4096,
+    maxAnisotropy: 8,
+    maxSamples: 4,
+    supportsHalfFloatColorBuffer: true,
+    supportsDisjointTimerQuery: false,
+    supportsShadows: true,
+    vendor: 'Desktop',
+    rendererName: 'NVIDIA GeForce RTX 4070',
+    isSoftwareGl: false,
+    ...overrides,
+  });
+
+  it('classifies only confirmed Mali-G57 and Software GL as unsupported', () => {
+    expect(supportsHighCostRectAreaLights(makeCaps())).toBe(true);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'Mali-G57 MC2' }))).toBe(false);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'ARM mali-g57' }))).toBe(false);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'unknown-renderer' }))).toBe(true);
+    expect(supportsHighCostRectAreaLights(null)).toBe(true);
+    expect(supportsHighCostRectAreaLights(undefined)).toBe(true);
+    expect(
+      supportsHighCostRectAreaLights(makeCaps({ isSoftwareGl: true, rendererName: 'Google SwiftShader' }))
+    ).toBe(false);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'Adreno (TM) 740' }))).toBe(true);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'Apple GPU' }))).toBe(true);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'Intel(R) HD Graphics 530' }))).toBe(true);
+    expect(supportsHighCostRectAreaLights(makeCaps({ rendererName: 'Mali-G570' }))).toBe(true);
+  });
+
+  it('enables all 3 RectAreaLights on capable, unknown, and null caps under full tier', () => {
+    const cases: Array<GpuCapabilities | null> = [
+      makeCaps({ rendererName: 'NVIDIA GeForce RTX 4070', isSoftwareGl: false }),
+      makeCaps({ rendererName: 'unknown-renderer', isSoftwareGl: false }),
+      null,
+    ];
+    for (const caps of cases) {
+      const { lighting, ultra, renderer } = makeSceneFixture();
+      lighting.applyGraphicsConfig(ultra, renderer, caps);
+      expect(lighting.isTrenchRectLightsAllowed()).toBe(true);
+      expect(lighting.trenchRectLights).toHaveLength(3);
+      for (const rl of lighting.trenchRectLights) {
+        expect(rl.visible).toBe(true);
+      }
+      lighting.dispose();
+    }
+  });
+
+  it('disables all 3 RectAreaLights on Mali-G57 and Software GL even under full tier', () => {
+    const restricted: GpuCapabilities[] = [
+      makeCaps({ rendererName: 'Mali-G57 MC2', isSoftwareGl: false }),
+      makeCaps({ rendererName: 'Google SwiftShader', isSoftwareGl: true }),
+    ];
+    for (const caps of restricted) {
+      const { lighting, refs, ultra, renderer } = makeSceneFixture();
+      lighting.applyGraphicsConfig(ultra, renderer, caps);
+      expect(lighting.isTrenchRectLightsAllowed()).toBe(false);
+      for (const rl of lighting.trenchRectLights) {
+        expect(rl.visible).toBe(false);
+        expect(rl.intensity).toBe(0);
+      }
+      const snap = lighting.getLightingGroupSnapshot!(refs);
+      expect(snap.activeLightCounts.totalInScene).toBe(21);
+      expect(snap.groups.trenchRectLights.totalCount).toBe(3);
+      expect(snap.groups.trenchRectLights.enabledCount).toBe(0);
+      lighting.dispose();
+    }
+  });
+
+  it('blocks explicit diagnostic override and repeated energy updates from re-enabling RectAreaLights on Mali-G57', () => {
+    const { lighting, refs, energy, ultra, renderer } = makeSceneFixture();
+    const maliCaps = makeCaps({ rendererName: 'Mali-G57 MC2', isSoftwareGl: false });
+    lighting.applyGraphicsConfig(ultra, renderer, maliCaps);
+    lighting.setDiagnosticLightingOverride!({ groupEnabled: { trenchRectLights: true } });
+
+    const { frameInput } = makeFrozenInput({ r: 0.9, g: 0.2, b: 0.2 }, ultra);
+    for (let i = 0; i < 10; i++) {
+      energy.updateEnergy(0.016, frameInput);
+    }
+
+    expect(lighting.isTrenchRectLightsAllowed()).toBe(false);
+    for (const rl of lighting.trenchRectLights) {
+      expect(rl.visible).toBe(false);
+      expect(rl.intensity).toBe(0);
+    }
+    const snap = lighting.getLightingGroupSnapshot!(refs);
+    expect(snap.groups.trenchRectLights.enabledCount).toBe(0);
+    expect(snap.groups.trenchRectLights.maxIntensity).toBe(0);
+    lighting.dispose();
+  });
+
+  it('disables RectAreaLights on capable GPU when transitioning from full to standard tier', () => {
+    const { lighting, ultra, renderer } = makeSceneFixture();
+    const desktopCaps = makeCaps();
+    lighting.applyGraphicsConfig(ultra, renderer, desktopCaps);
+    expect(lighting.isTrenchRectLightsAllowed()).toBe(true);
+    expect(lighting.trenchRectLights.every((rl) => rl.visible)).toBe(true);
+
+    const balanced = cloneGraphicsConfig(GRAPHICS_PRESETS.Balanced);
+    lighting.applyGraphicsConfig(balanced, renderer, desktopCaps);
+    expect(lighting.isTrenchRectLightsAllowed()).toBe(false);
+    for (const rl of lighting.trenchRectLights) {
+      expect(rl.visible).toBe(false);
+      expect(rl.intensity).toBe(0);
+    }
+    lighting.dispose();
+  });
+
+  it('preserves disabled RectAreaLight state verbatim through snapshot and restore on Mali-G57', () => {
+    const { lighting, refs, ultra, renderer } = makeSceneFixture();
+    const maliCaps = makeCaps({ rendererName: 'Mali-G57 MC2', isSoftwareGl: false });
+    lighting.applyGraphicsConfig(ultra, renderer, maliCaps);
+    const saved = lighting.getLightingGroupSnapshot!(refs);
+    expect(saved.groups.trenchRectLights.totalCount).toBe(3);
+    expect(saved.groups.trenchRectLights.enabledCount).toBe(0);
+
+    // Simulate transient mutation
+    lighting.setDiagnosticLightingOverride!({
+      groupEnabled: { trenchLights: false, rimLight: false },
+      studioIntensityMode: 'zero',
+    });
+    lighting.trenchRectLights[0].visible = true;
+    lighting.trenchRectLights[0].intensity = 1.5;
+
+    lighting.setDiagnosticLightingOverride!(null);
+    lighting.restoreLightingGroupSnapshot!(saved, refs);
+    const after = lighting.getLightingGroupSnapshot!(refs);
+    expect(compareLightingSnapshotsForRestoration(saved, after)).toEqual({ ok: true, errors: [] });
+    expect(after.groups.trenchRectLights.enabledCount).toBe(0);
+    for (const rl of lighting.trenchRectLights) {
+      expect(rl.visible).toBe(false);
+      expect(rl.intensity).toBe(0);
+    }
+    lighting.dispose();
+  });
+
+  it('drives independent Bass, Mid, and Treble responses on trenchLights[0..2] separately from trenchRectLights', () => {
+    const { lighting, energy, ultra, renderer } = makeSceneFixture();
+    const maliCaps = makeCaps({ rendererName: 'Mali-G57 MC2', isSoftwareGl: false });
+    lighting.applyGraphicsConfig(ultra, renderer, maliCaps);
+
+    const measureWithBands = (bass: number, mid: number, treble: number) => {
+      for (const tl of lighting.trenchLights) tl.intensity = 0;
+      const { frameInput } = makeFrozenInput({ r: 0.9, g: 0.25, b: 0.25 }, ultra);
+      frameInput.envelope = {
+        smoothTotal: 0.2,
+        smoothBass: bass,
+        smoothMid: mid,
+        smoothTreble: treble,
+        coreEnergyReservoir: 0.1,
+      };
+      energy.updateEnergy(0.05, frameInput);
+      return lighting.trenchLights.map((tl) => tl.intensity);
+    };
+
+    const bassOnly = measureWithBands(1.0, 0.0, 0.0);
+    expect(bassOnly[0]).toBeGreaterThan(bassOnly[1]);
+    expect(bassOnly[0]).toBeGreaterThan(bassOnly[2]);
+
+    const midOnly = measureWithBands(0.0, 1.0, 0.0);
+    expect(midOnly[1]).toBeGreaterThan(midOnly[0]);
+    expect(midOnly[1]).toBeGreaterThan(midOnly[2]);
+
+    const trebleOnly = measureWithBands(0.0, 0.0, 1.0);
+    expect(trebleOnly[2]).toBeGreaterThan(trebleOnly[0]);
+    expect(trebleOnly[2]).toBeGreaterThan(trebleOnly[1]);
+
+    // trenchRectLights stay fully disabled on Mali-G57 (intensity curve is distinct from trenchLights)
+    for (const rl of lighting.trenchRectLights) {
+      expect(rl.visible).toBe(false);
+      expect(rl.intensity).toBe(0);
+    }
+    lighting.dispose();
+  });
+
+  it('lazily initializes RectAreaLightUniformsLib only once on capable full-tier GPUs', async () => {
+    const runIsolated = async (
+      run: (
+        initSpy: ReturnType<typeof vi.fn>,
+        createLighting: typeof createReactorLighting
+      ) => void
+    ) => {
+      const initSpy = vi.fn();
+      vi.resetModules();
+      vi.doMock('three/examples/jsm/lights/RectAreaLightUniformsLib.js', () => ({
+        RectAreaLightUniformsLib: { init: initSpy },
+      }));
+      try {
+        const mod = await import('../modules/reactor-lighting');
+        run(initSpy, mod.createReactorLighting);
+      } finally {
+        vi.doUnmock('three/examples/jsm/lights/RectAreaLightUniformsLib.js');
+        vi.resetModules();
+      }
+    };
+
+    const ultra = cloneGraphicsConfig(GRAPHICS_PRESETS.Ultra);
+    const renderer = makeMockRenderer();
+
+    await runIsolated((initSpy, createLighting) => {
+      const l = createLighting(new THREE.Scene(), 0xff2244);
+      expect(initSpy).toHaveBeenCalledTimes(0);
+      l.applyGraphicsConfig(ultra, renderer, makeCaps({ rendererName: 'Mali-G57 MC2' }));
+      expect(initSpy).toHaveBeenCalledTimes(0);
+      l.dispose();
+    });
+
+    await runIsolated((initSpy, createLighting) => {
+      const l = createLighting(new THREE.Scene(), 0xff2244);
+      l.applyGraphicsConfig(
+        ultra,
+        renderer,
+        makeCaps({ isSoftwareGl: true, rendererName: 'Google SwiftShader' })
+      );
+      expect(initSpy).toHaveBeenCalledTimes(0);
+      l.dispose();
+    });
+
+    await runIsolated((initSpy, createLighting) => {
+      const l = createLighting(new THREE.Scene(), 0xff2244);
+      l.applyGraphicsConfig(ultra, renderer, makeCaps({ rendererName: 'NVIDIA GeForce RTX 4070' }));
+      expect(initSpy).toHaveBeenCalledTimes(1);
+      l.applyGraphicsConfig(ultra, renderer, makeCaps({ rendererName: 'NVIDIA GeForce RTX 4070' }));
+      expect(initSpy).toHaveBeenCalledTimes(1);
+      l.dispose();
+    });
   });
 });

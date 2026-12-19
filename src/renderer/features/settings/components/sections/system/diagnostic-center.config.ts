@@ -83,6 +83,7 @@ export function mapLockOwnerToScenario(
 ): DiagnosticScenarioId | null {
   switch (lockOwner) {
     case 'mali-isolation-diag':
+    case 'lighting-isolation-diag':
       return 'bottleneck-isolation';
     case 'unified-gpu-diag':
       return 'gpu-environment';

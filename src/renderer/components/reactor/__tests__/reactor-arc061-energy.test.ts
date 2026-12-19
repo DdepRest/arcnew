@@ -361,9 +361,35 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
       ramPulseMult: 1,
       reducedMotion: false,
     };
-    const runWithPreset = (preset: "Eco" | "Balanced" | "HighFidelity" | "Cinematic" | "Ultra") => {
+    const mockRenderer = {
+      shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false, type: THREE.PCFSoftShadowMap },
+    } as unknown as THREE.WebGLRenderer;
+    const desktopCaps: GpuCapabilities = {
+      isWebGL2: true,
+      maxTextureSize: 4096,
+      maxAnisotropy: 16,
+      maxSamples: 4,
+      supportsHalfFloatColorBuffer: true,
+      supportsDisjointTimerQuery: false,
+      supportsShadows: true,
+      vendor: "NVIDIA",
+      rendererName: "NVIDIA GeForce RTX 4070",
+      isSoftwareGl: false,
+    };
+    const maliG57Caps: GpuCapabilities = {
+      ...desktopCaps,
+      maxAnisotropy: 4,
+      maxSamples: 0,
+      vendor: "ARM",
+      rendererName: "Mali-G57 MC2",
+    };
+    const runWithPreset = (
+      preset: "Eco" | "Balanced" | "HighFidelity" | "Cinematic" | "Ultra",
+      caps: GpuCapabilities = desktopCaps
+    ) => {
       const cfg = GRAPHICS_PRESETS[preset];
       materials.applyGraphicsConfig(cfg);
+      lighting.applyGraphicsConfig(cfg, mockRenderer, caps);
       energyInput.effectiveConfig = cfg;
       for (let i = 0; i < 20; i++) energy.updateEnergy(0.016, energyInput);
     };
@@ -396,6 +422,16 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     expect(CORE_PLASMA_SHADER_CONFIG.cacheVersion).toBe("v5");
     expect(plasmaEnergySpy.mock.calls.length).toBeGreaterThan(2);
     expect(plasmaEnergySpy.mock.calls[0][0]).toBe(plasmaEnergySpy.mock.calls[1][0]);
+
+    // ARC-108: confirmed Mali-G57 disables trenchRectLights even on Cinematic/Ultra while keeping trench point lights active
+    for (const preset of ["Cinematic", "Ultra"] as const) {
+      runWithPreset(preset, maliG57Caps);
+      expect(lighting.isTrenchRectLightsAllowed()).toBe(false);
+      expect(lighting.trenchRectLights[0].visible).toBe(false);
+      expect(lighting.trenchRectLights[0].intensity).toBe(0);
+      expect(lighting.trenchLights[0].visible).toBe(true);
+      expect(lighting.trenchLights[0].intensity).toBeGreaterThan(0);
+    }
 
     particles.dispose();
     lighting.dispose();

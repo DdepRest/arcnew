@@ -292,7 +292,7 @@ export function createReactorEnergyIlluminationController(params: {
     const showStandardLights = diagOv !== null ? !isEco : (enablePerimeterLightOverride !== undefined ? enablePerimeterLightOverride : !isEco);
     const trenchFocus = Math.max(0.45, zoneFocus?.trench ?? 0.72);
     const trenchEnabled = showStandardLights && isLightingGroupEnabled(diagOv, 'trenchLights');
-    const trenchRectEnabled = isFull && isLightingGroupEnabled(diagOv, 'trenchRectLights');
+    const trenchRectEnabled = isFull && lighting.isTrenchRectLightsAllowed() && isLightingGroupEnabled(diagOv, 'trenchRectLights');
     const vertexEnabled = showStandardLights && isLightingGroupEnabled(diagOv, 'vertexLights');
     const clampEnabled = showStandardLights && isLightingGroupEnabled(diagOv, 'outerClampLights');
 

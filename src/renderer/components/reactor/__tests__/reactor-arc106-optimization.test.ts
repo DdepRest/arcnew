@@ -649,6 +649,7 @@ describe('ARC-106: Dynamic Lighting & Bloom Deadband', () => {
       rimLight,
       trenchLights: [],
       trenchRectLights: [],
+      isTrenchRectLightsAllowed: () => false,
     } as any;
     const bloomPass = { threshold: 0.5, radius: 0.4, strength: 0.00005 };
     const postfx = { bloomPass } as any;
@@ -707,6 +708,7 @@ describe('ARC-106: Dynamic Lighting & Bloom Deadband', () => {
       rimLight: new THREE.PointLight(),
       trenchLights: [],
       trenchRectLights: [],
+      isTrenchRectLightsAllowed: () => false,
     } as any;
 
     let bloomWrites = 0;
