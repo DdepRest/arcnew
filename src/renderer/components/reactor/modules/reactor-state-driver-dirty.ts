@@ -8,6 +8,7 @@ export const SHADOW_JITTER_THROTTLE_MS = 135;
 export interface BaseTransformStepResult {
   baseTransformChanged: boolean;
   shadowInvalidationRequired: boolean;
+  lightingConfigChanged: boolean;
   externalOverwrite: boolean;
   basePosX: number;
   basePosY: number;
@@ -24,12 +25,56 @@ export interface BaseTransformStepInput {
   nextJitterY: number;
   nowMs: number;
   smoothingRate?: number;
+  shadowQuality?: string | null;
+  dynamicPointLights?: string | null;
 }
 
 export interface ReactorBaseTransformTracker {
-  initializeFromObject: (reactorGroup: THREE.Object3D) => void;
+  initializeFromObject: (
+    reactorGroup: THREE.Object3D,
+    lightingConfig?: { shadowQuality?: string | null; dynamicPointLights?: string | null }
+  ) => void;
   step: (input: BaseTransformStepInput) => BaseTransformStepResult;
   getBasePosition: () => { x: number; y: number; z: number };
+}
+
+/**
+ * Computes conservative world-space center and bounding radius for GTAO scissor projection.
+ * - Base center is transformed through reactorGroup.parent.matrixWorld without jitter.
+ * - Base radius scales by localMaxScale * parentMaxScale.
+ * - Local coreJitter envelope (applied in parent space on reactorGroup.position) scales
+ *   conservatively by parentMaxScale only (independent of reactorGroup's own local scale).
+ * - In production, reactorGroup is attached directly to scene (identity parent scale = 1).
+ */
+export function computeReactorGtaoWorldBounds(
+  reactorGroup: THREE.Object3D,
+  baseLocal: THREE.Vector3,
+  baseRadius: number,
+  outCenterWorld: THREE.Vector3,
+  outParentScale: THREE.Vector3
+): number {
+  const parent = reactorGroup.parent;
+  let parentMaxScale = 1;
+  if (parent) {
+    parent.updateMatrixWorld();
+    outCenterWorld.copy(baseLocal).applyMatrix4(parent.matrixWorld);
+    outParentScale.setFromMatrixScale(parent.matrixWorld);
+    parentMaxScale = Math.max(
+      Math.abs(outParentScale.x),
+      Math.abs(outParentScale.y),
+      Math.abs(outParentScale.z),
+      0.1
+    );
+  } else {
+    outCenterWorld.copy(baseLocal);
+  }
+  const localMaxScale = Math.max(
+    Math.abs(reactorGroup.scale.x),
+    Math.abs(reactorGroup.scale.y),
+    Math.abs(reactorGroup.scale.z),
+    0.1
+  );
+  return baseRadius * localMaxScale * parentMaxScale + CORE_JITTER_WORLD_MARGIN * parentMaxScale;
 }
 
 /**
@@ -37,10 +82,12 @@ export interface ReactorBaseTransformTracker {
  * - Detects external writes to reactorGroup.position without subtracting stale jitter offsets.
  * - Computes baseTransformChanged strictly against the previous base transform snapshot.
  * - Throttles shadow invalidation during continuous jitter while preserving immediate
- *   invalidation on base changes, external overwrites, and jitter start/end transitions.
+ *   invalidation on base changes, external overwrites, jitter start/end transitions,
+ *   and effective lighting configuration changes (shadowQuality, dynamicPointLights).
  */
 export function createReactorBaseTransformTracker(
-  initialObject?: THREE.Object3D | null
+  initialObject?: THREE.Object3D | null,
+  initialLightingConfig?: { shadowQuality?: string | null; dynamicPointLights?: string | null }
 ): ReactorBaseTransformTracker {
   let basePosX = 0;
   let basePosY = 0;
@@ -60,16 +107,34 @@ export function createReactorBaseTransformTracker(
   let wasJitterActive = false;
   let lastJitterShadowInvalidateMs = -Infinity;
 
+  let hasLightingConfigSnapshot = false;
+  let prevShadowQuality: string | null = null;
+  let prevDynamicPointLights: string | null = null;
+
   const reusableResult: BaseTransformStepResult = {
     baseTransformChanged: false,
     shadowInvalidationRequired: false,
+    lightingConfigChanged: false,
     externalOverwrite: false,
     basePosX: 0,
     basePosY: 0,
     basePosZ: 0,
   };
 
-  const initializeFromObject = (rg: THREE.Object3D) => {
+  const setLightingSnapshot = (cfg?: {
+    shadowQuality?: string | null;
+    dynamicPointLights?: string | null;
+  }) => {
+    if (!cfg) return;
+    hasLightingConfigSnapshot = true;
+    prevShadowQuality = cfg.shadowQuality ?? null;
+    prevDynamicPointLights = cfg.dynamicPointLights ?? null;
+  };
+
+  const initializeFromObject = (
+    rg: THREE.Object3D,
+    lightingConfig?: { shadowQuality?: string | null; dynamicPointLights?: string | null }
+  ) => {
     basePosX = rg.position.x;
     basePosY = rg.position.y;
     lastJitterX = 0;
@@ -85,10 +150,15 @@ export function createReactorBaseTransformTracker(
     prevBaseRz = rg.rotation.z;
     wasJitterActive = false;
     lastJitterShadowInvalidateMs = -Infinity;
+    if (lightingConfig) {
+      setLightingSnapshot(lightingConfig);
+    }
   };
 
   if (initialObject) {
-    initializeFromObject(initialObject);
+    initializeFromObject(initialObject, initialLightingConfig);
+  } else if (initialLightingConfig) {
+    setLightingSnapshot(initialLightingConfig);
   }
 
   const step = (input: BaseTransformStepInput): BaseTransformStepResult => {
@@ -154,7 +224,7 @@ export function createReactorBaseTransformTracker(
       prevBaseRz = rg.rotation.z;
     }
 
-    // Shadow invalidation policy
+    // Shadow invalidation policy (transform & jitter)
     let shadowInvalidationRequired = false;
     if (externalOverwrite || baseTransformChanged) {
       shadowInvalidationRequired = true;
@@ -180,8 +250,29 @@ export function createReactorBaseTransformTracker(
 
     wasJitterActive = jitterActive;
 
+    // Independent effective lighting configuration tracking
+    let lightingConfigChanged = false;
+    if (input.shadowQuality !== undefined || input.dynamicPointLights !== undefined) {
+      const nextShadowQuality = input.shadowQuality ?? null;
+      const nextDynamicPointLights = input.dynamicPointLights ?? null;
+      if (!hasLightingConfigSnapshot) {
+        hasLightingConfigSnapshot = true;
+        prevShadowQuality = nextShadowQuality;
+        prevDynamicPointLights = nextDynamicPointLights;
+      } else if (
+        nextShadowQuality !== prevShadowQuality ||
+        nextDynamicPointLights !== prevDynamicPointLights
+      ) {
+        prevShadowQuality = nextShadowQuality;
+        prevDynamicPointLights = nextDynamicPointLights;
+        lightingConfigChanged = true;
+        shadowInvalidationRequired = true;
+      }
+    }
+
     reusableResult.baseTransformChanged = baseTransformChanged;
     reusableResult.shadowInvalidationRequired = shadowInvalidationRequired;
+    reusableResult.lightingConfigChanged = lightingConfigChanged;
     reusableResult.externalOverwrite = externalOverwrite;
     reusableResult.basePosX = basePosX;
     reusableResult.basePosY = basePosY;

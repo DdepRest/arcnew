@@ -17,7 +17,7 @@ import { createReactorParticles, type ReactorParticles } from "./modules/reactor
 import { createReactorPostFX, type ReactorPostFX } from "./modules/reactor-postfx";
 import { buildReactorGeometry, type ReactorGeometryResult } from "./modules/reactor-geometry";
 import { createReactorStateDriver, type SceneUpdateResult } from "./modules/reactor-state-driver";
-import { CORE_JITTER_WORLD_MARGIN } from "./modules/reactor-state-driver-dirty";
+import { computeReactorGtaoWorldBounds } from "./modules/reactor-state-driver-dirty";
 import { invalidateGtaoExcludedObjectsForScene } from "./modules/reactor-postfx-scissor";
 import {
   detectGpuCapabilities,
@@ -161,46 +161,35 @@ export function useReactor3D(
   let renderFrameId = 0;
   const reactorCenterScratch = new THREE.Vector3();
   const reactorBaseLocalScratch = new THREE.Vector3();
+  const reactorParentScaleScratch = new THREE.Vector3();
   let hasStoredBasePos = false;
   let lastBasePosX = 0;
   let lastBasePosY = 0;
   let lastBasePosZ = 0;
   const REACTOR_GTAO_BOUNDING_RADIUS = 7.2;
 
-  const updateGtaoScissorForReactor = (baseX?: number, baseY?: number, baseZ?: number) => {
+  const storeBasePosition = (baseX: number, baseY: number, baseZ: number) => {
+    lastBasePosX = baseX;
+    lastBasePosY = baseY;
+    lastBasePosZ = baseZ;
+    hasStoredBasePos = true;
+  };
+
+  const updateGtaoScissorForReactor = () => {
     if (!postfx?.updateGtaoScissor || !geometry?.reactorGroup) return;
-    if (
-      typeof baseX === "number" &&
-      typeof baseY === "number" &&
-      typeof baseZ === "number"
-    ) {
-      lastBasePosX = baseX;
-      lastBasePosY = baseY;
-      lastBasePosZ = baseZ;
-      hasStoredBasePos = true;
-    }
     if (hasStoredBasePos) {
       reactorBaseLocalScratch.set(lastBasePosX, lastBasePosY, lastBasePosZ);
     } else {
       reactorBaseLocalScratch.copy(geometry.reactorGroup.position);
     }
-    const parent = geometry.reactorGroup.parent;
-    if (parent) {
-      parent.updateMatrixWorld();
-      reactorCenterScratch.copy(reactorBaseLocalScratch).applyMatrix4(parent.matrixWorld);
-    } else {
-      reactorCenterScratch.copy(reactorBaseLocalScratch);
-    }
-    const maxScale = Math.max(
-      geometry.reactorGroup.scale.x,
-      geometry.reactorGroup.scale.y,
-      geometry.reactorGroup.scale.z,
-      0.1
-    );
-    postfx.updateGtaoScissor(
+    const worldRadius = computeReactorGtaoWorldBounds(
+      geometry.reactorGroup,
+      reactorBaseLocalScratch,
+      REACTOR_GTAO_BOUNDING_RADIUS,
       reactorCenterScratch,
-      REACTOR_GTAO_BOUNDING_RADIUS * maxScale + CORE_JITTER_WORLD_MARGIN
+      reactorParentScaleScratch
     );
+    postfx.updateGtaoScissor(reactorCenterScratch, worldRadius);
   };
 
   // ==========================================
@@ -551,6 +540,7 @@ export function useReactor3D(
       runtimeProfiler?.abortMeasuredFrame('render_error');
       return;
     }
+    storeBasePosition(sceneRes.basePosX, sceneRes.basePosY, sceneRes.basePosZ);
 
     const diagPreOk = stage1Diagnostics ? stage1Diagnostics.applyPreRenderOverrides() : true;
     if (!diagPreOk) {
@@ -562,7 +552,7 @@ export function useReactor3D(
       lighting.invalidateShadowMap?.(renderer);
     }
     if (sceneRes.reactorTransformChanged) {
-      updateGtaoScissorForReactor(sceneRes.basePosX, sceneRes.basePosY, sceneRes.basePosZ);
+      updateGtaoScissorForReactor();
     }
 
     const gl = renderer.getContext();

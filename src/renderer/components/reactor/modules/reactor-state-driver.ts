@@ -533,7 +533,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   geometry.reactorGroup.position.y = initTransform.y;
   geometry.reactorGroup.scale.setScalar(initTransform.scale);
 
-  const transformTracker = createReactorBaseTransformTracker(geometry.reactorGroup);
+  const initGfx: GraphicsConfig | undefined = params.getEffectiveConfigRef
+    ? (params.getEffectiveConfigRef() as GraphicsConfig)
+    : params.getEffectiveConfig
+      ? params.getEffectiveConfig()
+      : getSettingsStore().graphicsConfig;
+  const transformTracker = createReactorBaseTransformTracker(geometry.reactorGroup, {
+    shadowQuality: initGfx?.shadowQuality ?? null,
+    dynamicPointLights: initGfx?.dynamicPointLights ?? null,
+  });
   let nodeScreensZeroed = false;
 
   let fpsFrameCount = 0;
@@ -1086,6 +1094,8 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       nextJitterX,
       nextJitterY,
       nowMs: perfNow,
+      shadowQuality: gfx?.shadowQuality ?? null,
+      dynamicPointLights: gfx?.dynamicPointLights ?? null,
     });
 
     // 5. A.R.C. Core 4.3 Triangular Central Chamber State Choreography

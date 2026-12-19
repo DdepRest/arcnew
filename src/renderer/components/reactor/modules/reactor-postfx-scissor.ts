@@ -285,6 +285,11 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     }
   };
 
+  const isDescendantOfScene = (obj: THREE.Object3D, scene: THREE.Scene): boolean => {
+    for (let cur: THREE.Object3D | null = obj; cur; cur = cur.parent) if (cur === scene) return true;
+    return false;
+  };
+
   pass.overrideVisibility = () => {
     if (excludedCacheDirty) rebuildExcludedCache();
     hiddenExcludedObjects.length = 0;
@@ -292,15 +297,8 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     origOverride();
     for (let i = 0; i < excludedObjects.length; i++) {
       const obj = excludedObjects[i];
-      if (!obj.parent && obj !== pass.scene) {
-        excludedCacheDirty = true;
-        continue;
-      }
-      if (obj.visible) {
-        hiddenExcludedObjects.push(obj);
-        hiddenPrevVisible.push(true);
-        obj.visible = false;
-      }
+      if (!isDescendantOfScene(obj, pass.scene)) { excludedCacheDirty = true; continue; }
+      if (obj.visible) { hiddenExcludedObjects.push(obj); hiddenPrevVisible.push(true); obj.visible = false; }
     }
   };
 

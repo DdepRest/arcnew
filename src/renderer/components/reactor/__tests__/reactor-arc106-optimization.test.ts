@@ -4,6 +4,7 @@ import { GRAPHICS_PRESETS } from '../../../features/settings/logic/graphics-pres
 import {
   CORE_JITTER_WORLD_MARGIN,
   SHADOW_JITTER_THROTTLE_MS,
+  computeReactorGtaoWorldBounds,
   createReactorBaseTransformTracker,
 } from '../modules/reactor-state-driver-dirty';
 import {
@@ -337,12 +338,29 @@ describe('ARC-106: Transform & Jitter Dirty Tracking', () => {
     expect(stable.shadowInvalidationRequired).toBe(false);
   });
 
-  it('uses unscaled world margin CORE_JITTER_WORLD_MARGIN = hypot(0.035, 0.035) with parent transform', () => {
+  it('computes conservative GTAO world bounds for identity-scale and non-unit parent scale while keeping jitter margin independent of local scale', () => {
     expect(CORE_JITTER_WORLD_MARGIN).toBeCloseTo(Math.hypot(0.035, 0.035), 10);
+    const outCenter = new THREE.Vector3();
+    const outParentScale = new THREE.Vector3();
+
+    // Production contract: reactorGroup attached directly to identity-scale scene
+    const scene = new THREE.Scene();
+    const reactor = new THREE.Group();
+    reactor.scale.setScalar(1.4);
+    scene.add(reactor);
+    const baseLocal = new THREE.Vector3(0.5, -0.25, 0);
+    const sceneRadius = computeReactorGtaoWorldBounds(reactor, baseLocal, 7.2, outCenter, outParentScale);
+    expect(outCenter.x).toBeCloseTo(0.5, 6);
+    expect(outCenter.y).toBeCloseTo(-0.25, 6);
+    expect(sceneRadius).toBeCloseTo(7.2 * 1.4 + CORE_JITTER_WORLD_MARGIN, 10);
+
+    // Non-unit parent scale: base radius scales by parentMaxScale * localMaxScale,
+    // jitter margin scales by parentMaxScale only (independent of reactor local scale).
     const parent = new THREE.Group();
     parent.position.set(10, -5, 2);
-    parent.scale.setScalar(2);
+    parent.scale.set(2, 1.5, 1);
     const group = new THREE.Group();
+    group.scale.setScalar(1.5);
     parent.add(group);
     parent.updateMatrixWorld();
 
@@ -357,11 +375,262 @@ describe('ARC-106: Transform & Jitter Dirty Tracking', () => {
       nextJitterY: 0.035,
       nowMs: 10,
     });
-    const baseWorld = new THREE.Vector3(res.basePosX, res.basePosY, res.basePosZ).applyMatrix4(parent.matrixWorld);
-    expect(baseWorld.x).toBeCloseTo(10 + res.basePosX * 2, 6);
-    expect(baseWorld.y).toBeCloseTo(-5 + res.basePosY * 2, 6);
-    const maxScale = Math.max(group.scale.x, group.scale.y, group.scale.z, 0.1);
-    expect(7.2 * maxScale + CORE_JITTER_WORLD_MARGIN).toBeCloseTo(7.2 + Math.hypot(0.035, 0.035), 10);
+    const scaledBaseLocal = new THREE.Vector3(res.basePosX, res.basePosY, res.basePosZ);
+    const scaledRadius = computeReactorGtaoWorldBounds(group, scaledBaseLocal, 7.2, outCenter, outParentScale);
+    expect(outCenter.x).toBeCloseTo(10 + res.basePosX * 2, 6);
+    expect(outCenter.y).toBeCloseTo(-5 + res.basePosY * 1.5, 6);
+    expect(outCenter.z).toBeCloseTo(2 + res.basePosZ, 6);
+    expect(scaledRadius).toBeCloseTo(7.2 * 1.5 * 2 + CORE_JITTER_WORLD_MARGIN * 2, 10);
+  });
+
+  it('FIX 1: persists base position independently of reactorTransformChanged and uses saved base position on resize during active alert jitter', () => {
+    ensureCanvas2dMock();
+    const scene = new THREE.Scene();
+    const reactorGroup = new THREE.Group();
+    scene.add(reactorGroup);
+    const materials = createReactorMaterials('arc-red');
+    const particles = createReactorParticles(scene, reactorGroup, materials);
+    const mockSettings = {
+      reactorPower: 1,
+      isAudioReactive: false,
+      reducedMotion: false,
+      activeTheme: 'arc-red',
+      graphicsConfig: { ...GRAPHICS_PRESETS.Balanced },
+    };
+    const updateGtaoScissor = vi.fn();
+    let currentState = 'idle';
+    const driver = createReactorStateDriver({
+      scene,
+      camera: new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100),
+      renderer: makeMockRenderer(),
+      materials,
+      lighting: {
+        coreLight: new THREE.PointLight(),
+        innerChamberLight: new THREE.PointLight(),
+        rimLight: new THREE.PointLight(),
+        trenchLights: [],
+        trenchRectLights: [],
+        updateLighting: vi.fn(),
+      } as any,
+      particles,
+      postfx: {
+        bloomPass: { strength: 0.2, threshold: 0.5, radius: 0.4 },
+        composer: { render: vi.fn() },
+        updateGtaoScissor,
+      } as any,
+      geometry: {
+        reactorGroup,
+        lightRunners: [],
+        internalTurbine: new THREE.Group(),
+        internalTurbineSecondary: new THREE.Group(),
+        plasmaFilaments: new THREE.Group(),
+      } as any,
+      getEffectiveConfig: () => mockSettings.graphicsConfig,
+      getEffectiveConfigRef: () => mockSettings.graphicsConfig,
+      externalTelemetryOwned: true,
+      getReactorState: () => currentState,
+      getVoiceState: () => 'idle',
+      getIntensity: () => 1,
+      getCoreCenter: () => ({ x: 0.5, y: 0.5 }),
+      getCoreScale: () => 1,
+      getSettingsStore: () => mockSettings,
+      getSystemStore: () => ({ cpuUsage: 0, ramUsage: 0, gpuUsage: 0 }),
+      getUIStore: () => ({ reactorState: currentState, updateProfilerStats: vi.fn() }),
+      getAudioTargets: () => ({ bassTarget: 0, midTarget: 0, trebleTarget: 0, currentAudioTarget: 0 }),
+    });
+
+    // Mirror useReactor3D.ts persistent base position + conditional GTAO scissor contract
+    const storedBase = new THREE.Vector3();
+    const outCenter = new THREE.Vector3();
+    const outParentScale = new THREE.Vector3();
+    const projectGtao = () => {
+      const r = computeReactorGtaoWorldBounds(reactorGroup, storedBase, 7.2, outCenter, outParentScale);
+      updateGtaoScissor(outCenter, r);
+    };
+
+    // Stable initial frame
+    const initRes = driver.updateScene(0.016);
+    expect(initRes.ok).toBe(true);
+    storedBase.set(initRes.basePosX, initRes.basePosY, initRes.basePosZ);
+    const stableBaseX = initRes.basePosX;
+    const stableBaseY = initRes.basePosY;
+
+    // Enter alert state with active coreJitter; advance until jitter shifts reactorGroup.position
+    // while baseTransformChanged stays false
+    currentState = 'alert';
+    let observedJitteredStableFrame = false;
+    let lastJitteredX = stableBaseX;
+    let lastJitteredY = stableBaseY;
+    for (let i = 0; i < 60; i++) {
+      const res = driver.updateScene(0.016);
+      expect(res.ok).toBe(true);
+      // Updated on every successful frame regardless of reactorTransformChanged
+      storedBase.set(res.basePosX, res.basePosY, res.basePosZ);
+      const hasJitterOffset =
+        Math.abs(reactorGroup.position.x - res.basePosX) > 1e-4 ||
+        Math.abs(reactorGroup.position.y - res.basePosY) > 1e-4;
+      if (!res.reactorTransformChanged && hasJitterOffset) {
+        observedJitteredStableFrame = true;
+        lastJitteredX = reactorGroup.position.x;
+        lastJitteredY = reactorGroup.position.y;
+        break;
+      }
+    }
+    expect(observedJitteredStableFrame).toBe(true);
+
+    // Trigger resize during active jitter: must use storedBase, NOT jittered reactorGroup.position
+    updateGtaoScissor.mockClear();
+    projectGtao();
+    expect(updateGtaoScissor).toHaveBeenCalledTimes(1);
+    const [projectedCenter] = updateGtaoScissor.mock.calls[0];
+    expect(projectedCenter.x).toBeCloseTo(storedBase.x, 6);
+    expect(projectedCenter.y).toBeCloseTo(storedBase.y, 6);
+    expect(
+      Math.hypot(projectedCenter.x - lastJitteredX, projectedCenter.y - lastJitteredY)
+    ).toBeGreaterThan(1e-4);
+
+    particles.dispose();
+  });
+
+  it('FIX 2: invalidates shadows immediately on effective shadowQuality or dynamicPointLights changes independently of jitter and settingsStore base config', () => {
+    const group = new THREE.Group();
+    const tracker = createReactorBaseTransformTracker(group, {
+      shadowQuality: 'medium',
+      dynamicPointLights: 'standard',
+    });
+
+    // Stable initial frame: no redundant invalidation
+    const stable1 = tracker.step({
+      reactorGroup: group,
+      targetX3d: 0,
+      targetY3d: 0,
+      delta: 0.016,
+      jitterActive: false,
+      nextJitterX: 0,
+      nextJitterY: 0,
+      nowMs: 0,
+      shadowQuality: 'medium',
+      dynamicPointLights: 'standard',
+    });
+    expect(stable1.shadowInvalidationRequired).toBe(false);
+    expect(stable1.lightingConfigChanged).toBe(false);
+
+    // shadowQuality change without jitter -> immediate invalidation
+    const shadowChange = tracker.step({
+      reactorGroup: group,
+      targetX3d: 0,
+      targetY3d: 0,
+      delta: 0.016,
+      jitterActive: false,
+      nextJitterX: 0,
+      nextJitterY: 0,
+      nowMs: 16,
+      shadowQuality: 'high',
+      dynamicPointLights: 'standard',
+    });
+    expect(shadowChange.lightingConfigChanged).toBe(true);
+    expect(shadowChange.shadowInvalidationRequired).toBe(true);
+    expect(shadowChange.baseTransformChanged).toBe(false);
+
+    // Subsequent stable frame -> no repeated invalidation
+    const stable2 = tracker.step({
+      reactorGroup: group,
+      targetX3d: 0,
+      targetY3d: 0,
+      delta: 0.016,
+      jitterActive: false,
+      nextJitterX: 0,
+      nextJitterY: 0,
+      nowMs: 32,
+      shadowQuality: 'high',
+      dynamicPointLights: 'standard',
+    });
+    expect(stable2.lightingConfigChanged).toBe(false);
+    expect(stable2.shadowInvalidationRequired).toBe(false);
+
+    // dynamicPointLights change without jitter -> immediate invalidation
+    const lightsChange = tracker.step({
+      reactorGroup: group,
+      targetX3d: 0,
+      targetY3d: 0,
+      delta: 0.016,
+      jitterActive: false,
+      nextJitterX: 0,
+      nextJitterY: 0,
+      nowMs: 48,
+      shadowQuality: 'high',
+      dynamicPointLights: 'eco',
+    });
+    expect(lightsChange.lightingConfigChanged).toBe(true);
+    expect(lightsChange.shadowInvalidationRequired).toBe(true);
+
+    // Verify full createReactorStateDriver path tracks effective config (not settingsStore base)
+    ensureCanvas2dMock();
+    const scene = new THREE.Scene();
+    const reactorGroup = new THREE.Group();
+    scene.add(reactorGroup);
+    const materials = createReactorMaterials('arc-red');
+    const particles = createReactorParticles(scene, reactorGroup, materials);
+    const baseSettingsConfig = { ...GRAPHICS_PRESETS.Balanced, shadowQuality: 'medium', dynamicPointLights: 'standard' };
+    const effectiveConfig = { ...baseSettingsConfig };
+    const mockSettings = {
+      reactorPower: 1,
+      isAudioReactive: false,
+      reducedMotion: false,
+      activeTheme: 'arc-red',
+      graphicsConfig: baseSettingsConfig,
+    };
+    const driver = createReactorStateDriver({
+      scene,
+      camera: new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100),
+      renderer: makeMockRenderer(),
+      materials,
+      lighting: {
+        coreLight: new THREE.PointLight(),
+        innerChamberLight: new THREE.PointLight(),
+        rimLight: new THREE.PointLight(),
+        trenchLights: [],
+        trenchRectLights: [],
+        updateLighting: vi.fn(),
+      } as any,
+      particles,
+      postfx: {
+        bloomPass: { strength: 0.2, threshold: 0.5, radius: 0.4 },
+        composer: { render: vi.fn() },
+      } as any,
+      geometry: {
+        reactorGroup,
+        lightRunners: [],
+        internalTurbine: new THREE.Group(),
+        internalTurbineSecondary: new THREE.Group(),
+        plasmaFilaments: new THREE.Group(),
+      } as any,
+      getEffectiveConfig: () => effectiveConfig as any,
+      getEffectiveConfigRef: () => effectiveConfig as any,
+      externalTelemetryOwned: true,
+      getReactorState: () => 'idle',
+      getVoiceState: () => 'idle',
+      getIntensity: () => 1,
+      getCoreCenter: () => ({ x: 0.5, y: 0.5 }),
+      getCoreScale: () => 1,
+      getSettingsStore: () => mockSettings,
+      getSystemStore: () => ({ cpuUsage: 0, ramUsage: 0, gpuUsage: 0 }),
+      getUIStore: () => ({ reactorState: 'idle', updateProfilerStats: vi.fn() }),
+      getAudioTargets: () => ({ bassTarget: 0, midTarget: 0, trebleTarget: 0, currentAudioTarget: 0 }),
+    });
+
+    // Unchanged effective config produces no shadow invalidation
+    expect(driver.updateScene(0.016).shadowInvalidationRequired).toBe(false);
+    // Adaptive/effective override mutates dynamicPointLights while settingsStore base stays untouched
+    effectiveConfig.dynamicPointLights = 'eco';
+    expect(driver.updateScene(0.016).shadowInvalidationRequired).toBe(true);
+    expect(driver.updateScene(0.016).shadowInvalidationRequired).toBe(false);
+    // Adaptive/effective override mutates shadowQuality while settingsStore base stays untouched
+    effectiveConfig.shadowQuality = 'low';
+    expect(driver.updateScene(0.016).shadowInvalidationRequired).toBe(true);
+    expect(driver.updateScene(0.016).shadowInvalidationRequired).toBe(false);
+
+    particles.dispose();
   });
 });
 
@@ -566,6 +835,53 @@ describe('ARC-106: GTAO Excluded-Object Cache', () => {
     controller.dispose();
     expect(pass.overrideVisibility).toBe(origOverride);
     expect(pass.restoreVisibility).toBe(origRestore);
+  });
+
+  it('FIX 3: detects excluded object reparented into a different THREE.Scene, keeps it visible, and rebuilds cache', () => {
+    const sceneA = new THREE.Scene();
+    const sceneB = new THREE.Scene();
+    const holderA = new THREE.Group();
+    const excludedMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    excludedMesh.userData.excludeFromGtao = true;
+    excludedMesh.visible = true;
+    holderA.add(excludedMesh);
+    sceneA.add(holderA);
+
+    const traverseSpyA = vi.spyOn(sceneA, 'traverse');
+    const passA = makeGtaoPassMock(sceneA, vi.fn(), vi.fn());
+    const ctrlA = attachGtaoScissorController(passA);
+
+    // Initial call populates cache for sceneA and hides excludedMesh
+    passA.overrideVisibility();
+    expect(excludedMesh.visible).toBe(false);
+    passA.restoreVisibility();
+    expect(excludedMesh.visible).toBe(true);
+    expect(traverseSpyA).toHaveBeenCalledTimes(1);
+
+    // Reparent excludedMesh (nested inside a group too) into a different sceneB
+    const holderB = new THREE.Group();
+    sceneB.add(holderB);
+    holderB.add(excludedMesh);
+
+    // Next overrideVisibility on sceneA must NOT hide excludedMesh and must mark cache dirty
+    passA.overrideVisibility();
+    expect(excludedMesh.visible).toBe(true);
+    passA.restoreVisibility();
+    expect(excludedMesh.visible).toBe(true);
+    expect(traverseSpyA).toHaveBeenCalledTimes(1);
+
+    // Subsequent overrideVisibility rebuilds cache for sceneA without excludedMesh
+    passA.overrideVisibility();
+    expect(traverseSpyA).toHaveBeenCalledTimes(2);
+    expect(excludedMesh.visible).toBe(true);
+    passA.restoreVisibility();
+
+    // Further calls reuse the rebuilt cache (no per-frame traverse)
+    passA.overrideVisibility();
+    passA.restoreVisibility();
+    expect(traverseSpyA).toHaveBeenCalledTimes(2);
+
+    ctrlA.dispose();
   });
 });
 
