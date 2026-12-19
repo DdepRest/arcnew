@@ -21,6 +21,12 @@ import type {
   BenchmarkRunOptions,
   BenchmarkStatusSnapshot,
 } from './reactor-benchmark.types';
+import type {
+  ReactorFrozenEnergyState,
+  ReactorLightingDiagOverride,
+  ReactorLightingGroupSnapshot,
+  ReactorRgbColor,
+} from './reactor-lighting-diag-override';
 
 export type { Stage1DiagnosticMode };
 export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'materials';
@@ -70,6 +76,14 @@ export interface ReactorValidationCapturePort {
   getMemoryTargetInfo?: () => ReactorPostFxMemoryInfo;
   getEffectiveDpr?: () => number;
   getDiagnosticFrameSampleSubscriberCount?: () => number;
+  setTransientLightingOverride?: (override: ReactorLightingDiagOverride | null) => void;
+  getTransientLightingOverride?: () => ReactorLightingDiagOverride | null;
+  setDiagnosticFrozenEnergyState?: (state: ReactorFrozenEnergyState | null) => void;
+  getDiagnosticFrozenEnergyState?: () => ReactorFrozenEnergyState | null;
+  getLightingGroupSnapshot?: () => ReactorLightingGroupSnapshot | null;
+  restoreLightingGroupSnapshot?: (snapshot: ReactorLightingGroupSnapshot) => void;
+  captureCurrentLightColor?: () => ReactorRgbColor | null;
+  getPrefersReducedMotion?: () => boolean;
 }
 
 export interface Stage1ManualOverrideSnapshot {

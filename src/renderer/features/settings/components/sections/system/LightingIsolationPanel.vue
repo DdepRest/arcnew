@@ -1,0 +1,240 @@
+<template>
+  <div
+    data-testid="lighting-isolation-panel"
+    class="flex flex-col gap-3 rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-3.5"
+  >
+    <div class="flex flex-col gap-1 min-w-0">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="text-xs font-mono font-bold tracking-wider text-[var(--arc-text-primary)]">
+          ИЗОЛЯЦИЯ ОСВЕЩЕНИЯ РЕАКТОРА (ARC-107, L1–L10)
+        </span>
+        <span
+          v-if="lastReport"
+          class="px-2 py-0.5 rounded-[6px] text-xs font-mono font-semibold border border-[var(--arc-hairline)] bg-[var(--arc-block)]"
+          :class="outcomeClass(lastReport.outcomeStatus)"
+        >
+          {{ lastReport.outcomeStatus }}
+        </span>
+        <span
+          v-if="lastReport"
+          class="px-2 py-0.5 rounded-[6px] text-xs font-mono border border-[var(--arc-hairline)] bg-[var(--arc-block)]"
+          :class="lastReport.restorationStatus === 'PASS' ? 'text-[var(--status-ok)]' : 'text-[var(--status-err)]'"
+        >
+          ВОЗВРАТ: {{ lastReport.restorationStatus }}
+        </span>
+      </div>
+      <span class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
+        {{
+          runState === 'running'
+            ? (progressState.phaseLabel || 'Выполняется изоляция групп света...')
+            : 'Независимый парный замер 8 динамических групп света (L1–L8), радиометрических контролей студии (L9–L10) и условного L_ALL_PERIPH с фиксацией Ultra, энергии и цвета.'
+        }}
+      </span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        data-testid="run-lighting-isolation-btn"
+        :disabled="isRunDisabled"
+        @click="handleRunClick"
+        class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[rgba(var(--accent-rgb),0.55)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {{ runState === 'running' ? `Изоляция света: ${progressState.progressPercent}%` : 'Изолировать освещение (L1–L10)' }}
+      </button>
+
+      <button
+        v-if="runState === 'running'"
+        type="button"
+        data-testid="cancel-lighting-isolation-btn"
+        @click="cancelLightingIsolationDiag()"
+        class="px-3 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--status-warn)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+      >
+        Остановить замер света
+      </button>
+
+      <template v-if="lastReport && runState !== 'running'">
+        <button
+          type="button"
+          data-testid="export-lighting-json-btn"
+          @click="exportLightingReportJson()"
+          class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+        >
+          Скачать JSON (ARC-107)
+        </button>
+
+        <button
+          type="button"
+          data-testid="copy-lighting-md-btn"
+          @click="handleCopyMd"
+          class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+        >
+          Копировать Markdown
+        </button>
+      </template>
+    </div>
+
+    <div v-if="runState === 'running'" class="flex flex-col gap-1.5">
+      <div class="flex items-center justify-between gap-2 text-xs font-mono text-[var(--arc-text-secondary)] flex-wrap">
+        <span>
+          {{ progressState.stageLabel ? `${progressState.stageLabel} · ` : '' }}{{ progressState.currentStepId || '...' }} · {{ progressState.phaseLabel }}
+        </span>
+        <span class="tabular-nums shrink-0">
+          {{ progressState.totalStepsPlanned > 0 ? `${Math.min(progressState.currentStepIndex, progressState.totalStepsPlanned)}/${progressState.totalStepsPlanned} · ` : '' }}{{ progressState.progressPercent }}%
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Прогресс изоляции освещения"
+        :aria-valuenow="progressState.progressPercent"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        class="w-full h-2 rounded-full bg-[var(--arc-block)] border border-[var(--arc-hairline)] overflow-hidden"
+      >
+        <div class="h-full bg-[var(--accent)] transition-all duration-200" :style="{ width: `${progressState.progressPercent}%` }" />
+      </div>
+      <div class="flex items-center justify-between gap-2 text-xs font-mono tabular-nums text-[var(--arc-text-muted)]">
+        <span>Прошло: {{ formatDiagDuration(progressState.elapsedMs) }}</span>
+        <span>
+          {{
+            progressState.estimatedRemainingMs !== null && progressState.estimatedRemainingMs !== undefined
+              ? `Осталось: ~${formatDiagDuration(progressState.estimatedRemainingMs)}`
+              : 'Осталось: расчёт...'
+          }}
+        </span>
+      </div>
+    </div>
+
+    <div v-if="lastActionError" class="rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3 py-2 text-xs font-mono text-[var(--status-err)]">
+      {{ lastActionError }}
+    </div>
+    <div v-else-if="lastActionMessage" class="rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3 py-2 text-xs font-mono text-[var(--status-ok)]">
+      {{ lastActionMessage }}
+    </div>
+
+    <template v-if="lastReport">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs font-mono">
+        <div class="rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] p-2.5 flex flex-col gap-0.5">
+          <span class="text-[var(--arc-text-muted)]">Инвентарь света</span>
+          <span class="text-[var(--arc-text-primary)]">
+            {{ lastReport.inventorySummary ? `${lastReport.inventorySummary.totalLightsExpected} (${lastReport.inventorySummary.studioLightCount}+${lastReport.inventorySummary.dynamicLightCount})` : '—' }}
+          </span>
+          <span class="text-[var(--arc-text-secondary)]">
+            L_ALL_PERIPH: {{ lastReport.coupledControlTriggered ? 'выполнен' : 'не требовался' }}
+          </span>
+        </div>
+        <div class="rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] p-2.5 flex flex-col gap-0.5">
+          <span class="text-[var(--arc-text-muted)]">Подтверждено (L1–L8)</span>
+          <span class="text-[var(--arc-text-primary)]">
+            {{ lastReport.rankedConfirmedLightingGroups.length }} групп
+          </span>
+          <span class="text-[var(--arc-text-secondary)]">
+            Stage 2: {{ lastReport.confirmatoryCandidates.join(', ') || 'нет' }}
+          </span>
+        </div>
+        <div class="rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] p-2.5 flex flex-col gap-0.5">
+          <span class="text-[var(--arc-text-muted)]">Контроль студии (L9–L10)</span>
+          <span class="text-[var(--arc-text-primary)]">
+            {{ lastReport.radiometricControlResults.length }} замера (вне рейтинга)
+          </span>
+          <span class="text-[var(--arc-text-secondary)]">
+            Timer: {{ lastReport.environment.gpuTimerSupported ? 'available' : 'unavailable' }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="lastReport.rankedConfirmedLightingGroups.length > 0" class="flex flex-col gap-1.5">
+        <div
+          v-for="item in lastReport.rankedConfirmedLightingGroups"
+          :key="item.lightingVariantId"
+          class="rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono flex-wrap"
+        >
+          <span class="font-semibold text-[var(--arc-text-primary)]">
+            #{{ item.rank }} · {{ item.lightingVariantId }} · {{ item.targetGroupId }} ({{ item.lightCount }})
+          </span>
+          <span class="text-[var(--status-ok)] tabular-nums">
+            −{{ formatNum(item.averagedConfirmedDeltaMs) }} ms avg (screen {{ formatNum(item.screeningDeltaMedianMs) }} / confirm {{ formatNum(item.confirmatoryDeltaMedianMs) }})
+          </span>
+        </div>
+      </div>
+
+      <details
+        v-if="lastReport.screeningResults.length > 0"
+        class="group rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden"
+      >
+        <summary class="flex items-center justify-between px-3.5 py-2 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none">
+          <span>Таблица скрининга L1–L8 ({{ lastReport.screeningResults.length }})</span>
+          <span class="transition-transform duration-200 group-open:rotate-180">▼</span>
+        </summary>
+        <div class="p-2.5 border-t border-[var(--arc-divider)] overflow-x-auto bg-[var(--arc-plane)]">
+          <table class="w-full text-left border-collapse text-xs font-mono tabular-nums">
+            <thead>
+              <tr class="border-b border-[var(--arc-divider)] text-[var(--arc-text-muted)]">
+                <th class="py-1.5 px-2.5">Группа</th>
+                <th class="py-1.5 px-2.5">Статус</th>
+                <th class="py-1.5 px-2.5">Base P50</th>
+                <th class="py-1.5 px-2.5">Var P50</th>
+                <th class="py-1.5 px-2.5">Δ ms / %</th>
+                <th class="py-1.5 px-2.5">Порог</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in lastReport.screeningResults" :key="row.lightingVariantId" class="border-b border-[var(--arc-divider)] last:border-b-0">
+                <td class="py-1.5 px-2.5 text-[var(--arc-text-primary)]">{{ row.lightingVariantId }} · {{ row.label }}</td>
+                <td class="py-1.5 px-2.5" :class="row.significantCandidate ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-secondary)]'">
+                  {{ row.status }}{{ row.skipReason ? ` (${row.skipReason})` : '' }}
+                </td>
+                <td class="py-1.5 px-2.5 text-[var(--arc-text-secondary)]">{{ formatNum(row.pairedBaselineP50Ms) }}</td>
+                <td class="py-1.5 px-2.5 text-[var(--arc-text-secondary)]">{{ formatNum(row.variantP50Ms) }}</td>
+                <td class="py-1.5 px-2.5 text-[var(--arc-text-primary)]">{{ formatNum(row.deltaMedianMs) }} ms ({{ formatNum(row.deltaPercent) }}%)</td>
+                <td class="py-1.5 px-2.5 text-[var(--arc-text-secondary)]">{{ formatNum(row.significanceThresholdMs) }} ms</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
+import { useLightingIsolationDiag } from '../../../composables/useLightingIsolationDiag';
+import type { LightingReportOutcomeStatus } from '../../../logic/lighting-isolation.types';
+import { formatDiagDuration } from '../../../logic/mali-isolation-progress';
+
+const {
+  runState,
+  progressState,
+  lastReport,
+  lastActionMessage,
+  lastActionError,
+  runLightingIsolationDiag,
+  cancelLightingIsolationDiag,
+  exportLightingReportJson,
+  copyLightingReportMarkdown,
+} = useLightingIsolationDiag();
+
+const isRunDisabled = computed(
+  () => runState.value === 'running' || activeDiagnosticLockOwner.value !== null
+);
+
+function outcomeClass(outcome: LightingReportOutcomeStatus): string {
+  if (outcome === 'completed_with_confirmed_lighting_bottleneck') return 'text-[var(--status-ok)]';
+  if (outcome === 'no_significant_lighting_bottleneck_confirmed' || outcome === 'cancelled') return 'text-[var(--status-warn)]';
+  return 'text-[var(--status-err)]';
+}
+
+function formatNum(v: number | null): string {
+  return v !== null && Number.isFinite(v) ? v.toFixed(2) : '—';
+}
+
+function handleRunClick(): void {
+  void runLightingIsolationDiag();
+}
+
+function handleCopyMd(): void {
+  void copyLightingReportMarkdown();
+}
+</script>

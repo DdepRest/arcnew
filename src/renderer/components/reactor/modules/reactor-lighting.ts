@@ -2,6 +2,17 @@ import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
+import {
+  captureLightingGroupSnapshot,
+  cloneLightingDiagOverride,
+  computeStudioIntensitiesForMode,
+  isLightingGroupEnabled,
+  restoreLightingGroupSnapshotToLights,
+  type CachedStudioIntensities,
+  type ReactorLightingDiagOverride,
+  type ReactorLightingGroupSnapshot,
+  type ReactorLightingSceneRefs,
+} from './reactor-lighting-diag-override';
 
 let rectAreaLtcInitialized = false;
 
@@ -48,36 +59,25 @@ export interface ReactorLighting {
   getShadowTelemetry?: () => ShadowMapTelemetry;
   resetShadowTelemetry?: () => void;
   getActiveLightCounts?: (targetScene?: THREE.Scene) => ActiveLightCounts;
+  setDiagnosticLightingOverride?: (override: ReactorLightingDiagOverride | null) => void;
+  getDiagnosticLightingOverride?: () => ReactorLightingDiagOverride | null;
+  getLightingGroupSnapshot?: (
+    sceneRefs?: ReactorLightingSceneRefs | null,
+    targetScene?: THREE.Scene
+  ) => ReactorLightingGroupSnapshot;
+  restoreLightingGroupSnapshot?: (
+    snapshot: ReactorLightingGroupSnapshot,
+    sceneRefs?: ReactorLightingSceneRefs | null
+  ) => void;
   dispose: () => void;
 }
 
 export const STUDIO_LIGHT_PRESETS = {
-  hemi: {
-    skyColor: 0xcbd3e0,
-    groundColor: 0x0e1118,
-    intensity: { eco: 0.22, standard: 0.25, shadowed: 0.27 },
-  },
-  key: {
-    color: 0xf2f0ed,
-    position: [-11.5, 13.5, 16.5] as const,
-    intensity: { eco: 1.54, standard: 1.74, shadowed: 1.88 },
-  },
-  fill: {
-    color: 0xd2d8e2,
-    position: [13.0, -10.5, 14.5] as const,
-    intensity: { eco: 0.46, standard: 0.54, contact: 0.52, shadowed: 0.58 },
-  },
-  topSpot: {
-    color: 0xe8edf5,
-    position: [1.4, 16.5, 10.8] as const,
-    intensity: { eco: 0.46, standard: 0.58, shadowed: 0.66 },
-  },
-  neutralRim: {
-    color: 0xdbe3f0,
-    position: [11.0, 9.5, -13.5] as const,
-    target: [0, 0, 0] as const,
-    intensity: { eco: 0.66, standard: 0.84, shadowed: 0.94 },
-  },
+  hemi: { skyColor: 0xcbd3e0, groundColor: 0x0e1118, intensity: { eco: 0.22, standard: 0.25, shadowed: 0.27 } },
+  key: { color: 0xf2f0ed, position: [-11.5, 13.5, 16.5] as const, intensity: { eco: 1.54, standard: 1.74, shadowed: 1.88 } },
+  fill: { color: 0xd2d8e2, position: [13.0, -10.5, 14.5] as const, intensity: { eco: 0.46, standard: 0.54, contact: 0.52, shadowed: 0.58 } },
+  topSpot: { color: 0xe8edf5, position: [1.4, 16.5, 10.8] as const, intensity: { eco: 0.46, standard: 0.58, shadowed: 0.66 } },
+  neutralRim: { color: 0xdbe3f0, position: [11.0, 9.5, -13.5] as const, target: [0, 0, 0] as const, intensity: { eco: 0.66, standard: 0.84, shadowed: 0.94 } },
 } as const;
 
 export function createReactorLighting(
@@ -167,6 +167,22 @@ export function createReactorLighting(
 
   let currentShadowMapSize = 0;
   let lastShadowQuality: string | null = null;
+  let diagnosticLightingOverride: ReactorLightingDiagOverride | null = null;
+  let lastProfileShowRectArea = false;
+  const lastProfileStudioIntensities: CachedStudioIntensities = {
+    hemi: STUDIO_LIGHT_PRESETS.hemi.intensity.standard,
+    key: STUDIO_LIGHT_PRESETS.key.intensity.standard,
+    fill: STUDIO_LIGHT_PRESETS.fill.intensity.standard,
+    topSpot: STUDIO_LIGHT_PRESETS.topSpot.intensity.standard,
+    neutralRim: STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard,
+  };
+  const studioEcoIntensities: CachedStudioIntensities = {
+    hemi: STUDIO_LIGHT_PRESETS.hemi.intensity.eco,
+    key: STUDIO_LIGHT_PRESETS.key.intensity.eco,
+    fill: STUDIO_LIGHT_PRESETS.fill.intensity.eco,
+    topSpot: STUDIO_LIGHT_PRESETS.topSpot.intensity.eco,
+    neutralRim: STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco,
+  };
   // ARC-098: All shadow casters in SHADOW_CASTER_NAMES are static meshes; manual shadow caching avoids redundant per-frame PCF shadow passes.
   let manualShadowCachingEnabled = true;
   let shadowInvalidationRequests = 0;
@@ -193,22 +209,12 @@ export function createReactorLighting(
       if (!(obj instanceof THREE.Mesh)) return;
       const original = obj.onAfterShadow;
       obj.onAfterShadow = function chainedOnAfterShadow(
-        renderer: THREE.WebGLRenderer,
-        renderScene: THREE.Scene,
-        camera: THREE.Camera,
-        shadowCamera: THREE.Camera,
-        geometry: THREE.BufferGeometry,
-        depthMaterial: THREE.Material,
-        group: THREE.Group
+        renderer: THREE.WebGLRenderer, renderScene: THREE.Scene, camera: THREE.Camera,
+        shadowCamera: THREE.Camera, geometry: THREE.BufferGeometry, depthMaterial: THREE.Material, group: THREE.Group
       ) {
         const frameId = getFrameId();
-        if (frameId !== lastShadowRenderFrameId) {
-          lastShadowRenderFrameId = frameId;
-          shadowMapActualRenders += 1;
-        }
-        if (typeof original === 'function') {
-          original.call(this, renderer, renderScene, camera, shadowCamera, geometry, depthMaterial, group);
-        }
+        if (frameId !== lastShadowRenderFrameId) { lastShadowRenderFrameId = frameId; shadowMapActualRenders += 1; }
+        if (typeof original === 'function') original.call(this, renderer, renderScene, camera, shadowCamera, geometry, depthMaterial, group);
       };
       hookedCasters.push({ obj, original });
     });
@@ -226,49 +232,27 @@ export function createReactorLighting(
     manualShadowCachingEnabled = Boolean(enabled);
     if (renderer?.shadowMap && renderer.shadowMap.enabled && keyLight.castShadow) {
       renderer.shadowMap.autoUpdate = !manualShadowCachingEnabled;
-      if (manualShadowCachingEnabled) {
-        renderer.shadowMap.needsUpdate = true;
-        shadowInvalidationRequests += 1;
-      }
+      if (manualShadowCachingEnabled) { renderer.shadowMap.needsUpdate = true; shadowInvalidationRequests += 1; }
     }
   };
 
   const recordShadowEligibleFrame = (renderer: THREE.WebGLRenderer) => {
-    if (
-      renderer?.shadowMap &&
-      renderer.shadowMap.enabled &&
-      keyLight.castShadow &&
-      (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate)
-    ) {
+    if (renderer?.shadowMap && renderer.shadowMap.enabled && keyLight.castShadow && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate)) {
       shadowRenderEligibleFrames += 1;
     }
   };
 
   const getShadowTelemetry = (): ShadowMapTelemetry => ({
-    manualShadowCachingEnabled,
-    shadowInvalidationRequests,
-    shadowMapActualRenders,
-    shadowRenderEligibleFrames,
-    hookedShadowCasters: hookedCasters.length,
-    currentShadowMapSize,
+    manualShadowCachingEnabled, shadowInvalidationRequests, shadowMapActualRenders,
+    shadowRenderEligibleFrames, hookedShadowCasters: hookedCasters.length, currentShadowMapSize,
   });
 
   const resetShadowTelemetry = () => {
-    shadowInvalidationRequests = 0;
-    shadowMapActualRenders = 0;
-    shadowRenderEligibleFrames = 0;
-    lastShadowRenderFrameId = -1;
+    shadowInvalidationRequests = 0; shadowMapActualRenders = 0; shadowRenderEligibleFrames = 0; lastShadowRenderFrameId = -1;
   };
 
   const getActiveLightCounts = (targetScene: THREE.Scene = scene): ActiveLightCounts => {
-    const counts: ActiveLightCounts = {
-      hemisphere: 0,
-      directional: 0,
-      point: 0,
-      rectArea: 0,
-      totalVisible: 0,
-      totalInScene: 0,
-    };
+    const counts: ActiveLightCounts = { hemisphere: 0, directional: 0, point: 0, rectArea: 0, totalVisible: 0, totalInScene: 0 };
     targetScene.traverse((obj) => {
       if (!(obj instanceof THREE.Light)) return;
       counts.totalInScene += 1;
@@ -328,17 +312,42 @@ export function createReactorLighting(
     }
     lastShadowQuality = quality;
 
-    hemiLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.hemi.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed : STUDIO_LIGHT_PRESETS.hemi.intensity.standard;
-    keyLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.key.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.key.intensity.shadowed : STUDIO_LIGHT_PRESETS.key.intensity.standard;
-    fillLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.fill.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.fill.intensity.shadowed : config.shadowQuality === 'contact' ? STUDIO_LIGHT_PRESETS.fill.intensity.contact : STUDIO_LIGHT_PRESETS.fill.intensity.standard;
+    lastProfileStudioIntensities.hemi = isEco ? STUDIO_LIGHT_PRESETS.hemi.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed : STUDIO_LIGHT_PRESETS.hemi.intensity.standard;
+    lastProfileStudioIntensities.key = isEco ? STUDIO_LIGHT_PRESETS.key.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.key.intensity.shadowed : STUDIO_LIGHT_PRESETS.key.intensity.standard;
+    lastProfileStudioIntensities.fill = isEco ? STUDIO_LIGHT_PRESETS.fill.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.fill.intensity.shadowed : config.shadowQuality === 'contact' ? STUDIO_LIGHT_PRESETS.fill.intensity.contact : STUDIO_LIGHT_PRESETS.fill.intensity.standard;
+    lastProfileStudioIntensities.topSpot = isEco ? STUDIO_LIGHT_PRESETS.topSpot.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed : STUDIO_LIGHT_PRESETS.topSpot.intensity.standard;
+    lastProfileStudioIntensities.neutralRim = isEco ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed : STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard;
     topSpot.visible = true;
-    topSpot.intensity = isEco ? STUDIO_LIGHT_PRESETS.topSpot.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed : STUDIO_LIGHT_PRESETS.topSpot.intensity.standard;
     neutralRimLight.visible = true;
-    neutralRimLight.intensity = isEco ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco : isShadowed ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed : STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard;
-
-    const showRectArea = config.dynamicPointLights === 'full' && !caps?.isSoftwareGl;
-    for (const rl of trenchRectLights) rl.visible = showRectArea;
+    lastProfileShowRectArea = config.dynamicPointLights === 'full' && !caps?.isSoftwareGl;
+    applyDiagnosticLightingOverrideNow();
   };
+
+  const applyDiagnosticLightingOverrideNow = () => {
+    const nextStudio = computeStudioIntensitiesForMode(diagnosticLightingOverride?.studioIntensityMode, lastProfileStudioIntensities, studioEcoIntensities);
+    hemiLight.intensity = nextStudio.hemi;
+    keyLight.intensity = nextStudio.key;
+    fillLight.intensity = nextStudio.fill;
+    topSpot.intensity = nextStudio.topSpot;
+    neutralRimLight.intensity = nextStudio.neutralRim;
+    const rectVisible = lastProfileShowRectArea && isLightingGroupEnabled(diagnosticLightingOverride, 'trenchRectLights');
+    for (const rl of trenchRectLights) {
+      rl.visible = rectVisible;
+      if (!rectVisible) rl.intensity = 0;
+    }
+  };
+
+  const setDiagnosticLightingOverride = (override: ReactorLightingDiagOverride | null) => {
+    diagnosticLightingOverride = cloneLightingDiagOverride(override);
+    applyDiagnosticLightingOverrideNow();
+  };
+  const getDiagnosticLightingOverride = () => cloneLightingDiagOverride(diagnosticLightingOverride);
+  const studioRef = { hemiLight, keyLight, fillLight, topSpot, neutralRimLight };
+  const dynamicRef = { coreLight, innerChamberLight, rimLight, trenchLights, trenchRectLights };
+  const getLightingGroupSnapshot = (sceneRefs?: ReactorLightingSceneRefs | null, targetScene: THREE.Scene = scene) =>
+    captureLightingGroupSnapshot(studioRef, dynamicRef, sceneRefs, getActiveLightCounts(targetScene));
+  const restoreLightingGroupSnapshot = (snapshot: ReactorLightingGroupSnapshot, sceneRefs?: ReactorLightingSceneRefs | null) =>
+    restoreLightingGroupSnapshotToLights(studioRef, dynamicRef, sceneRefs, snapshot);
 
   const dispose = () => {
     restoreShadowCasterHooks();
@@ -357,6 +366,7 @@ export function createReactorLighting(
     isManualShadowCachingEnabled: () => manualShadowCachingEnabled,
     getCurrentShadowMapSize: () => currentShadowMapSize,
     attachShadowCasterHooks, recordShadowEligibleFrame, getShadowTelemetry, resetShadowTelemetry,
-    getActiveLightCounts, dispose,
+    getActiveLightCounts, setDiagnosticLightingOverride, getDiagnosticLightingOverride,
+    getLightingGroupSnapshot, restoreLightingGroupSnapshot, dispose,
   };
 }

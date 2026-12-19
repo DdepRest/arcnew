@@ -6,6 +6,7 @@ import type {
   Stage1ManualOverrideSnapshot,
 } from '../../../components/reactor/modules/reactor-diagnostics-types';
 import type { GpuTimingMode } from '../../../components/reactor/modules/reactor-runtime-profiler';
+import type { ReactorLightingGroupSnapshot } from '../../../components/reactor/modules/reactor-lighting-diag-override';
 import type { DiagnosticLockOwner } from './diagnostic-execution-lock';
 import type { DiagnosticStageMode } from '../composables/useRenderBottleneckDiag';
 import type {
@@ -111,6 +112,7 @@ export interface TransactionalRestorationContext {
   clearReleaseEcoOverride: () => void;
   lockOwner?: DiagnosticLockOwner;
   gpuTimingModeToRestore?: GpuTimingMode | null;
+  preRunLightingSnapshot?: ReactorLightingGroupSnapshot | null;
   warnings: string[];
 }
 

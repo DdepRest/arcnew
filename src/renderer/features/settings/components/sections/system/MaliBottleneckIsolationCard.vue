@@ -80,9 +80,13 @@
     </div>
 
     <div v-if="runState === 'running'" class="flex flex-col gap-1.5">
-      <div class="flex items-center justify-between text-xs font-mono text-[var(--arc-text-secondary)]">
-        <span>{{ progressState.currentStepId || '...' }} · {{ progressState.phaseLabel }}</span>
-        <span>{{ progressState.progressPercent }}%</span>
+      <div class="flex items-center justify-between gap-2 text-xs font-mono text-[var(--arc-text-secondary)] flex-wrap">
+        <span>
+          {{ progressState.stageLabel ? `${progressState.stageLabel} · ` : '' }}{{ progressState.currentStepId || '...' }} · {{ progressState.phaseLabel }}
+        </span>
+        <span class="tabular-nums shrink-0">
+          {{ progressState.totalStepsPlanned > 0 ? `${Math.min(progressState.currentStepIndex, progressState.totalStepsPlanned)}/${progressState.totalStepsPlanned} · ` : '' }}{{ progressState.progressPercent }}%
+        </span>
       </div>
       <div
         role="progressbar"
@@ -93,6 +97,16 @@
         class="w-full h-2 rounded-full bg-[var(--arc-plane)] border border-[var(--arc-hairline)] overflow-hidden"
       >
         <div class="h-full bg-[var(--accent)] transition-all duration-200" :style="{ width: `${progressState.progressPercent}%` }" />
+      </div>
+      <div class="flex items-center justify-between gap-2 text-xs font-mono tabular-nums text-[var(--arc-text-muted)]">
+        <span>Прошло: {{ formatDiagDuration(progressState.elapsedMs) }}</span>
+        <span>
+          {{
+            progressState.estimatedRemainingMs !== null && progressState.estimatedRemainingMs !== undefined
+              ? `Осталось: ~${formatDiagDuration(progressState.estimatedRemainingMs)}`
+              : 'Осталось: расчёт...'
+          }}
+        </span>
       </div>
     </div>
 
@@ -205,6 +219,8 @@
         </div>
       </details>
     </template>
+
+    <LightingIsolationPanel />
   </div>
 </template>
 
@@ -213,6 +229,8 @@ import { computed } from 'vue';
 import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
 import { useMaliBottleneckIsolation } from '../../../composables/useMaliBottleneckIsolation';
 import type { MaliReportOutcomeStatus } from '../../../logic/mali-isolation.types';
+import { formatDiagDuration } from '../../../logic/mali-isolation-progress';
+import LightingIsolationPanel from './LightingIsolationPanel.vue';
 
 const {
   runState,

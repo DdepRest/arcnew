@@ -332,6 +332,9 @@ export interface MaliIsolationProgressState {
   totalStepsPlanned: number;
   progressPercent: number;
   elapsedMs: number;
+  stageNumber?: 1 | 2 | null;
+  stageLabel?: string;
+  estimatedRemainingMs?: number | null;
 }
 
 export interface MaliIsolationReport {

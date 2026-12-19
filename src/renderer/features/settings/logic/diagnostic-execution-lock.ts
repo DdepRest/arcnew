@@ -5,7 +5,8 @@ export type DiagnosticLockOwner =
   | 'preset-benchmark'
   | 'bottleneck-sweep'
   | 'unified-gpu-diag'
-  | 'mali-isolation-diag';
+  | 'mali-isolation-diag'
+  | 'lighting-isolation-diag';
 
 let currentLockOwner: DiagnosticLockOwner | null = null;
 const lockOwnerRef = ref<DiagnosticLockOwner | null>(null);
@@ -57,6 +58,10 @@ export function getDiagnosticLockOwner(): DiagnosticLockOwner | null {
 export function isTransientGraphicsLockOwner(
   owner: DiagnosticLockOwner | null = getDiagnosticLockOwner()
 ): boolean {
-  return owner === 'unified-gpu-diag' || owner === 'mali-isolation-diag';
+  return (
+    owner === 'unified-gpu-diag' ||
+    owner === 'mali-isolation-diag' ||
+    owner === 'lighting-isolation-diag'
+  );
 }
 

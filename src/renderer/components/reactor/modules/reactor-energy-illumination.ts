@@ -15,6 +15,7 @@ import {
   type VolumetricRaysUpdateParams,
 } from './reactor-volumetric-rays';
 import type { CorePlasmaDynamicEnergyInput } from './reactor-core-plasma';
+import { CORE_SPILL_WARM_TINT_FACTOR, CORE_SPILL_WARM_TINT_HEX, isLightingGroupEnabled, type ReactorRgbColor } from './reactor-lighting-diag-override';
 
 export interface RawAudioTargets {
   bassTarget: number;
@@ -59,6 +60,8 @@ export interface EnergyIlluminationFrameInput {
   ramPulseMult: number;
   reducedMotion: boolean;
   enablePerimeterLightOverride?: boolean;
+  freezeReservoir?: boolean;
+  lightColorOverride?: ReactorRgbColor;
 }
 
 export interface ReactorEnergyIlluminationController {
@@ -146,8 +149,9 @@ export function createReactorEnergyIlluminationController(params: {
     coreEnergyReservoir: 0.0,
   };
 
-  const warmSpillTint = new THREE.Color(0xff6020);
+  const warmSpillTint = new THREE.Color(CORE_SPILL_WARM_TINT_HEX);
   const spillColorWork = new THREE.Color();
+  const frozenLightColorWork = new THREE.Color();
   let lastSpillR = Number.NaN;
   let lastSpillG = Number.NaN;
   let lastSpillB = Number.NaN;
@@ -213,17 +217,16 @@ export function createReactorEnergyIlluminationController(params: {
     } = input;
 
     const { smoothTotal, smoothBass, smoothMid, smoothTreble } = envelope;
-    const activeColor = materials.currentColor;
+    const colorOv = input.lightColorOverride;
+    const activeColor = colorOv ? frozenLightColorWork.setRGB(colorOv.r, colorOv.g, colorOv.b) : materials.currentColor;
+    const diagOv = lighting.getDiagnosticLightingOverride?.() ?? null;
 
     // 1. Core Energy Reservoir (voice envelope + absorbed magnetic particles)
     const absorbedClamped = Math.max(0, Math.min(1, absorbedEnergy));
-    const reservoirTarget = isGlowActive
-      ? Math.min(1.0, smoothTotal * 0.55 + smoothBass * 0.25 + absorbedClamped * 0.45 + manualPulseValue * 0.35)
-      : 0.0;
+    const reservoirTarget = isGlowActive ? Math.min(1.0, smoothTotal * 0.55 + smoothBass * 0.25 + absorbedClamped * 0.45 + manualPulseValue * 0.35) : 0.0;
     const prevRes = envelope.coreEnergyReservoir || 0.0;
-    const resRate = reservoirTarget > prevRes ? RESERVOIR_CHARGE_RATE : RESERVOIR_DECAY_RATE;
-    const reservoir = exponentialSmooth(prevRes, reservoirTarget, resRate, dt) || 0.0;
-    envelope.coreEnergyReservoir = reservoir;
+    const reservoir = input.freezeReservoir ? prevRes : (exponentialSmooth(prevRes, reservoirTarget, reservoirTarget > prevRes ? RESERVOIR_CHARGE_RATE : RESERVOIR_DECAY_RATE, dt) || 0.0);
+    if (!input.freezeReservoir) envelope.coreEnergyReservoir = reservoir;
 
     // 2. Central Plasma Dynamic Shader Uniforms (Level A > Level B hierarchy)
     const isCinePlasma =
@@ -258,11 +261,11 @@ export function createReactorEnergyIlluminationController(params: {
       maxCore,
       (baseCore + reservoir * 0.42 + smoothBass * 0.34 + smoothTotal * 0.24 + coreIntensity * 0.20) * stageCenter
     );
-    updatePointLight(lighting.coreLight, true, isGlowActive, activeColor, targetCore, lerpAlpha);
+    updatePointLight(lighting.coreLight, isLightingGroupEnabled(diagOv, 'coreLight'), isGlowActive, activeColor, targetCore, lerpAlpha);
 
-    const spillTierEnabled = !isEco && gfx?.glslPlasmaShader !== false;
+    const spillTierEnabled = !isEco && gfx?.glslPlasmaShader !== false && isLightingGroupEnabled(diagOv, 'coreSpillLight');
     if (activeColor.r !== lastSpillR || activeColor.g !== lastSpillG || activeColor.b !== lastSpillB) {
-      spillColorWork.copy(activeColor).lerp(warmSpillTint, 0.22);
+      spillColorWork.copy(activeColor).lerp(warmSpillTint, CORE_SPILL_WARM_TINT_FACTOR);
       lastSpillR = activeColor.r;
       lastSpillG = activeColor.g;
       lastSpillB = activeColor.b;
@@ -278,28 +281,27 @@ export function createReactorEnergyIlluminationController(params: {
       isFull ? 2.35 : 1.98,
       ((isFull ? 1.42 : 1.18) + reservoir * 0.36 + smoothMid * 0.32 + smoothBass * 0.24) * stageTrench
     );
-    updatePointLight(lighting.innerChamberLight, !isEco, isGlowActive, activeColor, targetChamber, lerpAlpha);
+    updatePointLight(lighting.innerChamberLight, !isEco && isLightingGroupEnabled(diagOv, 'innerChamberLight'), isGlowActive, activeColor, targetChamber, lerpAlpha);
 
     const targetRim = Math.min(
       isFull ? 1.28 : 1.10,
       ((isFull ? 0.74 : 0.64) + smoothBass * 0.34 + reservoir * 0.18) * stageRings
     );
-    updatePointLight(lighting.rimLight, !isEco, isGlowActive, activeColor, targetRim, lerpAlpha);
+    updatePointLight(lighting.rimLight, !isEco && isLightingGroupEnabled(diagOv, 'rimLight'), isGlowActive, activeColor, targetRim, lerpAlpha);
 
-    const showStandardLights = enablePerimeterLightOverride !== undefined ? enablePerimeterLightOverride : !isEco;
+    const showStandardLights = diagOv !== null ? !isEco : (enablePerimeterLightOverride !== undefined ? enablePerimeterLightOverride : !isEco);
     const trenchFocus = Math.max(0.45, zoneFocus?.trench ?? 0.72);
+    const trenchEnabled = showStandardLights && isLightingGroupEnabled(diagOv, 'trenchLights');
+    const trenchRectEnabled = isFull && isLightingGroupEnabled(diagOv, 'trenchRectLights');
+    const vertexEnabled = showStandardLights && isLightingGroupEnabled(diagOv, 'vertexLights');
+    const clampEnabled = showStandardLights && isLightingGroupEnabled(diagOv, 'outerClampLights');
 
     const trenchLights = lighting.trenchLights;
     if (trenchLights) {
       for (let idx = 0; idx < trenchLights.length; idx++) {
         const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
-        const targetTrench = Math.min(
-          isFull ? 2.15 : 1.65,
-          ((isFull ? 1.16 : 0.86) + bandVal * 0.50 + reservoir * 0.32 + smoothTotal * 0.22) *
-            (0.75 + 0.25 * trenchFocus) *
-            stageTrench
-        );
-        updatePointLight(trenchLights[idx], showStandardLights, isGlowActive, activeColor, targetTrench, lerpAlpha);
+        const targetTrench = Math.min(isFull ? 2.15 : 1.65, ((isFull ? 1.16 : 0.86) + bandVal * 0.50 + reservoir * 0.32 + smoothTotal * 0.22) * (0.75 + 0.25 * trenchFocus) * stageTrench);
+        updatePointLight(trenchLights[idx], trenchEnabled, isGlowActive, activeColor, targetTrench, lerpAlpha);
       }
     }
 
@@ -308,23 +310,16 @@ export function createReactorEnergyIlluminationController(params: {
       for (let idx = 0; idx < trenchRectLights.length; idx++) {
         const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
         const targetRect = Math.min(3.15, (1.68 + bandVal * 0.82 + reservoir * 0.46 + smoothTotal * 0.30) * stageTrench);
-        updatePointLight(trenchRectLights[idx], isFull, isGlowActive, activeColor, targetRect, lerpAlpha);
+        updatePointLight(trenchRectLights[idx], trenchRectEnabled, isGlowActive, activeColor, targetRect, lerpAlpha);
       }
     }
 
     const glowFactor = stageOuter * Math.max(0.65, glowIntensity);
     for (let i = 0; i < 3; i++) {
-      const targetV = Math.min(
-        isFull ? 1.50 : 1.15,
-        ((isFull ? 0.74 : 0.54) + smoothMid * 0.38 + reservoir * 0.28 + coreIntensity * 0.18) * glowFactor
-      );
-      updatePointLight(sceneRefs.vertexLights[i], showStandardLights, isGlowActive, activeColor, targetV, lerpAlpha);
-
-      const targetC = Math.min(
-        isFull ? 1.45 : 1.05,
-        ((isFull ? 0.70 : 0.48) + smoothTreble * 0.36 + smoothBass * 0.26 + reservoir * 0.24 + coreIntensity * 0.16) * glowFactor
-      );
-      updatePointLight(sceneRefs.outerClampLights[i], showStandardLights, isGlowActive, activeColor, targetC, lerpAlpha);
+      const targetV = Math.min(isFull ? 1.50 : 1.15, ((isFull ? 0.74 : 0.54) + smoothMid * 0.38 + reservoir * 0.28 + coreIntensity * 0.18) * glowFactor);
+      updatePointLight(sceneRefs.vertexLights[i], vertexEnabled, isGlowActive, activeColor, targetV, lerpAlpha);
+      const targetC = Math.min(isFull ? 1.45 : 1.05, ((isFull ? 0.70 : 0.48) + smoothTreble * 0.36 + smoothBass * 0.26 + reservoir * 0.24 + coreIntensity * 0.16) * glowFactor);
+      updatePointLight(sceneRefs.outerClampLights[i], clampEnabled, isGlowActive, activeColor, targetC, lerpAlpha);
     }
 
     // 4. Localized Aperture Volumetric Rays

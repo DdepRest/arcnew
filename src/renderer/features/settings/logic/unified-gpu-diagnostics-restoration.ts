@@ -2,6 +2,7 @@ import { GRAPHICS_STORAGE_KEYS, cloneGraphicsConfig } from './graphics-presets';
 import { getDiagnosticLockOwner, releaseDiagnosticExecutionLock } from './diagnostic-execution-lock';
 import { getActiveBottleneckStage, getRegisteredBottleneckRawSampleListenerCount } from '../composables/useRenderBottleneckDiag';
 import { getPendingReactorFrameWaiterCount } from '../../../components/reactor/modules/reactor-stage1-diagnostics-registry';
+import { compareLightingSnapshotsForRestoration } from '../../../components/reactor/modules/reactor-lighting-diag-override';
 import { acquireQualityWatcherSuppression, isQualityWatcherSuppressed } from '../../../components/reactor/useReactor3D';
 import { cloneAdaptiveRuntimeState } from '../stores/settings.store';
 import type {
@@ -127,13 +128,24 @@ export function executeTransactionalRestorationR1ToR8(
     pushStep('R2', 'Восстановление Stage-1 освещения и камеры', 'FAIL', msg, [msg]);
   }
 
-  // R3 — Clear transient diagnostic configuration (do NOT restore QualityManager here)
+  // R3 — Clear transient diagnostic configuration, lighting override, and frozen energy state
   try {
-    if (capturePort) capturePort.setTransientDiagnosticConfig(null);
-    const cleared = !capturePort || capturePort.getTransientDiagnosticConfig() === null;
+    const r3Errs: string[] = [];
+    if (capturePort) {
+      capturePort.setTransientDiagnosticConfig(null);
+      capturePort.setTransientLightingOverride?.(null);
+      capturePort.setDiagnosticFrozenEnergyState?.(null);
+      if (capturePort.getTransientDiagnosticConfig() !== null) r3Errs.push('R3: transientDiagnosticConfig !== null');
+      if (typeof capturePort.getTransientLightingOverride === 'function' && capturePort.getTransientLightingOverride() !== null) {
+        r3Errs.push('R3: transientLightingOverride !== null');
+      }
+      if (typeof capturePort.getDiagnosticFrozenEnergyState === 'function' && capturePort.getDiagnosticFrozenEnergyState() !== null) {
+        r3Errs.push('R3: diagnosticFrozenEnergyState !== null');
+      }
+    }
+    const cleared = r3Errs.length === 0;
     pushStep('R3', 'Очистка транзиентной конфигурации диагностики', cleared ? 'PASS' : 'FAIL',
-      cleared ? 'transientDiagnosticConfig === null' : 'transientDiagnosticConfig не очищен',
-      cleared ? [] : ['R3: transientDiagnosticConfig !== null']);
+      cleared ? 'transientDiagnosticConfig, lightingOverride, frozenEnergyState === null' : r3Errs.join('; '), r3Errs);
   } catch (e: any) {
     const msg = String(e?.message || e);
     pushStep('R3', 'Очистка транзиентной конфигурации диагностики', 'FAIL', msg, [msg]);
@@ -198,6 +210,9 @@ export function executeTransactionalRestorationR1ToR8(
         showcaseOverrideActive: confirmedEmergencyStop ? false : snapshot.qualityManagerSnapshot.showcaseOverrideActive,
       };
       capturePort.restoreQualityManagerSnapshot(targetQmSnap);
+      if (ctx.preRunLightingSnapshot && typeof capturePort.restoreLightingGroupSnapshot === 'function') {
+        capturePort.restoreLightingGroupSnapshot(ctx.preRunLightingSnapshot);
+      }
       settingsStore.updateAdaptiveRuntimeState(cloneAdaptiveRuntimeState(snapshot.adaptiveRuntimeState));
       const liveQm = capturePort.getQualityManagerSnapshot();
       const qmMatches =
@@ -266,6 +281,12 @@ export function executeTransactionalRestorationR1ToR8(
     if (capturePort && capturePort.isValidationIsolationActive()) r8Errs.push('R8: Stage 1 isolation активна');
     if (capturePort && snapshot && !snapshot.hadPreRunStage1ManualOverrides && capturePort.isLazyIsolationHelperAllocated()) r8Errs.push('R8: Lazy isolation helper остался аллоцирован');
     if (capturePort && capturePort.getTransientDiagnosticConfig() !== null) r8Errs.push('R8: transientDiagnosticConfig !== null');
+    if (capturePort && typeof capturePort.getTransientLightingOverride === 'function' && capturePort.getTransientLightingOverride() !== null) r8Errs.push('R8: transientLightingOverride !== null');
+    if (capturePort && typeof capturePort.getDiagnosticFrozenEnergyState === 'function' && capturePort.getDiagnosticFrozenEnergyState() !== null) r8Errs.push('R8: diagnosticFrozenEnergyState !== null');
+    if (capturePort && ctx.preRunLightingSnapshot && typeof capturePort.getLightingGroupSnapshot === 'function') {
+      const cmp = compareLightingSnapshotsForRestoration(ctx.preRunLightingSnapshot, capturePort.getLightingGroupSnapshot());
+      if (!cmp.ok) r8Errs.push(...cmp.errors.map((e) => `R8: ${e}`));
+    }
     if (capturePort ? capturePort.isQualityWatcherSuppressed() : isQualityWatcherSuppressed()) r8Errs.push('R8: Подавление вотчеров качества осталось активным');
     if (getRegisteredBottleneckRawSampleListenerCount() !== baselineListenerCount) r8Errs.push('R8: Счётчик raw-слушателей не равен базовому');
     if (typeof capturePort?.getDiagnosticFrameSampleSubscriberCount === 'function' && capturePort.getDiagnosticFrameSampleSubscriberCount() !== baselineSampleSubCount) r8Errs.push('R8: Счётчик подписчиков сэмплов не равен базовому');

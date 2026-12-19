@@ -36,9 +36,16 @@ import {
 } from "../reactorMetrics";
 import {
   createReactorEnergyIlluminationController,
+  type AudioEnvelopeState,
   type EnergyIlluminationFrameInput,
   type RawAudioTargets,
 } from "./reactor-energy-illumination";
+import {
+  cloneFrozenEnergyState,
+  type ReactorFrozenEnergyState,
+  type ReactorLightingSceneRefs,
+  type ReactorRgbColor,
+} from "./reactor-lighting-diag-override";
 import {
   createReactorParticleFlowController,
   type ParticleFlowFrameInput,
@@ -388,6 +395,8 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     vertexLights,
     outerClampLights,
   });
+  // Keep mutable ref for ARC-107 lighting group snapshot/restore without re-traversing scene
+  const resolvedCoreSpillLight = coreSpillLight;
 
   const particleFlow = createReactorParticleFlowController({
     particles,
@@ -450,6 +459,29 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     ramPulseMult: 1.0,
     reducedMotion: prefersReducedMotion,
     enablePerimeterLightOverride: undefined,
+    freezeReservoir: false,
+    lightColorOverride: undefined,
+  };
+  let frozenEnergyState: ReactorFrozenEnergyState | null = null;
+  const reusableFrozenEnvelope: AudioEnvelopeState = {
+    smoothTotal: 0.0,
+    smoothBass: 0.0,
+    smoothMid: 0.0,
+    smoothTreble: 0.0,
+    coreEnergyReservoir: 0.0,
+  };
+  const reusableFrozenZoneFocus: ZoneFocusMultipliers = {
+    core: 0.4,
+    lattice: 0.10,
+    trench: 0.3,
+    rings: 0.3,
+    particles: 0.5,
+  };
+  const reusableFrozenLightColor: ReactorRgbColor = { r: 0, g: 0, b: 0 };
+  const lightingSceneRefs: ReactorLightingSceneRefs = {
+    coreSpillLight: null,
+    vertexLights,
+    outerClampLights,
   };
 
   // Viewport-aware reactor scale helper: increases displayed reactor scale by ~10% (8-12% target)
@@ -1490,26 +1522,67 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     reusableZoneFocus.rings = currentSignature.zoneFocus.rings;
     reusableZoneFocus.particles = currentSignature.zoneFocus.particles;
 
-    reusableEnergyFrameInput.elapsedTime = elapsedTime;
-    reusableEnergyFrameInput.state = state;
-    reusableEnergyFrameInput.envelope = envelope;
-    reusableEnergyFrameInput.absorbedEnergy = particleStep.absorbedEnergy;
-    reusableEnergyFrameInput.effectiveConfig = gfx;
-    reusableEnergyFrameInput.isGlowActive = isGlowActive;
-    reusableEnergyFrameInput.masterGlow = masterGlow;
-    reusableEnergyFrameInput.stageCenter = stageCenter;
-    reusableEnergyFrameInput.stageTrench = stageTrench;
-    reusableEnergyFrameInput.stageRings = stageRings;
-    reusableEnergyFrameInput.stageOuter = stageOuter;
-    reusableEnergyFrameInput.coreIntensity = currentVisuals.coreIntensity;
-    reusableEnergyFrameInput.bloomStrengthVisual = currentVisuals.bloomStrength;
-    reusableEnergyFrameInput.glowIntensity = currentSignature.glowIntensity;
-    reusableEnergyFrameInput.coreJitter = currentSignature.coreJitter;
-    reusableEnergyFrameInput.zoneFocus = reusableZoneFocus;
-    reusableEnergyFrameInput.manualPulseValue = manualPulseValue;
-    reusableEnergyFrameInput.ramPulseMult = ramPulseMult;
-    reusableEnergyFrameInput.reducedMotion = prefersReducedMotion;
-    reusableEnergyFrameInput.enablePerimeterLightOverride = perimeterOverride;
+    if (frozenEnergyState) {
+      reusableFrozenEnvelope.smoothTotal = frozenEnergyState.envelope.smoothTotal;
+      reusableFrozenEnvelope.smoothBass = frozenEnergyState.envelope.smoothBass;
+      reusableFrozenEnvelope.smoothMid = frozenEnergyState.envelope.smoothMid;
+      reusableFrozenEnvelope.smoothTreble = frozenEnergyState.envelope.smoothTreble;
+      reusableFrozenEnvelope.coreEnergyReservoir = frozenEnergyState.envelope.coreEnergyReservoir;
+      reusableFrozenZoneFocus.core = frozenEnergyState.zoneFocus.core;
+      reusableFrozenZoneFocus.lattice = frozenEnergyState.zoneFocus.lattice;
+      reusableFrozenZoneFocus.trench = frozenEnergyState.zoneFocus.trench;
+      reusableFrozenZoneFocus.rings = frozenEnergyState.zoneFocus.rings;
+      reusableFrozenZoneFocus.particles = frozenEnergyState.zoneFocus.particles;
+      reusableFrozenLightColor.r = frozenEnergyState.lightColor.r;
+      reusableFrozenLightColor.g = frozenEnergyState.lightColor.g;
+      reusableFrozenLightColor.b = frozenEnergyState.lightColor.b;
+
+      reusableEnergyFrameInput.elapsedTime = elapsedTime;
+      reusableEnergyFrameInput.state = frozenEnergyState.state;
+      reusableEnergyFrameInput.envelope = reusableFrozenEnvelope;
+      reusableEnergyFrameInput.absorbedEnergy = frozenEnergyState.absorbedEnergy;
+      reusableEnergyFrameInput.effectiveConfig = gfx;
+      reusableEnergyFrameInput.isGlowActive = frozenEnergyState.isGlowActive;
+      reusableEnergyFrameInput.masterGlow = frozenEnergyState.masterGlow;
+      reusableEnergyFrameInput.stageCenter = frozenEnergyState.stageCenter;
+      reusableEnergyFrameInput.stageTrench = frozenEnergyState.stageTrench;
+      reusableEnergyFrameInput.stageRings = frozenEnergyState.stageRings;
+      reusableEnergyFrameInput.stageOuter = frozenEnergyState.stageOuter;
+      reusableEnergyFrameInput.coreIntensity = frozenEnergyState.coreIntensity;
+      reusableEnergyFrameInput.bloomStrengthVisual = frozenEnergyState.bloomStrengthVisual;
+      reusableEnergyFrameInput.glowIntensity = frozenEnergyState.glowIntensity;
+      reusableEnergyFrameInput.coreJitter = frozenEnergyState.coreJitter;
+      reusableEnergyFrameInput.zoneFocus = reusableFrozenZoneFocus;
+      reusableEnergyFrameInput.manualPulseValue = frozenEnergyState.manualPulseValue;
+      reusableEnergyFrameInput.ramPulseMult = frozenEnergyState.ramPulseMult;
+      reusableEnergyFrameInput.reducedMotion = frozenEnergyState.reducedMotion;
+      reusableEnergyFrameInput.enablePerimeterLightOverride = undefined;
+      reusableEnergyFrameInput.freezeReservoir = true;
+      reusableEnergyFrameInput.lightColorOverride = reusableFrozenLightColor;
+    } else {
+      reusableEnergyFrameInput.elapsedTime = elapsedTime;
+      reusableEnergyFrameInput.state = state;
+      reusableEnergyFrameInput.envelope = envelope;
+      reusableEnergyFrameInput.absorbedEnergy = particleStep.absorbedEnergy;
+      reusableEnergyFrameInput.effectiveConfig = gfx;
+      reusableEnergyFrameInput.isGlowActive = isGlowActive;
+      reusableEnergyFrameInput.masterGlow = masterGlow;
+      reusableEnergyFrameInput.stageCenter = stageCenter;
+      reusableEnergyFrameInput.stageTrench = stageTrench;
+      reusableEnergyFrameInput.stageRings = stageRings;
+      reusableEnergyFrameInput.stageOuter = stageOuter;
+      reusableEnergyFrameInput.coreIntensity = currentVisuals.coreIntensity;
+      reusableEnergyFrameInput.bloomStrengthVisual = currentVisuals.bloomStrength;
+      reusableEnergyFrameInput.glowIntensity = currentSignature.glowIntensity;
+      reusableEnergyFrameInput.coreJitter = currentSignature.coreJitter;
+      reusableEnergyFrameInput.zoneFocus = reusableZoneFocus;
+      reusableEnergyFrameInput.manualPulseValue = manualPulseValue;
+      reusableEnergyFrameInput.ramPulseMult = ramPulseMult;
+      reusableEnergyFrameInput.reducedMotion = prefersReducedMotion;
+      reusableEnergyFrameInput.enablePerimeterLightOverride = perimeterOverride;
+      reusableEnergyFrameInput.freezeReservoir = false;
+      reusableEnergyFrameInput.lightColorOverride = undefined;
+    }
     energyIllumination.updateEnergy(delta, reusableEnergyFrameInput);
 
     // 14. Telemetry 2 Hz periodic sample (audioEnvelope & effectiveGlow post-modulation)
@@ -1579,10 +1652,35 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     }
   };
 
+  const setDiagnosticFrozenEnergyState = (next: ReactorFrozenEnergyState | null) => {
+    frozenEnergyState = cloneFrozenEnergyState(next);
+    if (!frozenEnergyState) {
+      reusableEnergyFrameInput.lightColorOverride = undefined;
+      reusableEnergyFrameInput.freezeReservoir = false;
+    }
+  };
+  const getDiagnosticFrozenEnergyState = (): ReactorFrozenEnergyState | null =>
+    cloneFrozenEnergyState(frozenEnergyState);
+  const captureCurrentLightColor = (): ReactorRgbColor => ({
+    r: materials.currentColor.r,
+    g: materials.currentColor.g,
+    b: materials.currentColor.b,
+  });
+  const getLightingSceneRefs = (): ReactorLightingSceneRefs => {
+    lightingSceneRefs.coreSpillLight = resolvedCoreSpillLight;
+    return lightingSceneRefs;
+  };
+  const getPrefersReducedMotion = (): boolean => prefersReducedMotion;
+
   return {
     updateScene,
     updateFrame,
     triggerPulse,
+    setDiagnosticFrozenEnergyState,
+    getDiagnosticFrozenEnergyState,
+    captureCurrentLightColor,
+    getLightingSceneRefs,
+    getPrefersReducedMotion,
   };
 }
 

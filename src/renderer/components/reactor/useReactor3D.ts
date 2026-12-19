@@ -146,11 +146,7 @@ export function useReactor3D(
   let devBridgeInitGeneration = 0;
   let benchmarkAutoAdjustOverride: boolean | null = null;
   let benchmarkController: ReactorBenchmarkController | null = null;
-  let stateDriver: {
-    updateScene: (delta: number) => SceneUpdateResult;
-    updateFrame: (delta: number) => boolean;
-    triggerPulse: () => void;
-  } | null = null;
+  let stateDriver: ReturnType<typeof createReactorStateDriver> | null = null;
 
   let detachProfilerObserver: (() => void) | null = null;
   const diagnosticSampleSubscribers = new Set<(sample: DiagnosticFrameSampleEvent) => void>();
@@ -1119,6 +1115,8 @@ export function useReactor3D(
     const activeQualityManager = qualityManager;
     const activePostfx = postfx;
     const activeTextureRegistry = textureRegistry;
+    const activeLighting = lighting;
+    const activeStateDriver = stateDriver;
 
     if (import.meta.env.DEV) {
       const bridgeGen = ++devBridgeInitGeneration;
@@ -1349,6 +1347,25 @@ export function useReactor3D(
         },
       getEffectiveDpr: () => activePostfx.getEffectiveDpr(),
       getDiagnosticFrameSampleSubscriberCount: () => diagnosticSampleSubscribers.size,
+      setTransientLightingOverride: (override) => {
+        activeLighting.setDiagnosticLightingOverride?.(override);
+      },
+      getTransientLightingOverride: () => activeLighting.getDiagnosticLightingOverride?.() ?? null,
+      setDiagnosticFrozenEnergyState: (state) => {
+        activeStateDriver.setDiagnosticFrozenEnergyState(state);
+      },
+      getDiagnosticFrozenEnergyState: () => activeStateDriver.getDiagnosticFrozenEnergyState(),
+      getLightingGroupSnapshot: () => {
+        if (!activeLighting.getLightingGroupSnapshot) {
+          throw new Error('ReactorLighting.getLightingGroupSnapshot is unavailable');
+        }
+        return activeLighting.getLightingGroupSnapshot(activeStateDriver.getLightingSceneRefs());
+      },
+      restoreLightingGroupSnapshot: (snap) => {
+        activeLighting.restoreLightingGroupSnapshot?.(snap, activeStateDriver.getLightingSceneRefs());
+      },
+      captureCurrentLightColor: () => activeStateDriver.captureCurrentLightColor(),
+      getPrefersReducedMotion: () => activeStateDriver.getPrefersReducedMotion(),
     };
 
     unregisterValidationCapturePort = registerReactorValidationCapturePort(validationCapturePort);
