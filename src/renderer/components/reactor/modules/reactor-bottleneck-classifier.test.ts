@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   applyAdaptiveOverridesToConfig,
+  buildLegacyBottleneckFallback,
   classifyBottleneck,
   buildBottleneckAwareOverrides,
 } from './reactor-bottleneck-classifier';
@@ -260,5 +261,47 @@ describe('reactor-bottleneck-classifier (ARC-097)', () => {
 
     // Saved GraphicsConfig remains untouched
     expect(JSON.stringify(base)).toBe(snapshotBefore);
+  });
+
+  it('requires fresh valid GPU timer evidence for headroomConfirmed and rejects legacy fallback (ARC-112)', () => {
+    const baseHealthy = {
+      targetFps: 60,
+      achievedAppFps: 60,
+      frameIntervalP95Ms: 16.9,
+      cpuUpdateMs: 1.4,
+      cpuSubmitMs: 0.9,
+      gpuTimeMs: 4.2,
+      gpuSampleValid: true,
+      gpuSampleAgeMs: 1000,
+      gpuTimerSupported: true,
+    };
+
+    // Exact freshness boundary (1000 ms) is accepted; 1001 ms is rejected
+    expect(classifyBottleneck(baseHealthy).headroomConfirmed).toBe(true);
+    expect(classifyBottleneck({ ...baseHealthy, gpuSampleAgeMs: 1001 }).headroomConfirmed).toBe(false);
+
+    // Unsupported timer or invalid sample never confirm headroom
+    expect(classifyBottleneck({ ...baseHealthy, gpuTimerSupported: false }).headroomConfirmed).toBe(false);
+    expect(classifyBottleneck({ ...baseHealthy, gpuSampleValid: false }).headroomConfirmed).toBe(false);
+
+    // Null, undefined, negative, or non-finite sample age rejects headroom
+    for (const age of [null, undefined, -1, Number.NaN, Number.POSITIVE_INFINITY] as Array<number | null | undefined>) {
+      expect(classifyBottleneck({ ...baseHealthy, gpuSampleAgeMs: age as number | null }).headroomConfirmed).toBe(false);
+    }
+
+    // Null, negative, or non-finite GPU time rejects headroom
+    for (const gpu of [null, -0.1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(classifyBottleneck({ ...baseHealthy, gpuTimeMs: gpu }).headroomConfirmed).toBe(false);
+    }
+
+    // Legacy unsplit telemetry never confirms headroom, even at 120 FPS / 60 target
+    const legacyHigh = buildLegacyBottleneckFallback(60, 120, 2.0);
+    expect(legacyHigh.headroomConfirmed).toBe(false);
+    expect(legacyHigh.overBudget).toBe(false);
+    expect(legacyHigh.kind).toBe('unknown');
+
+    const legacyLow = buildLegacyBottleneckFallback(60, 40, 2.0);
+    expect(legacyLow.headroomConfirmed).toBe(false);
+    expect(legacyLow.overBudget).toBe(true);
   });
 });

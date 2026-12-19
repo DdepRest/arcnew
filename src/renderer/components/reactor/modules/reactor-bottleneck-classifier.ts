@@ -10,6 +10,11 @@ import {
   type SupportedMsaaTier,
 } from './reactor-gpu-capabilities';
 import type { AdaptiveRuntimeOverrides } from './reactor-quality-manager.types';
+import {
+  clampSafeTargetFps,
+  hasFreshValidGpuSample,
+  isStrictGpuHeadroomConfirmed,
+} from './reactor-adaptive-headroom';
 
 export type BottleneckClass = 'gpu-bound' | 'cpu-bound' | 'mixed' | 'unknown';
 
@@ -40,7 +45,6 @@ const SHADOW_ORDER: ReadonlyArray<GraphicsShadowQuality> = ['off', 'contact', 's
 const AO_ORDER: ReadonlyArray<GraphicsAoMode> = ['off', 'light', 'gtao'];
 const LIGHT_ORDER: ReadonlyArray<GraphicsLightTier> = ['eco', 'standard', 'full'];
 const NORMAL_RENDER_SCALES: ReadonlyArray<GraphicsConfig['renderScale']> = [0.85, 0.95, 1.0, 1.15, 1.25];
-const GPU_SAMPLE_STALE_MS = 1000;
 
 function stepDownInList<T>(current: T, ordered: ReadonlyArray<T>): T {
   const idx = ordered.indexOf(current);
@@ -67,7 +71,7 @@ export function stepDownMsaaOneNotch(
 }
 
 export function classifyBottleneck(input: BottleneckSampleInput): BottleneckClassification {
-  const safeTargetFps = Math.max(24, Math.min(360, Number.isFinite(input.targetFps) ? input.targetFps : 60));
+  const safeTargetFps = clampSafeTargetFps(input.targetFps);
   const frameBudgetMs = 1000 / safeTargetFps;
   const hasCpu =
     typeof input.cpuUpdateMs === 'number' && Number.isFinite(input.cpuUpdateMs) &&
@@ -81,10 +85,7 @@ export function classifyBottleneck(input: BottleneckSampleInput): BottleneckClas
     ? input.frameIntervalP95Ms
     : null;
 
-  const hasValidGpu =
-    input.gpuTimerSupported && input.gpuSampleValid &&
-    typeof input.gpuTimeMs === 'number' && Number.isFinite(input.gpuTimeMs) && input.gpuTimeMs >= 0 &&
-    (input.gpuSampleAgeMs === null || input.gpuSampleAgeMs <= GPU_SAMPLE_STALE_MS);
+  const hasValidGpu = hasFreshValidGpuSample(input);
   const gpuMs = hasValidGpu ? input.gpuTimeMs! : null;
   const cpuPressure = totalCpuMs / frameBudgetMs;
   const fpsRatio = input.achievedAppFps! / safeTargetFps;
@@ -93,12 +94,13 @@ export function classifyBottleneck(input: BottleneckSampleInput): BottleneckClas
     (p95Ms !== null && p95Ms > frameBudgetMs * 1.18) ||
     (gpuMs !== null && gpuMs > frameBudgetMs * 0.92) ||
     totalCpuMs > frameBudgetMs * 0.85;
-  const headroomConfirmed =
-    fpsRatio >= 0.96 &&
-    p95Ms !== null &&
-    p95Ms <= frameBudgetMs * 1.08 &&
-    totalCpuMs <= frameBudgetMs * 0.55 &&
-    (gpuMs !== null ? gpuMs <= frameBudgetMs * 0.65 : true);
+  const headroomConfirmed = isStrictGpuHeadroomConfirmed({
+    fpsRatio,
+    frameBudgetMs,
+    p95Ms,
+    totalCpuMs,
+    gpuMs,
+  });
 
   if (gpuMs !== null) {
     const gpuPressure = gpuMs / frameBudgetMs;
@@ -391,6 +393,6 @@ export function buildLegacyBottleneckFallback(
   }
   return {
     kind: 'unknown', confidence: 0.4, frameBudgetMs, totalCpuMs: threeUpdateTimeMs ?? null,
-    overBudget: fps < expectedTargetFps * 0.87, headroomConfirmed: fps >= expectedTargetFps * 0.96, reason: 'Legacy unsplit telemetry sample',
+    overBudget: fps < expectedTargetFps * 0.87, headroomConfirmed: false, reason: 'Legacy unsplit telemetry sample',
   };
 }

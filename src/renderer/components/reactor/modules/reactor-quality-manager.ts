@@ -21,6 +21,7 @@ import {
   classifyBottleneck,
   type BottleneckClass,
 } from './reactor-bottleneck-classifier';
+import { evaluateAdaptiveSampleDecision } from './reactor-adaptive-headroom';
 import type {
   AdaptiveFrameSampleInput,
   AdaptiveRuntimeOverrides,
@@ -310,56 +311,37 @@ export function createGraphicsQualityManager(params: {
     lastBottleneck = classification.kind;
     lastBottleneckConfidence = classification.confidence;
 
-    // Confirmed live headroom allows auto DPR cap up to 1.5x on discrete GPUs
-    if (currentStep === 0 && classification.headroomConfirmed) {
-      headroomStreak++;
-      if (!headroomConfirmed && headroomStreak >= 16) {
-        headroomConfirmed = true;
-        postfx.setHeadroomConfirmed?.(true);
-      }
-    } else if (classification.overBudget) {
-      headroomStreak = 0;
-      if (headroomConfirmed) {
-        headroomConfirmed = false;
-        postfx.setHeadroomConfirmed?.(false);
-      }
-    }
+    const decision = evaluateAdaptiveSampleDecision({
+      hasSplitTelemetry,
+      targetFps: sample.expectedTargetFps,
+      fps,
+      frameIntervalP95Ms: sample.frameIntervalP95Ms ?? null,
+      cpuUpdateMs: sample.cpuUpdateMs ?? null,
+      cpuSubmitMs: sample.cpuSubmitMs ?? null,
+      gpuTimerSupported: sample.gpuTimerSupported,
+      overBudget: classification.overBudget,
+      strictHeadroomConfirmed: classification.headroomConfirmed,
+      currentStep,
+      prevHeadroomStreak: headroomStreak,
+      prevHeadroomConfirmed: headroomConfirmed,
+      prevLowFpsStreak: lowFpsStreak,
+      prevHighFpsStreak: highFpsStreak,
+    });
+    headroomStreak = decision.headroomStreak;
+    headroomConfirmed = decision.headroomConfirmed;
+    lowFpsStreak = decision.lowFpsStreak;
+    highFpsStreak = decision.highFpsStreak;
+    if (decision.notifyPostFx !== null) postfx.setHeadroomConfirmed?.(decision.notifyPostFx);
 
-    const fpsRatio = sample.expectedTargetFps > 0 ? fps / sample.expectedTargetFps : 1;
-    if (fpsRatio < 0.68 || fps < 40) {
-      lowFpsStreak += 2;
-      highFpsStreak = 0;
-    } else if (classification.overBudget || fpsRatio < 0.87) {
-      lowFpsStreak += 1;
-      highFpsStreak = 0;
-    } else if (fpsRatio < 0.95) {
-      lowFpsStreak = Math.max(0, lowFpsStreak - 1);
-      highFpsStreak = 0;
-    } else if (classification.headroomConfirmed) {
-      lowFpsStreak = 0;
-      if (currentStep > 0) highFpsStreak += 1;
-    } else {
-      lowFpsStreak = 0;
-      highFpsStreak = 0;
-    }
-
-    if (lowFpsStreak >= 8 && currentStep < 4) {
-      currentStep += 1;
-      lowFpsStreak = 0;
-      highFpsStreak = 0;
-      cooldownUntilMs = sample.nowMs + 2500;
-      const tag = lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO';
-      activeReason = `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(fps)} FPS)`;
-      adaptiveOverrides = buildBottleneckAwareOverrides(currentStep, lastBottleneck, getSanitizedSource(), capabilities);
-      applyAllSubsystems();
-      return { changed: true, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
-    }
-    if (highFpsStreak >= 24 && currentStep > 0) {
-      currentStep -= 1;
-      lowFpsStreak = 0;
-      highFpsStreak = 0;
-      cooldownUntilMs = sample.nowMs + 4000;
-      activeReason = currentStep > 0 ? `Авто-адаптация: Ступень ${currentStep}/4` : null;
+    if (decision.action !== 'none') {
+      currentStep = decision.nextStep;
+      cooldownUntilMs = sample.nowMs + decision.cooldownMs;
+      if (decision.action === 'degrade') {
+        const tag = lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO';
+        activeReason = `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(fps)} FPS)`;
+      } else {
+        activeReason = currentStep > 0 ? `Авто-адаптация: Ступень ${currentStep}/4` : null;
+      }
       adaptiveOverrides = buildBottleneckAwareOverrides(currentStep, lastBottleneck, getSanitizedSource(), capabilities);
       applyAllSubsystems();
       return { changed: true, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
