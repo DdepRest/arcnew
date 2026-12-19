@@ -76,6 +76,8 @@ const AUDIO_ATTACK_RATE = 16.6;
 const AUDIO_RELEASE_RATE = 4.0;
 const RESERVOIR_CHARGE_RATE = 9.5;
 const RESERVOIR_DECAY_RATE = 2.4;
+const LIGHT_INTENSITY_EPS = 1e-4;
+const BLOOM_EPS = 1e-4;
 
 function gateNoiseFloor(rawVal: unknown): number {
   const v = typeof rawVal === 'number' && Number.isFinite(rawVal) ? rawVal : 0.0;
@@ -110,7 +112,12 @@ function updatePointLight(
   if (light.color.r !== color.r || light.color.g !== color.g || light.color.b !== color.b) {
     light.color.copy(color);
   }
-  light.intensity += (targetIntensity - light.intensity) * lerpAlpha;
+  const nextIntensity = light.intensity + (targetIntensity - light.intensity) * lerpAlpha;
+  if (Math.abs(targetIntensity) <= LIGHT_INTENSITY_EPS && Math.abs(nextIntensity) <= LIGHT_INTENSITY_EPS) {
+    if (light.intensity !== 0.0) light.intensity = 0.0;
+  } else if (Math.abs(targetIntensity - light.intensity) > LIGHT_INTENSITY_EPS) {
+    light.intensity = nextIntensity;
+  }
 }
 
 export function createReactorEnergyIlluminationController(params: {
@@ -141,6 +148,9 @@ export function createReactorEnergyIlluminationController(params: {
 
   const warmSpillTint = new THREE.Color(0xff6020);
   const spillColorWork = new THREE.Color();
+  let lastSpillR = Number.NaN;
+  let lastSpillG = Number.NaN;
+  let lastSpillB = Number.NaN;
 
   const reusablePlasmaEnergyInput: CorePlasmaDynamicEnergyInput = {
     time: 0.0,
@@ -251,7 +261,12 @@ export function createReactorEnergyIlluminationController(params: {
     updatePointLight(lighting.coreLight, true, isGlowActive, activeColor, targetCore, lerpAlpha);
 
     const spillTierEnabled = !isEco && gfx?.glslPlasmaShader !== false;
-    spillColorWork.copy(activeColor).lerp(warmSpillTint, 0.22);
+    if (activeColor.r !== lastSpillR || activeColor.g !== lastSpillG || activeColor.b !== lastSpillB) {
+      spillColorWork.copy(activeColor).lerp(warmSpillTint, 0.22);
+      lastSpillR = activeColor.r;
+      lastSpillG = activeColor.g;
+      lastSpillB = activeColor.b;
+    }
     const isCineSpill = isFull || gfx?.pmremQuality === 'high';
     const targetSpill = Math.min(
       isCineSpill ? 3.25 : 2.60,
@@ -352,7 +367,13 @@ export function createReactorEnergyIlluminationController(params: {
     if (coreJitter > 0.2 && !reducedMotion) targetBloom *= 0.94 + Math.sin(elapsedTime * 19.0) * 0.06;
 
     targetBloom = Math.max(0.0, Math.min(maxStrength, targetBloom));
-    postfx.bloomPass.strength += (targetBloom - postfx.bloomPass.strength) * lerpAlpha;
+    const currentBloom = postfx.bloomPass.strength;
+    const nextBloom = currentBloom + (targetBloom - currentBloom) * lerpAlpha;
+    if (Math.abs(targetBloom) <= BLOOM_EPS && Math.abs(nextBloom) <= BLOOM_EPS) {
+      if (currentBloom !== 0.0) postfx.bloomPass.strength = 0.0;
+    } else if (Math.abs(targetBloom - currentBloom) > BLOOM_EPS) {
+      postfx.bloomPass.strength = nextBloom;
+    }
   };
 
   return {

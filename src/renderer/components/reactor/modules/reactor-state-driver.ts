@@ -43,6 +43,7 @@ import {
   createReactorParticleFlowController,
   type ParticleFlowFrameInput,
 } from "./reactor-particle-flow";
+import { createReactorBaseTransformTracker } from "./reactor-state-driver-dirty";
 
 export interface ReactorStateDriverParams {
   scene: THREE.Scene;
@@ -76,6 +77,10 @@ export interface ReactorStateDriverParams {
 export interface SceneUpdateResult {
   ok: boolean;
   reactorTransformChanged: boolean;
+  shadowInvalidationRequired: boolean;
+  basePosX: number;
+  basePosY: number;
+  basePosZ: number;
   activeParticles: number;
 }
 
@@ -528,15 +533,8 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   geometry.reactorGroup.position.y = initTransform.y;
   geometry.reactorGroup.scale.setScalar(initTransform.scale);
 
-  let prevGroupPx = geometry.reactorGroup.position.x;
-  let prevGroupPy = geometry.reactorGroup.position.y;
-  let prevGroupPz = geometry.reactorGroup.position.z;
-  let prevGroupSx = geometry.reactorGroup.scale.x;
-  let prevGroupSy = geometry.reactorGroup.scale.y;
-  let prevGroupSz = geometry.reactorGroup.scale.z;
-  let prevGroupRx = geometry.reactorGroup.rotation.x;
-  let prevGroupRy = geometry.reactorGroup.rotation.y;
-  let prevGroupRz = geometry.reactorGroup.rotation.z;
+  const transformTracker = createReactorBaseTransformTracker(geometry.reactorGroup);
+  let nodeScreensZeroed = false;
 
   let fpsFrameCount = 0;
   let fpsTime = performance.now();
@@ -575,6 +573,10 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   const reusableSceneUpdateResult: SceneUpdateResult = {
     ok: true,
     reactorTransformChanged: false,
+    shadowInvalidationRequired: false,
+    basePosX: geometry.reactorGroup.position.x,
+    basePosY: geometry.reactorGroup.position.y,
+    basePosZ: geometry.reactorGroup.position.z,
     activeParticles: 0,
   };
 
@@ -1055,25 +1057,36 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     const targetY3d = vpTransform.y;
     const scl = vpTransform.scale;
 
-    geometry.reactorGroup.position.x += (targetX3d - geometry.reactorGroup.position.x) * 4.0 * delta;
-    geometry.reactorGroup.position.y += (targetY3d - geometry.reactorGroup.position.y) * 4.0 * delta;
-    if (currentSignature.coreJitter > 0.05 && !prefersReducedMotion) {
-      geometry.reactorGroup.position.x += computeDeterministicCoreJitterOffset(
-        elapsedTime,
-        currentSignature.coreJitter,
-        'x',
-        prefersReducedMotion
-      );
-      geometry.reactorGroup.position.y += computeDeterministicCoreJitterOffset(
-        elapsedTime,
-        currentSignature.coreJitter,
-        'y',
-        prefersReducedMotion
-      );
-    }
     geometry.reactorGroup.scale.x += (scl - geometry.reactorGroup.scale.x) * 4.0 * delta;
     geometry.reactorGroup.scale.y += (scl - geometry.reactorGroup.scale.y) * 4.0 * delta;
     geometry.reactorGroup.scale.z += (scl - geometry.reactorGroup.scale.z) * 4.0 * delta;
+    const jitterActive = currentSignature.coreJitter > 0.05 && !prefersReducedMotion;
+    const nextJitterX = jitterActive
+      ? computeDeterministicCoreJitterOffset(
+          elapsedTime,
+          currentSignature.coreJitter,
+          'x',
+          prefersReducedMotion
+        )
+      : 0;
+    const nextJitterY = jitterActive
+      ? computeDeterministicCoreJitterOffset(
+          elapsedTime,
+          currentSignature.coreJitter,
+          'y',
+          prefersReducedMotion
+        )
+      : 0;
+    const transformStep = transformTracker.step({
+      reactorGroup: geometry.reactorGroup,
+      targetX3d,
+      targetY3d,
+      delta,
+      jitterActive,
+      nextJitterX,
+      nextJitterY,
+      nowMs: perfNow,
+    });
 
     // 5. A.R.C. Core 4.3 Triangular Central Chamber State Choreography
     if (centralChamberRoot) {
@@ -1247,13 +1260,23 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       nodeScreensInst.material.color.copy(tempTrenchColor);
       nodeScreensInst.material.emissive.copy(activeColor);
       nodeScreensInst.material.emissiveIntensity = isGlowActive ? outerEmissiveGain : 0.0;
-      for (let idx = 0; idx < nodeScreensInst.count; idx++) {
-        const nodePulse = Math.sin(elapsedTime * 4.0 + idx * 1.2) * 0.2 + 0.8;
-        const scale = isGlowActive ? 0.95 + currentVisuals.signalIntensity * nodePulse * 0.34 : 0.0;
-        tempNodeScreenColor.setRGB(scale, scale, scale);
-        nodeScreensInst.setColorAt(idx, tempNodeScreenColor);
+      if (isGlowActive) {
+        nodeScreensZeroed = false;
+        for (let idx = 0; idx < nodeScreensInst.count; idx++) {
+          const nodePulse = Math.sin(elapsedTime * 4.0 + idx * 1.2) * 0.2 + 0.8;
+          const scale = 0.95 + currentVisuals.signalIntensity * nodePulse * 0.34;
+          tempNodeScreenColor.setRGB(scale, scale, scale);
+          nodeScreensInst.setColorAt(idx, tempNodeScreenColor);
+        }
+        if (nodeScreensInst.instanceColor) nodeScreensInst.instanceColor.needsUpdate = true;
+      } else if (!nodeScreensZeroed) {
+        tempNodeScreenColor.setRGB(0.0, 0.0, 0.0);
+        for (let idx = 0; idx < nodeScreensInst.count; idx++) {
+          nodeScreensInst.setColorAt(idx, tempNodeScreenColor);
+        }
+        if (nodeScreensInst.instanceColor) nodeScreensInst.instanceColor.needsUpdate = true;
+        nodeScreensZeroed = true;
       }
-      if (nodeScreensInst.instanceColor) nodeScreensInst.instanceColor.needsUpdate = true;
     }
     if (nodeLedsInst && nodeLedsInst.material instanceof THREE.MeshStandardMaterial) {
       nodeLedsInst.material.emissive.copy(activeColor);
@@ -1498,33 +1521,13 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       }
     }
 
-    const rg = geometry.reactorGroup;
-    const EPS = 1e-4;
-    const reactorTransformChanged =
-      Math.abs(rg.position.x - prevGroupPx) > EPS ||
-      Math.abs(rg.position.y - prevGroupPy) > EPS ||
-      Math.abs(rg.position.z - prevGroupPz) > EPS ||
-      Math.abs(rg.scale.x - prevGroupSx) > EPS ||
-      Math.abs(rg.scale.y - prevGroupSy) > EPS ||
-      Math.abs(rg.scale.z - prevGroupSz) > EPS ||
-      Math.abs(rg.rotation.x - prevGroupRx) > EPS ||
-      Math.abs(rg.rotation.y - prevGroupRy) > EPS ||
-      Math.abs(rg.rotation.z - prevGroupRz) > EPS;
-    if (reactorTransformChanged) {
-      prevGroupPx = rg.position.x;
-      prevGroupPy = rg.position.y;
-      prevGroupPz = rg.position.z;
-      prevGroupSx = rg.scale.x;
-      prevGroupSy = rg.scale.y;
-      prevGroupSz = rg.scale.z;
-      prevGroupRx = rg.rotation.x;
-      prevGroupRy = rg.rotation.y;
-      prevGroupRz = rg.rotation.z;
-    }
-
     reusableSceneUpdateResult.ok = true;
-    reusableSceneUpdateResult.reactorTransformChanged = reactorTransformChanged;
-    reusableSceneUpdateResult.activeParticles = computeActiveParticleCount(Boolean(diagFlags.useLegacyParticleBudget));
+    reusableSceneUpdateResult.reactorTransformChanged = transformStep.baseTransformChanged;
+    reusableSceneUpdateResult.shadowInvalidationRequired = transformStep.shadowInvalidationRequired;
+    reusableSceneUpdateResult.basePosX = transformStep.basePosX;
+    reusableSceneUpdateResult.basePosY = transformStep.basePosY;
+    reusableSceneUpdateResult.basePosZ = transformStep.basePosZ;
+    reusableSceneUpdateResult.activeParticles = particleStep.activeCounts.totalActive;
     frameErrorLogged = false;
     return reusableSceneUpdateResult;
     } catch (err) {
@@ -1534,6 +1537,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       }
       reusableSceneUpdateResult.ok = false;
       reusableSceneUpdateResult.reactorTransformChanged = false;
+      reusableSceneUpdateResult.shadowInvalidationRequired = false;
       reusableSceneUpdateResult.activeParticles = 0;
       return reusableSceneUpdateResult;
     }

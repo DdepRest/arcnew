@@ -29,8 +29,18 @@ export interface GtaoScissorController {
     marginPx?: number
   ) => GtaoScissorRect;
   invalidateBounds: (renderer?: THREE.WebGLRenderer) => void;
+  invalidateExcludedObjects: () => void;
   getLastRect: () => GtaoScissorRect;
   dispose: () => void;
+}
+
+const sceneExcludedInvalidators = new WeakMap<THREE.Scene, Set<() => void>>();
+
+export function invalidateGtaoExcludedObjectsForScene(scene: THREE.Scene | null | undefined): void {
+  if (!scene) return;
+  const set = sceneExcludedInvalidators.get(scene);
+  if (!set) return;
+  for (const fn of set) fn();
 }
 
 function isWebGLRenderTarget(value: unknown): value is THREE.WebGLRenderTarget {
@@ -216,21 +226,53 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
       isSupported: false,
       updateProjection: () => lastRect,
       invalidateBounds: () => {},
+      invalidateExcludedObjects: () => {},
       getLastRect: () => ({ ...lastRect }),
       dispose: () => {},
     };
   }
 
-  const hiddenNonAo = new Map<THREE.Object3D, boolean>();
-  const origOverride = internals.overrideVisibility.bind(pass);
-  const origRestore = internals.restoreVisibility.bind(pass);
-  const origRender = pass.render.bind(pass);
+  const excludedObjects: THREE.Object3D[] = [];
+  const hiddenExcludedObjects: THREE.Object3D[] = [];
+  const hiddenPrevVisible: boolean[] = [];
+  let excludedCacheDirty = true;
+
+  const rawOverride = internals.overrideVisibility;
+  const rawRestore = internals.restoreVisibility;
+  const rawRender = pass.render;
+  const origOverride = rawOverride.bind(pass);
+  const origRestore = rawRestore.bind(pass);
+  const origRender = rawRender.bind(pass);
+
+  const rebuildExcludedCache = () => {
+    excludedObjects.length = 0;
+    pass.scene.traverse((obj) => {
+      if (obj.userData && obj.userData.excludeFromGtao === true) {
+        excludedObjects.push(obj);
+      }
+    });
+    excludedCacheDirty = false;
+  };
+
+  const invalidateExcludedObjects = () => {
+    excludedCacheDirty = true;
+    excludedObjects.length = 0;
+  };
+
+  const sceneRef = pass.scene;
+  let registrySet = sceneExcludedInvalidators.get(sceneRef);
+  if (!registrySet) {
+    registrySet = new Set();
+    sceneExcludedInvalidators.set(sceneRef, registrySet);
+  }
+  registrySet.add(invalidateExcludedObjects);
 
   const restoreNonAo = () => {
-    hiddenNonAo.forEach((wasVisible, obj) => {
-      obj.visible = wasVisible;
-    });
-    hiddenNonAo.clear();
+    for (let i = 0; i < hiddenExcludedObjects.length; i++) {
+      hiddenExcludedObjects[i].visible = hiddenPrevVisible[i];
+    }
+    hiddenExcludedObjects.length = 0;
+    hiddenPrevVisible.length = 0;
   };
 
   const applyTargetsScissor = (rect: GtaoScissorRect) => {
@@ -244,14 +286,22 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
   };
 
   pass.overrideVisibility = () => {
+    if (excludedCacheDirty) rebuildExcludedCache();
+    hiddenExcludedObjects.length = 0;
+    hiddenPrevVisible.length = 0;
     origOverride();
-    hiddenNonAo.clear();
-    pass.scene.traverse((obj) => {
-      if (obj.visible && obj.userData && obj.userData.excludeFromGtao === true) {
-        hiddenNonAo.set(obj, true);
+    for (let i = 0; i < excludedObjects.length; i++) {
+      const obj = excludedObjects[i];
+      if (!obj.parent && obj !== pass.scene) {
+        excludedCacheDirty = true;
+        continue;
+      }
+      if (obj.visible) {
+        hiddenExcludedObjects.push(obj);
+        hiddenPrevVisible.push(true);
         obj.visible = false;
       }
-    });
+    }
   };
 
   pass.restoreVisibility = () => {
@@ -263,7 +313,7 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     try {
       origRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
     } finally {
-      if (hiddenNonAo.size > 0) {
+      if (hiddenExcludedObjects.length > 0) {
         try {
           origRestore();
         } catch {}
@@ -318,20 +368,28 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     updateProjection,
     invalidateBounds: (renderer?: THREE.WebGLRenderer) => {
       needsNeutralClear = true;
+      invalidateExcludedObjects();
       if (renderer && !disposed && lastRect.active) {
         clearGtaoTargetsNeutral(renderer, internals);
         needsNeutralClear = false;
       }
     },
+    invalidateExcludedObjects,
     getLastRect: () => ({ ...lastRect }),
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      const set = sceneExcludedInvalidators.get(sceneRef);
+      if (set) {
+        set.delete(invalidateExcludedObjects);
+        if (set.size === 0) sceneExcludedInvalidators.delete(sceneRef);
+      }
       applyTargetsScissor({ x: 0, y: 0, width: lastRtW, height: lastRtH, coverageRatio: 1, active: false });
       restoreNonAo();
-      pass.overrideVisibility = origOverride;
-      pass.restoreVisibility = origRestore;
-      pass.render = origRender;
+      excludedObjects.length = 0;
+      pass.overrideVisibility = rawOverride;
+      pass.restoreVisibility = rawRestore;
+      pass.render = rawRender;
     },
   };
 }
