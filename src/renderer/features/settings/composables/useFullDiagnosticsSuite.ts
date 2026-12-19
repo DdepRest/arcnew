@@ -16,6 +16,11 @@ import {
 import type { MaliIsolationReport } from '../logic/mali-isolation.types';
 import type { LightingIsolationReport } from '../logic/lighting-isolation.types';
 import type { UnifiedWindowsGpuDiagnosticReport } from '../logic/unified-gpu-diagnostics.types';
+import {
+  countCapturedScreenshots,
+  renderFullDiagnosticsHtmlReport,
+  sanitizeFullDiagnosticsHtmlFilename,
+} from '../logic/full-diagnostics-html-report';
 
 export const FULL_DIAGNOSTICS_SCHEMA_VERSION = 'arc-full-diag-v1' as const;
 
@@ -55,6 +60,7 @@ export interface FullDiagnosticsProgressState {
 }
 
 export interface RunFullDiagnosticsOptions {
+  autoExportHtml?: boolean;
   autoExportJson?: boolean;
 }
 
@@ -91,6 +97,41 @@ export function cancelFullDiagnosticsSuite(): void {
   cancelMaliBottleneckIsolation('Cancelled by user (full suite)');
   cancelLightingIsolationDiag('Cancelled by user (full suite)');
   cancelUnifiedGpuDiagnostics();
+}
+
+export function exportFullDiagnosticsHtml(
+  report: FullDiagnosticsSuiteReport | null = lastReport.value
+): boolean {
+  if (
+    !report ||
+    typeof document === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    lastActionError.value = 'Не удалось сохранить HTML-отчёт в этом окружении.';
+    return false;
+  }
+  const html = renderFullDiagnosticsHtmlReport(report);
+  const shotCount = countCapturedScreenshots(report);
+  const filename = sanitizeFullDiagnosticsHtmlFilename(report.reportId);
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => {
+    try { URL.revokeObjectURL(url); } catch {}
+  }, 1000);
+  lastActionMessage.value =
+    shotCount > 0
+      ? `HTML-отчёт со скриншотами (${shotCount}) сохранён: ${filename}`
+      : `HTML-отчёт сохранён (снимков: 0): ${filename}`;
+  lastActionError.value = null;
+  return true;
 }
 
 export function exportFullDiagnosticsJson(
@@ -293,6 +334,9 @@ export async function runFullDiagnosticsSuite(
       elapsedMs: totalDurationMs,
     };
 
+    if (options.autoExportHtml && finalState !== 'cancelled') {
+      exportFullDiagnosticsHtml(report);
+    }
     if (options.autoExportJson && finalState !== 'cancelled') {
       exportFullDiagnosticsJson(report);
     }
@@ -314,6 +358,7 @@ export function useFullDiagnosticsSuite() {
     lastActionError: readonly(lastActionError),
     runFullDiagnosticsSuite,
     cancelFullDiagnosticsSuite,
+    exportFullDiagnosticsHtml,
     exportFullDiagnosticsJson,
   };
 }

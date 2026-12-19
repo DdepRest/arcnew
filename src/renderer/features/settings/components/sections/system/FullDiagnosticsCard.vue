@@ -6,7 +6,7 @@
     <div class="flex flex-col gap-1 min-w-0">
       <div class="flex items-center gap-2 flex-wrap">
         <span class="text-xs font-mono font-bold tracking-wider text-[var(--arc-text-primary)]">
-          ПОЛНАЯ ДИАГНОСТИКА (ВСЁ В ОДИН JSON)
+          ПОЛНАЯ ДИАГНОСТИКА (HTML СО СКРИНШОТАМИ)
         </span>
         <span
           v-if="lastReport && runState !== 'running'"
@@ -17,7 +17,7 @@
         </span>
       </div>
       <span class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
-        Одна кнопка запускает все проверки по очереди (узкие места, освещение, GPU и профили) и складывает все результаты в один общий JSON-файл.
+        Одна кнопка запускает все проверки по очереди (узкие места, освещение, GPU и снимки света) и сохраняет единый HTML-отчёт со встроенными скриншотами.
       </span>
       <div
         v-if="!isFullLightsActive"
@@ -62,11 +62,21 @@
       <button
         v-if="lastReport && runState !== 'running'"
         type="button"
+        data-testid="export-full-diagnostics-html-btn"
+        @click="exportFullDiagnosticsHtml()"
+        class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[rgba(var(--accent-rgb),0.5)] text-xs font-mono font-semibold text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+      >
+        Скачать HTML-отчёт (со скринами)
+      </button>
+
+      <button
+        v-if="lastReport && runState !== 'running'"
+        type="button"
         data-testid="export-full-diagnostics-json-btn"
         @click="exportFullDiagnosticsJson()"
-        class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+        class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-secondary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
       >
-        Скачать общий JSON
+        Скачать JSON
       </button>
     </div>
 
@@ -102,6 +112,34 @@
         </span>
       </div>
     </div>
+
+    <div
+      v-if="lastReport && runState !== 'running' && previewStages.length > 0"
+      data-testid="full-diagnostics-screenshots-grid"
+      class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"
+    >
+      <div
+        v-for="st in previewStages"
+        :key="st.stageId"
+        class="rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] p-2 flex flex-col gap-1.5"
+      >
+        <div class="flex items-center justify-between gap-1 text-xs font-mono">
+          <span class="text-[var(--arc-text-primary)] truncate">{{ st.stageId }}</span>
+          <span :class="st.status === 'PASS' ? 'text-[var(--status-ok)]' : st.status === 'FAIL' ? 'text-[var(--status-err)]' : 'text-[var(--status-warn)]'">
+            {{ st.status }}
+          </span>
+        </div>
+        <div class="w-full aspect-video rounded-[6px] border border-[var(--arc-hairline)] bg-[var(--arc-frame)] overflow-hidden flex items-center justify-center">
+          <img
+            v-if="isValidPng(st.screenshotDataUrl)"
+            :src="st.screenshotDataUrl!"
+            :alt="st.labelRu"
+            class="w-full h-full object-contain"
+          />
+          <span v-else class="text-xs font-mono text-[var(--arc-text-muted)]">НЕТ КАДРА</span>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -111,6 +149,7 @@ import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-l
 import { useSettingsStore } from '../../../stores/settings.store';
 import { useFullDiagnosticsSuite } from '../../../composables/useFullDiagnosticsSuite';
 import { formatDiagDuration } from '../../../logic/mali-isolation-progress';
+import { isValidReportPngDataUri } from '../../../../../../shared/diagnostics/unified-gpu-report-html';
 
 const settingsStore = useSettingsStore();
 const {
@@ -121,8 +160,17 @@ const {
   lastActionError,
   runFullDiagnosticsSuite,
   cancelFullDiagnosticsSuite,
+  exportFullDiagnosticsHtml,
   exportFullDiagnosticsJson,
 } = useFullDiagnosticsSuite();
+
+const previewStages = computed(
+  () => lastReport.value?.stages.gpuEnvironment.report?.lightingStages ?? []
+);
+
+function isValidPng(url: string | null | undefined): boolean {
+  return Boolean(url && isValidReportPngDataUri(url));
+}
 
 const isFullLightsActive = computed(
   () => settingsStore.graphicsConfig.dynamicPointLights === 'full'
@@ -151,6 +199,6 @@ function handleSwitchToUltra(): void {
 }
 
 function handleRunClick(): void {
-  void runFullDiagnosticsSuite({ autoExportJson: true });
+  void runFullDiagnosticsSuite({ autoExportHtml: true });
 }
 </script>

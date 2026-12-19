@@ -19,7 +19,7 @@
       <SettingsGroup
         indexLabel="01"
         title="Диагностика рендера и GPU"
-        description="Одна кнопка запускает все проверки по очереди и сохраняет один общий JSON-файл."
+        description="Одна кнопка запускает все проверки по очереди и сохраняет единый HTML-отчёт со скриншотами."
         :badgeText="centerBadgeText"
       >
         <SettingsBlock
