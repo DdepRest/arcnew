@@ -130,6 +130,17 @@ function validateAndNormalizeAdaptiveOverrides(
     particleDensityCap = r.particleDensityCap;
   }
 
+  let dynamicPointLights: GraphicsLightTier | null = null;
+  if (r.dynamicPointLights !== undefined && r.dynamicPointLights !== null) {
+    if (
+      typeof r.dynamicPointLights !== 'string' ||
+      !VALID_LIGHTS.has(r.dynamicPointLights as GraphicsLightTier)
+    ) {
+      return null;
+    }
+    dynamicPointLights = r.dynamicPointLights as GraphicsLightTier;
+  }
+
   if (r.disableAo !== undefined && typeof r.disableAo !== 'boolean') return null;
   if (r.disableVolumetricRays !== undefined && typeof r.disableVolumetricRays !== 'boolean') {
     return null;
@@ -142,6 +153,7 @@ function validateAndNormalizeAdaptiveOverrides(
     bloomResolutionScale,
     particleDensityCap,
     disableVolumetricRays: Boolean(r.disableVolumetricRays),
+    dynamicPointLights,
     disableExtraLights: Boolean(r.disableExtraLights),
   };
 }

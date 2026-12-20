@@ -1,4 +1,4 @@
-import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
+import type { GraphicsConfig, GraphicsLightTier } from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import type { AdaptiveRuntimeOverrides, QualityManagerStateSnapshot } from './reactor-quality-manager';
 import type { Stage1DiagnosticMode } from './reactor-neutral-only-diagnostic';
@@ -265,6 +265,7 @@ export interface NormalizedAdaptiveOverrides {
   bloomResolutionScale: number | null;
   particleDensityCap: number | null;
   disableVolumetricRays: boolean;
+  dynamicPointLights: GraphicsLightTier | null;
   disableExtraLights: boolean;
 }
 

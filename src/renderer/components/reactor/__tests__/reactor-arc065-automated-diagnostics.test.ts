@@ -50,7 +50,10 @@ import {
   buildReactorDiagnosticsHtmlReport,
   escapeHtml,
 } from '../modules/reactor-diagnostics-report';
-import { createGraphicsQualityManager } from '../modules/reactor-quality-manager';
+import {
+  createGraphicsQualityManager,
+  type AdaptiveRuntimeOverrides,
+} from '../modules/reactor-quality-manager';
 
 // Minimal valid 1x1 PNG Base64 (starts with 89 50 4E 47 0D 0A 1A 0A -> "iVBORw0KGgo")
 const VALID_PNG_DATA_URL =
@@ -235,12 +238,13 @@ function createDiagnosticsHarness() {
   let effectiveRenderScale = 1.0;
   let pixelRatio = 1.0;
   let webglState: 'available' | 'lost' | 'unavailable' = 'available';
-  let adaptiveOverrides = {
-    renderScale: null as number | null,
+  let adaptiveOverrides: AdaptiveRuntimeOverrides = {
+    renderScale: null,
     disableAo: false,
-    bloomResolutionScale: null as number | null,
-    particleDensityCap: null as number | null,
+    bloomResolutionScale: null,
+    particleDensityCap: null,
     disableVolumetricRays: false,
+    dynamicPointLights: null,
     disableExtraLights: false,
   };
 
@@ -313,8 +317,11 @@ function createDiagnosticsHarness() {
     setWebglState: (st: 'available' | 'lost' | 'unavailable') => {
       webglState = st;
     },
-    setAdaptive: (o: Partial<typeof adaptiveOverrides>) => {
+    setAdaptive: (o: Partial<AdaptiveRuntimeOverrides>) => {
       adaptiveOverrides = { ...adaptiveOverrides, ...o };
+    },
+    replaceAdaptive: (next: AdaptiveRuntimeOverrides) => {
+      adaptiveOverrides = { ...next };
     },
     cleanup,
   };
@@ -806,6 +813,132 @@ describe('ARC-065 — One-Click Automated Reactor Diagnostics (Rev 9)', () => {
       expect(leakedRes.violations.some((v: string) => v.includes('Run Reactor Diagnostic'))).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('14. ARC-120: normalizes, validates, isolates, fingerprints, and escapes dynamicPointLights in diagnostics', async () => {
+    const h = createDiagnosticsHarness();
+    try {
+      const settingsStore = useSettingsStore();
+      settingsStore.applyGraphicsPreset('Balanced');
+      const storeSource = {
+        graphicsPreset: settingsStore.graphicsPreset,
+        graphicsQuality: settingsStore.graphicsQuality,
+        showcaseActive: settingsStore.showcaseActive,
+        graphicsConfig: settingsStore.graphicsConfig,
+      };
+      const baseBridge = (window as any).__reactorGpuAudit;
+
+      // A. Normalization: missing property -> null, explicit null -> null, valid tiers preserved
+      h.replaceAdaptive({
+        renderScale: null,
+        disableAo: false,
+        bloomResolutionScale: null,
+        particleDensityCap: null,
+        disableVolumetricRays: false,
+        disableExtraLights: false,
+      });
+      const omittedSnap = captureCurrentGraphicsSnapshot(storeSource, baseBridge);
+      expect(omittedSnap.runtimeConfigAvailable).toBe(true);
+      expect(omittedSnap.runtimeParameters?.adaptiveOverrides.dynamicPointLights).toBeNull();
+
+      h.setAdaptive({ dynamicPointLights: null });
+      const nullSnap = captureCurrentGraphicsSnapshot(storeSource, baseBridge);
+      expect(nullSnap.runtimeConfigAvailable).toBe(true);
+      expect(nullSnap.runtimeParameters?.adaptiveOverrides.dynamicPointLights).toBeNull();
+
+      for (const tier of ['eco', 'standard', 'full'] as const) {
+        h.setAdaptive({ dynamicPointLights: tier });
+        const snap = captureCurrentGraphicsSnapshot(storeSource, baseBridge);
+        expect(snap.runtimeConfigAvailable).toBe(true);
+        expect(snap.runtimeParameters?.adaptiveOverrides.dynamicPointLights).toBe(tier);
+      }
+
+      // B. Validation: reject invalid types and unsupported tier strings
+      const invalidValues: unknown[] = [123, true, {}, '', 'ECO', 'minimal'];
+      for (const invalidValue of invalidValues) {
+        const invalidBridge = {
+          ...baseBridge,
+          getAdaptiveOverrides: () => ({
+            renderScale: null,
+            disableAo: false,
+            bloomResolutionScale: null,
+            particleDensityCap: null,
+            disableVolumetricRays: false,
+            disableExtraLights: false,
+            dynamicPointLights: invalidValue,
+          }),
+        };
+        const invalidSnap = captureCurrentGraphicsSnapshot(storeSource, invalidBridge);
+        expect(invalidSnap.runtimeConfigAvailable).toBe(false);
+        expect(invalidSnap.runtimeParameters).toBeNull();
+        expect(invalidSnap.runtimeTelemetryError).toContain('adaptiveOverrides');
+      }
+
+      // C. Independence from disableExtraLights
+      const independenceCases: Array<{
+        dynamicPointLights: 'eco' | 'standard' | null;
+        disableExtraLights: boolean;
+      }> = [
+        { dynamicPointLights: 'eco', disableExtraLights: false },
+        { dynamicPointLights: null, disableExtraLights: true },
+        { dynamicPointLights: 'standard', disableExtraLights: true },
+      ];
+      for (const c of independenceCases) {
+        h.replaceAdaptive({
+          renderScale: null,
+          disableAo: false,
+          bloomResolutionScale: null,
+          particleDensityCap: null,
+          disableVolumetricRays: false,
+          dynamicPointLights: c.dynamicPointLights,
+          disableExtraLights: c.disableExtraLights,
+        });
+        const snap = captureCurrentGraphicsSnapshot(storeSource, baseBridge);
+        expect(snap.runtimeConfigAvailable).toBe(true);
+        expect(snap.runtimeParameters?.adaptiveOverrides.dynamicPointLights).toBe(
+          c.dynamicPointLights
+        );
+        expect(snap.runtimeParameters?.adaptiveOverrides.disableExtraLights).toBe(
+          c.disableExtraLights
+        );
+      }
+
+      // D. Fingerprint: changing only dynamicPointLights from null -> 'eco' changes fingerprint
+      h.replaceAdaptive({
+        renderScale: null,
+        disableAo: false,
+        bloomResolutionScale: null,
+        particleDensityCap: null,
+        disableVolumetricRays: false,
+        dynamicPointLights: null,
+        disableExtraLights: false,
+      });
+      const beforeFp = captureCurrentGraphicsSnapshot(storeSource, baseBridge);
+
+      h.setAdaptive({ dynamicPointLights: 'eco' });
+      const afterFp = captureCurrentGraphicsSnapshot(storeSource, baseBridge);
+
+      expect(beforeFp.runtimeConfigAvailable).toBe(true);
+      expect(afterFp.runtimeConfigAvailable).toBe(true);
+      expect(afterFp.runtimeEffectiveConfig).toEqual(beforeFp.runtimeEffectiveConfig);
+      expect(afterFp.fingerprint).not.toBe(beforeFp.fingerprint);
+
+      // E. HTML serialization: verify escaped HTML entities (not unescaped JSON quotes)
+      frameTickerId = setInterval(() => {
+        if (h.isLeaseActive()) {
+          (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
+        }
+      }, 10);
+
+      const report = await runReactorDiagnostics();
+      expect(report).not.toBeNull();
+      const html = buildReactorDiagnosticsHtmlReport(report!);
+      expect(html).toContain('&quot;dynamicPointLights&quot;:&quot;eco&quot;');
+      expect(html).toContain('&quot;disableExtraLights&quot;:false');
+      expect(html).not.toContain('"dynamicPointLights":"eco"');
+    } finally {
+      h.cleanup();
     }
   });
 });
