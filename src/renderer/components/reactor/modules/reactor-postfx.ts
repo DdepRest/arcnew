@@ -22,43 +22,22 @@ import {
 import { ARC098_PIPELINE_FLAGS, ArcMsaaScenePass } from './reactor-postfx-msaa';
 import { ArcLinearBloomPass } from './reactor-postfx-bloom';
 import { attachArcGtaoAdapter, type ArcGtaoAdapterResult } from './reactor-postfx-gtao';
+import { shouldDeferMsaaCopyToGtao } from './reactor-postfx-gtao-blend';
 import { attachGtaoScissorController, type GtaoScissorController } from './reactor-postfx-scissor';
 import { resolveComposerPassLabels } from './reactor-runtime-profiler-metrics';
+import type {
+  ReactorBloomPassLike,
+  ReactorPostFX,
+  ReactorPostFxAntialiasingState,
+  ReactorPostFxMemoryInfo,
+} from './reactor-postfx.types';
 
-export interface ReactorPostFxAntialiasingState {
-  renderTarget1Samples: number; renderTarget2Samples: number;
-  renderTarget1TextureType: number; renderTarget2TextureType: number;
-  fxaaPassEnabled: boolean; sceneTargetSamples?: number;
-  requestedMsaaSamples?: number; runtimeEffectiveMsaa?: number; singleResolveMsaa?: boolean;
-}
-
-export interface ReactorPostFxMemoryInfo {
-  composerWidth: number; composerHeight: number; composerSamples: number; composerIsHalfFloat: boolean;
-  singleResolveMsaa?: boolean;
-  sceneMsaaWidth: number; sceneMsaaHeight: number; sceneMsaaSamples: number;
-  emergencyDepthFallbackActive: boolean;
-  gtaoEnabled: boolean; gtaoWidth: number; gtaoHeight: number;
-  bloomEnabled: boolean; bloomWidth: number; bloomHeight: number; bokehAllocated: boolean;
-}
-
-export type ReactorBloomPassLike = UnrealBloomPass | ArcLinearBloomPass;
-
-export interface ReactorPostFX {
-  composer: EffectComposer; bloomPass: ReactorBloomPassLike;
-  colorGradePass?: ColorGradePassLike; readonly gtaoPass: GTAOPass | null; readonly bokehPass: BokehPass | null;
-  applyGraphicsConfig: (config: GraphicsConfig, caps?: GpuCapabilities | null, options?: { requestedMsaaSamples?: number }) => void;
-  setAdaptiveRenderScale: (scale: number | null) => void;
-  setAdaptiveOverrides: (overrides: { renderScale?: number | null; disableAo?: boolean; bloomResolutionScale?: number | null; gtaoResolutionScale?: number | null }) => void;
-  setHeadroomConfirmed?: (confirmed: boolean) => void;
-  updateSize: (width: number, height: number) => void;
-  updateGtaoScissor?: (centerWorld: THREE.Vector3, boundingRadiusWorld: number) => void;
-  handleContextRestored?: (caps?: GpuCapabilities | null) => void;
-  getEffectiveDpr: () => number; getEffectiveRenderScale: () => number;
-  getAntialiasingState?: () => ReactorPostFxAntialiasingState;
-  getMemoryTargetInfo?: () => ReactorPostFxMemoryInfo;
-  getEnabledPassLabels?: () => string[];
-  dispose: () => void;
-}
+export type {
+  ReactorBloomPassLike,
+  ReactorPostFX,
+  ReactorPostFxAntialiasingState,
+  ReactorPostFxMemoryInfo,
+};
 
 export function createReactorPostFX(
   scene: THREE.Scene,
@@ -185,14 +164,37 @@ export function createReactorPostFX(
       const initGtao = resolveGtaoPassSettings(activeConfig.aoMode === 'gtao');
       created.updateGtaoMaterial(initGtao.gtaoMaterial); created.updatePdMaterial({ ...GTAO_DENOISE_CONFIG });
       created.blendIntensity = initGtao.blendIntensity; created.enabled = false;
-      adapter = attachArcGtaoAdapter(created); scissor = attachGtaoScissorController(created);
+      const msaaPassRef = msaaScenePass;
+      adapter = attachArcGtaoAdapter(
+        created,
+        msaaPassRef
+          ? {
+              consumeDeferredSceneTarget: () => msaaPassRef.consumeDeferredResolvedTarget(),
+              flushDeferredSceneTarget: (r, src, dst) => msaaPassRef.copyTargetToBuffer(r, src, dst),
+            }
+          : undefined
+      );
+      scissor = attachGtaoScissorController(created);
       const anchorIdx = composer.passes.findIndex((p) => p === msaaScenePass || p?.constructor?.name === 'RenderPass');
       if (anchorIdx >= 0) composer.passes.splice(anchorIdx + 1, 0, created); else composer.passes.unshift(created);
       inserted = true; gtaoAdapter = adapter; gtaoScissor = scissor; gtaoPass = created;
+      if (msaaPassRef) {
+        msaaPassRef.setShouldDeferMsaaCopy(() =>
+          shouldDeferMsaaCopyToGtao({
+            composerPasses: composer.passes,
+            composerRenderToScreen: composer.renderToScreen,
+            msaaPass: msaaPassRef,
+            gtaoPass,
+            gtaoAdapter,
+            hasDeferredCallbacks: true,
+          })
+        );
+      }
     } catch (err) {
       if (inserted && created) { const idx = composer.passes.indexOf(created); if (idx >= 0) composer.passes.splice(idx, 1); }
       for (const res of [scissor, adapter, created]) { try { res?.dispose(); } catch {} }
       console.warn('[ReactorPostFX] GTAOPass unavailable, continuing without AO:', err);
+      msaaScenePass?.setShouldDeferMsaaCopy(null);
       gtaoFailed = true; gtaoPass = null; gtaoScissor = null; gtaoAdapter = null;
     }
     return gtaoPass;

@@ -1,5 +1,25 @@
 import * as THREE from 'three';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import {
+  areGtaoFuseTargetsCompatible,
+  buildDepthlessTargetOptions,
+  collectExtraDisposableMaterials,
+  createFusedMsaaGtaoBlendMaterial,
+  isDisposable,
+  isMaterialWithUniforms,
+  isNoBlendingMaterial,
+  isRecord,
+  isRenderTargetLike,
+  isUniformLike,
+  isValidReplacementTarget,
+  restorePassStockFallback,
+  safeDisposeResource,
+  setReflectOrThrow,
+  type DisposableResource,
+  type MaterialWithUniforms,
+  type RenderTargetLike,
+  type UniformLike,
+} from './reactor-postfx-gtao-blend';
 
 export type ArcGtaoAdapterMode = 'in-place' | 'fallback-default';
 
@@ -7,27 +27,6 @@ export interface ArcGtaoAdapterResult {
   readonly isSupported: boolean;
   readonly mode: ArcGtaoAdapterMode;
   dispose: () => void;
-}
-
-interface DisposableResource {
-  dispose: () => void;
-}
-
-interface UniformLike {
-  value: unknown;
-}
-
-interface MaterialWithUniforms extends DisposableResource {
-  blending: THREE.Blending;
-  uniforms: Record<string, UniformLike | undefined>;
-}
-
-interface RenderTargetLike extends DisposableResource {
-  width: number;
-  height: number;
-  depthBuffer: boolean;
-  stencilBuffer: boolean;
-  texture: THREE.Texture;
 }
 
 type GtaoRenderPassFn = (
@@ -68,57 +67,16 @@ export interface ArcGtaoAdapterOptions {
     height: number,
     options: THREE.RenderTargetOptions
   ) => THREE.WebGLRenderTarget;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function isDisposable(value: unknown): value is DisposableResource {
-  return isRecord(value) && typeof value.dispose === 'function';
-}
-
-function isUniformLike(value: unknown): value is UniformLike {
-  return isRecord(value) && 'value' in value;
-}
-
-function isValidTexture(value: unknown): value is THREE.Texture {
-  return isRecord(value) && (value instanceof THREE.Texture || 'minFilter' in value);
-}
-
-function isRenderTargetLike(value: unknown): value is RenderTargetLike {
-  return (
-    isRecord(value) &&
-    typeof value.width === 'number' &&
-    typeof value.height === 'number' &&
-    typeof value.depthBuffer === 'boolean' &&
-    typeof value.stencilBuffer === 'boolean' &&
-    typeof value.dispose === 'function' &&
-    isValidTexture(value.texture)
-  );
-}
-
-function isMaterialWithUniforms(value: unknown): value is MaterialWithUniforms {
-  return (
-    isDisposable(value) &&
-    typeof (value as { blending?: unknown }).blending === 'number' &&
-    isRecord((value as { uniforms?: unknown }).uniforms)
-  );
-}
-
-function isNoBlendingMaterial(value: unknown): boolean {
-  return isRecord(value) && (value as { blending?: unknown }).blending === THREE.NoBlending;
-}
-
-function collectExtraDisposableMaterials(pass: object): DisposableResource[] {
-  const result: DisposableResource[] = [];
-  for (const key of ['gtaoMaterial', 'blendMaterial'] as const) {
-    const candidate = Reflect.get(pass, key);
-    if (isDisposable(candidate) && !result.includes(candidate)) {
-      result.push(candidate);
-    }
-  }
-  return result;
+  /** ARC-116B: Atomic pair — consumes deferred MSAA scene target once (must be paired with flush). */
+  consumeDeferredSceneTarget?: () => THREE.WebGLRenderTarget | null;
+  /** ARC-116B: Flushes a deferred MSAA scene target to readBuffer using the shared copy helper. */
+  flushDeferredSceneTarget?: (
+    renderer: THREE.WebGLRenderer,
+    sourceTarget: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget
+  ) => void;
+  /** Optional factory hook for unit tests; defaults to createFusedMsaaGtaoBlendMaterial. */
+  createFusedBlendMaterial?: () => THREE.ShaderMaterial;
 }
 
 function resolveGtaoAdapterInternals(pass: object): GtaoAdapterInternals | null {
@@ -160,65 +118,14 @@ function resolveGtaoAdapterInternals(pass: object): GtaoAdapterInternals | null 
   };
 }
 
-function buildDepthlessTargetOptions(source: RenderTargetLike): THREE.RenderTargetOptions {
-  const tex = source.texture;
-  const options: THREE.RenderTargetOptions = {
-    type: THREE.HalfFloatType,
-    depthBuffer: false,
-    stencilBuffer: false,
-    generateMipmaps: false,
-  };
-  if (typeof tex.format === 'number') options.format = tex.format as THREE.PixelFormat;
-  if (typeof tex.minFilter === 'number') options.minFilter = tex.minFilter as THREE.MinificationTextureFilter;
-  if (typeof tex.magFilter === 'number') options.magFilter = tex.magFilter as THREE.MagnificationTextureFilter;
-  if (typeof tex.wrapS === 'number') options.wrapS = tex.wrapS as THREE.Wrapping;
-  if (typeof tex.wrapT === 'number') options.wrapT = tex.wrapT as THREE.Wrapping;
-  if (typeof tex.colorSpace === 'string') options.colorSpace = tex.colorSpace;
-  return options;
-}
-
-function isValidReplacementTarget(value: unknown): value is THREE.WebGLRenderTarget {
-  return (
-    isRenderTargetLike(value) &&
-    value.width > 0 &&
-    value.height > 0 &&
-    value.texture.type === THREE.HalfFloatType &&
-    value.depthBuffer === false &&
-    value.stencilBuffer === false
-  );
-}
-
-function setReflectOrThrow(target: object, key: string, value: unknown): void {
-  if (!Reflect.set(target, key, value)) {
-    throw new Error(`[ArcGtaoAdapter] Failed to assign property "${key}"`);
-  }
-}
-
-function safeDisposeResource(resource: DisposableResource | null | undefined, label: string): void {
-  if (!resource) return;
-  try {
-    resource.dispose();
-  } catch (err) {
-    console.warn(`[ArcGtaoAdapter] Failed to dispose ${label}:`, err);
-  }
-}
-
-function restorePassStockFallback(pass: GTAOPass): void {
-  try {
-    pass.output = GTAOPass.OUTPUT.Default;
-  } catch {}
-  try {
-    pass.needsSwap = true;
-  } catch {}
-}
-
 /**
- * ARC-111 Three.js r174 GTAOPass adapter:
+ * ARC-111 / ARC-116A / ARC-116B Three.js r174 GTAOPass adapter:
  * - Duty A (always active, including fallback): owns one-time disposal of `gtaoMaterial`
  *   and `blendMaterial`, which stock r174 `GTAOPass.dispose()` omits.
  * - Duty B (when r174 internals validate and transaction succeeds): replaces `gtaoRenderTarget`
- *   and `pdRenderTarget` with depthless HalfFloat targets and blends AO in-place onto
- *   `readBuffer` (`needsSwap = false`) when `output === Default && !renderToScreen`.
+ *   and `pdRenderTarget` with depthless HalfFloat targets, suppresses the two redundant
+ *   intermediate NoBlending clears (ARC-116A), and blends AO in-place onto `readBuffer`
+ *   (`needsSwap = false`) — fusing the deferred MSAA scene copy when compatible (ARC-116B).
  */
 export function attachArcGtaoAdapter(
   pass: GTAOPass | null | undefined,
@@ -234,8 +141,7 @@ export function attachArcGtaoAdapter(
 
   const disposeExtraMaterialsOnce = () => {
     for (let i = 0; i < extraMaterials.length; i++) {
-      const mat = extraMaterials[i];
-      safeDisposeResource(mat, 'extra material');
+      safeDisposeResource(extraMaterials[i], 'extra material');
     }
     extraMaterials.length = 0;
   };
@@ -259,6 +165,10 @@ export function attachArcGtaoAdapter(
   const createRt =
     options?.createRenderTarget ??
     ((w: number, h: number, opts: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(w, h, opts));
+  const createFusedMat = options?.createFusedBlendMaterial ?? createFusedMsaaGtaoBlendMaterial;
+  const canConsumeDeferred =
+    typeof options?.consumeDeferredSceneTarget === 'function' &&
+    typeof options?.flushDeferredSceneTarget === 'function';
 
   // PHASE 1: Prepare both replacement targets and commit fields atomically.
   const origGtaoRt = internals.gtaoRenderTarget;
@@ -268,6 +178,28 @@ export function attachArcGtaoAdapter(
   const origRender = internals.render;
   const origRenderPass = internals.renderPass;
   let suppressIntermediateClears = false;
+  let fusedBlendMaterial: THREE.ShaderMaterial | null = null;
+  let fusedMaterialFailed = false;
+
+  const ensureFusedBlendMaterial = (): THREE.ShaderMaterial | null => {
+    if (fusedBlendMaterial) return fusedBlendMaterial;
+    if (fusedMaterialFailed || disposed) return null;
+    try {
+      const mat = createFusedMat();
+      if (!isMaterialWithUniforms(mat) || !mat.uniforms.tScene || !mat.uniforms.tDiffuse || !mat.uniforms.intensity) {
+        safeDisposeResource(mat, 'invalid fused blend material');
+        fusedMaterialFailed = true;
+        return null;
+      }
+      fusedBlendMaterial = mat;
+      return mat;
+    } catch (err) {
+      fusedMaterialFailed = true;
+      console.warn('[ArcGtaoAdapter] Fused MSAA+GTAO blend material unavailable, using stock blend:', err);
+      return null;
+    }
+  };
+
   const wrappedRenderPass: GtaoRenderPassFn = (renderer, passMaterial, renderTarget, clearColor, clearAlpha) => {
     if (suppressIntermediateClears) {
       const gtaoRt = Reflect.get(target, 'gtaoRenderTarget');
@@ -284,6 +216,7 @@ export function attachArcGtaoAdapter(
     }
     origRenderPass.call(pass, renderer, passMaterial, renderTarget, clearColor, clearAlpha);
   };
+
   let nextGtaoRt: THREE.WebGLRenderTarget | null = null;
   let nextPdRt: THREE.WebGLRenderTarget | null = null;
   let committed = false;
@@ -335,12 +268,16 @@ export function attachArcGtaoAdapter(
     const prevAutoClear = renderer.autoClear;
     renderer.getClearColor(savedClearColor);
     const savedClearAlpha = renderer.getClearAlpha();
+    const deferredScene = canConsumeDeferred ? (options!.consumeDeferredSceneTarget!() ?? null) : null;
 
     const shouldDelegateStock = prevOutput !== GTAOPass.OUTPUT.Default || pass.renderToScreen === true;
     if (shouldDelegateStock) {
       pass.needsSwap = true;
       pass.output = prevOutput;
       try {
+        if (deferredScene) {
+          options!.flushDeferredSceneTarget!(renderer, deferredScene, readBuffer);
+        }
         origRender.call(pass, renderer, writeBuffer, readBuffer, deltaTime, maskActive);
       } finally {
         pass.output = prevOutput;
@@ -362,6 +299,20 @@ export function attachArcGtaoAdapter(
       if (!isRenderTargetLike(currentPdRt)) {
         throw new Error('[ArcGtaoAdapter] Active pdRenderTarget is unavailable for AO blend');
       }
+
+      if (deferredScene) {
+        const compatible = areGtaoFuseTargetsCompatible(deferredScene, readBuffer);
+        const fusedMat = compatible ? ensureFusedBlendMaterial() : null;
+        if (compatible && fusedMat) {
+          fusedMat.uniforms.tScene.value = deferredScene.texture;
+          fusedMat.uniforms.tDiffuse.value = currentPdRt.texture;
+          fusedMat.uniforms.intensity.value = pass.blendIntensity;
+          origRenderPass.call(pass, renderer, fusedMat, readBuffer);
+          return;
+        }
+        options!.flushDeferredSceneTarget!(renderer, deferredScene, readBuffer);
+      }
+
       internals.blendIntensityUniform.value = pass.blendIntensity;
       internals.blendDiffuseUniform.value = currentPdRt.texture;
       origRenderPass.call(pass, renderer, internals.blendMaterial as unknown as THREE.Material, readBuffer);
@@ -388,6 +339,8 @@ export function attachArcGtaoAdapter(
       try { pass.render = origRender as typeof pass.render; } catch {}
       try { pass.output = initialOutput; } catch {}
       try { pass.needsSwap = initialNeedsSwap; } catch {}
+      safeDisposeResource(fusedBlendMaterial, 'fused blend material');
+      fusedBlendMaterial = null;
       disposeExtraMaterialsOnce();
     },
   };

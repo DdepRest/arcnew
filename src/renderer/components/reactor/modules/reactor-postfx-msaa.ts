@@ -2,44 +2,17 @@ import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 
-export interface Arc098PipelineFlags {
-  singleResolveMsaa: boolean;
-  fusedPostFxOutput: boolean;
-  gtaoViewportScissor: boolean;
-}
+export {
+  ARC098_PIPELINE_FLAGS,
+  getArc098PipelineFlags,
+  setArc098PipelineFlags,
+  resetArc098PipelineFlags,
+  type Arc098PipelineFlags,
+} from './reactor-postfx-flags';
 
-const DEFAULT_ARC098_PIPELINE_FLAGS: Readonly<Arc098PipelineFlags> = {
-  singleResolveMsaa: true,
-  fusedPostFxOutput: true,
-  gtaoViewportScissor: true,
-};
-
-export const ARC098_PIPELINE_FLAGS: Arc098PipelineFlags = {
-  ...DEFAULT_ARC098_PIPELINE_FLAGS,
-};
-
-export function getArc098PipelineFlags(): Arc098PipelineFlags {
-  return { ...ARC098_PIPELINE_FLAGS };
-}
-
-export function setArc098PipelineFlags(patch: Partial<Arc098PipelineFlags>): Arc098PipelineFlags {
-  if (typeof patch.singleResolveMsaa === 'boolean') {
-    ARC098_PIPELINE_FLAGS.singleResolveMsaa = patch.singleResolveMsaa;
-  }
-  if (typeof patch.fusedPostFxOutput === 'boolean') {
-    ARC098_PIPELINE_FLAGS.fusedPostFxOutput = patch.fusedPostFxOutput;
-  }
-  if (typeof patch.gtaoViewportScissor === 'boolean') {
-    ARC098_PIPELINE_FLAGS.gtaoViewportScissor = patch.gtaoViewportScissor;
-  }
-  return getArc098PipelineFlags();
-}
-
-export function resetArc098PipelineFlags(): Arc098PipelineFlags {
-  ARC098_PIPELINE_FLAGS.singleResolveMsaa = DEFAULT_ARC098_PIPELINE_FLAGS.singleResolveMsaa;
-  ARC098_PIPELINE_FLAGS.fusedPostFxOutput = DEFAULT_ARC098_PIPELINE_FLAGS.fusedPostFxOutput;
-  ARC098_PIPELINE_FLAGS.gtaoViewportScissor = DEFAULT_ARC098_PIPELINE_FLAGS.gtaoViewportScissor;
-  return getArc098PipelineFlags();
+export interface ArcMsaaScenePassOptions {
+  /** Optional per-frame predicate deciding whether CopyShader blit may be deferred to in-place GTAO. */
+  shouldDeferMsaaCopy?: () => boolean;
 }
 
 /**
@@ -73,6 +46,8 @@ export class ArcMsaaScenePass extends Pass {
   private colorType: THREE.TextureDataType;
   private copyMaterial: THREE.ShaderMaterial | null = null;
   private fsQuad: FullScreenQuad | null = null;
+  private shouldDeferMsaaCopy: (() => boolean) | null = null;
+  private deferredResolvedTarget: THREE.WebGLRenderTarget | null = null;
   private readonly oldClearColor = new THREE.Color();
   private disposed = false;
 
@@ -84,7 +59,8 @@ export class ArcMsaaScenePass extends Pass {
     effectiveSamples: number,
     colorType: THREE.TextureDataType,
     clearColor: THREE.Color | null = null,
-    clearAlpha: number | null = null
+    clearAlpha: number | null = null,
+    options?: ArcMsaaScenePassOptions
   ) {
     super();
     this.scene = scene;
@@ -94,6 +70,7 @@ export class ArcMsaaScenePass extends Pass {
     this.clear = true;
     this.clearDepth = false;
     this.needsSwap = false;
+    this.shouldDeferMsaaCopy = options?.shouldDeferMsaaCopy ?? null;
 
     this.targetWidth = Math.max(1, Math.round(width));
     this.targetHeight = Math.max(1, Math.round(height));
@@ -101,6 +78,46 @@ export class ArcMsaaScenePass extends Pass {
     this.colorType = colorType;
 
     this.ensureMsaaResources();
+  }
+
+  public setShouldDeferMsaaCopy(predicate: (() => boolean) | null): void {
+    this.shouldDeferMsaaCopy = predicate;
+  }
+
+  /**
+   * Returns the deferred resolved MSAA render target once and clears the stored reference.
+   */
+  public consumeDeferredResolvedTarget(): THREE.WebGLRenderTarget | null {
+    const target = this.deferredResolvedTarget;
+    this.deferredResolvedTarget = null;
+    return target;
+  }
+
+  /**
+   * Single shared fullscreen NoBlending copy helper used by dedicated MSAA, emergency
+   * depth fallback, and GTAO adapter deferred-scene flushes.
+   */
+  public copyTargetToBuffer(
+    renderer: THREE.WebGLRenderer,
+    sourceTarget: THREE.WebGLRenderTarget,
+    destination: THREE.WebGLRenderTarget
+  ): void {
+    this.ensureCopyResources();
+    if (!this.copyMaterial || !this.fsQuad) {
+      throw new Error('[ArcMsaaScenePass] Copy resources are unavailable');
+    }
+    const oldAutoClear = renderer.autoClear;
+    const oldRenderTarget = renderer.getRenderTarget();
+    renderer.autoClear = false;
+    try {
+      this.copyMaterial.uniforms.tDiffuse.value = sourceTarget.texture;
+      renderer.setRenderTarget(destination);
+      // Fullscreen NoBlending quad overwrites destination completely — no redundant destination clear.
+      this.fsQuad.render(renderer);
+    } finally {
+      renderer.autoClear = oldAutoClear;
+      renderer.setRenderTarget(oldRenderTarget);
+    }
   }
 
   public getSceneTargetSamples(): number {
@@ -199,6 +216,7 @@ export class ArcMsaaScenePass extends Pass {
   }
 
   public configure(effectiveSamples: number, colorType: THREE.TextureDataType): boolean {
+    this.deferredResolvedTarget = null;
     const nextSamples = Math.max(0, Math.round(effectiveSamples));
     const changed = nextSamples !== this.effectiveSamples || colorType !== this.colorType;
     if (!changed && (nextSamples === 0 || this.sceneMsaaTarget !== null)) {
@@ -212,6 +230,7 @@ export class ArcMsaaScenePass extends Pass {
   }
 
   public handleContextRestored(maxSamples?: number): void {
+    this.deferredResolvedTarget = null;
     if (typeof maxSamples === 'number' && Number.isFinite(maxSamples)) {
       this.effectiveSamples = Math.min(this.effectiveSamples, Math.max(0, Math.round(maxSamples)));
     }
@@ -240,6 +259,7 @@ export class ArcMsaaScenePass extends Pass {
     _writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
   ): void {
+    this.deferredResolvedTarget = null;
     const oldAutoClear = renderer.autoClear;
     const oldRenderTarget = renderer.getRenderTarget();
     const hasCustomClearColor = this.clearColor !== null;
@@ -290,12 +310,18 @@ export class ArcMsaaScenePass extends Pass {
         // Three.js r174 WebGLRenderer resolves msaaTarget into msaaTarget.texture as render() completes.
         renderer.render(this.scene, this.camera);
 
-        this.ensureCopyResources();
-        if (this.copyMaterial && this.fsQuad) {
-          this.copyMaterial.uniforms.tDiffuse.value = msaaTarget.texture;
-          renderer.setRenderTarget(readBuffer);
-          // Fullscreen NoBlending quad overwrites readBuffer completely — no redundant destination clear.
-          this.fsQuad.render(renderer);
+        let deferCopy = false;
+        if (this.shouldDeferMsaaCopy) {
+          try {
+            deferCopy = this.shouldDeferMsaaCopy() === true;
+          } catch {
+            deferCopy = false;
+          }
+        }
+        if (deferCopy) {
+          this.deferredResolvedTarget = msaaTarget;
+        } else {
+          this.copyTargetToBuffer(renderer, msaaTarget, readBuffer);
         }
       } else if (!this.renderToScreen && readBuffer.depthBuffer === false) {
         // Emergency copy-back fallback: readBuffer has no depth attachment, so render into a 0-sample depth-enabled target and copy back.
@@ -312,12 +338,7 @@ export class ArcMsaaScenePass extends Pass {
           if (this.clear) renderer.clear(renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil);
           renderer.render(this.scene, this.camera);
 
-          this.ensureCopyResources();
-          if (this.copyMaterial && this.fsQuad) {
-            this.copyMaterial.uniforms.tDiffuse.value = fallbackTarget.texture;
-            renderer.setRenderTarget(readBuffer);
-            this.fsQuad.render(renderer);
-          }
+          this.copyTargetToBuffer(renderer, fallbackTarget, readBuffer);
         } else {
           this.emergencyDepthFallbackActive = false;
           renderer.setRenderTarget(readBuffer);
@@ -355,6 +376,7 @@ export class ArcMsaaScenePass extends Pass {
   public override dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.deferredResolvedTarget = null;
     this.disposeMsaaTarget();
     this.disposeEmergencyFallbackTarget();
     if (this.copyMaterial) {
