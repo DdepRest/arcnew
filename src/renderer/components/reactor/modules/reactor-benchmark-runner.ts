@@ -78,12 +78,15 @@ export function createReactorBenchmarkRunner(deps: BenchmarkRunnerDeps): Reactor
       gpuDrainTimeoutMs: options.gpuDrainTimeoutMs ?? 400,
     };
     const abortOnScheduleChange = options.abortOnScheduleChange ?? true;
+    const includeOfat = options.includeOfat ?? true;
     const includePassDiagnostics = options.includePassDiagnostics ?? true;
 
     const runStartWallIso = new Date().toISOString();
     const runStartMs = nowMs();
     const reportId = `arc098-${mode}-${Date.now()}`;
     const buildMeta = deps.getBuildMeta?.() ?? { version: 'dev', commit: 'unknown', commitSource: 'dev' };
+    let runtimeEnvironment: BenchmarkReport['runtimeEnvironment'];
+    try { runtimeEnvironment = deps.getRuntimeEnvironment?.(); } catch { runtimeEnvironment = undefined; }
 
     const initialUserRaw = deps.getUserState();
     const initialScheduleEnv = deps.getScheduleEnvironment();
@@ -93,9 +96,11 @@ export function createReactorBenchmarkRunner(deps: BenchmarkRunnerDeps): Reactor
         reportId,
         mode,
         ofatScope,
+        includeOfat,
         startedAtIso: runStartWallIso,
         totalDurationMs: nowMs() - runStartMs,
         buildMeta,
+        runtimeEnvironment,
         deps,
         timings,
         failureReason: blocker,
@@ -118,7 +123,7 @@ export function createReactorBenchmarkRunner(deps: BenchmarkRunnerDeps): Reactor
       ofatScope,
     });
 
-    const totalSteps = 2 + matrix.activeCases.length + (includePassDiagnostics ? matrix.passDiagnosticCases.length : 0);
+    const totalSteps = 2 + (includeOfat ? matrix.activeCases.length : 0) + (includePassDiagnostics ? matrix.passDiagnosticCases.length : 0);
     running = true;
     activeCancelReason = null;
     activeAbortController = new AbortController();
@@ -246,19 +251,21 @@ export function createReactorBenchmarkRunner(deps: BenchmarkRunnerDeps): Reactor
         });
       }
 
-      for (const ofatCase of matrix.activeCases) {
-        if (signal.aborted) break;
-        ofatResults.push(await executeFrameStep(stepRuntime, {
-          id: ofatCase.id,
-          label: ofatCase.label,
-          phase: 'ofat',
-          factor: ofatCase.factor,
-          requestedValue: ofatCase.requestedValue,
-          targetConfig: ofatCase.config,
-          autoAdjustForMeasure: false,
-          warmupMs: timings.ofatWarmupMs,
-          measureMs: timings.ofatMeasureMs,
-        }));
+      if (includeOfat) {
+        for (const ofatCase of matrix.activeCases) {
+          if (signal.aborted) break;
+          ofatResults.push(await executeFrameStep(stepRuntime, {
+            id: ofatCase.id,
+            label: ofatCase.label,
+            phase: 'ofat',
+            factor: ofatCase.factor,
+            requestedValue: ofatCase.requestedValue,
+            targetConfig: ofatCase.config,
+            autoAdjustForMeasure: false,
+            warmupMs: timings.ofatWarmupMs,
+            measureMs: timings.ofatMeasureMs,
+          }));
+        }
       }
 
       if (includePassDiagnostics && !signal.aborted) {
@@ -288,9 +295,11 @@ export function createReactorBenchmarkRunner(deps: BenchmarkRunnerDeps): Reactor
       reportId,
       mode,
       ofatScope,
+      includeOfat,
       startedAtIso: runStartWallIso,
       totalDurationMs: nowMs() - runStartMs,
       buildMeta,
+      runtimeEnvironment,
       deps,
       initialScheduleEnvironment: initialScheduleEnv,
       scheduleEnvironmentChanges: scheduleChanges,

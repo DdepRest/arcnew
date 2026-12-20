@@ -22,16 +22,19 @@ import {
   type BottleneckClass,
 } from './reactor-bottleneck-classifier';
 import { evaluateAdaptiveSampleDecision } from './reactor-adaptive-headroom';
+import { emitAdaptiveTelemetryEvents } from './reactor-quality-manager-telemetry';
 import type {
   AdaptiveFrameSampleInput,
   AdaptiveRuntimeOverrides,
+  AdaptiveTelemetryObserver,
+  AdaptiveTelemetryObserverEvent,
   BenchmarkExitInstruction,
   GraphicsQualityManager,
   IntentionalThrottleReason,
   QualityManagerStateSnapshot,
 } from './reactor-quality-manager.types';
 
-export type { AdaptiveFrameSampleInput, AdaptiveRuntimeOverrides, BenchmarkExitInstruction, GraphicsQualityManager, IntentionalThrottleReason, QualityManagerStateSnapshot };
+export type { AdaptiveFrameSampleInput, AdaptiveRuntimeOverrides, AdaptiveTelemetryObserver, AdaptiveTelemetryObserverEvent, BenchmarkExitInstruction, GraphicsQualityManager, IntentionalThrottleReason, QualityManagerStateSnapshot };
 
 export function buildOverridesForDegradationStep(
   step: number,
@@ -82,6 +85,7 @@ export function createGraphicsQualityManager(params: {
   let transientPinned = false;
   let prevPmrem: GraphicsConfig['pmremQuality'] | null = null;
   let prevTexKey = '';
+  let adaptiveTelemetryObserver: AdaptiveTelemetryObserver | null = null;
 
   const getRawSource = (): GraphicsConfig =>
     transientDiagnosticConfig !== null
@@ -327,26 +331,28 @@ export function createGraphicsQualityManager(params: {
       prevLowFpsStreak: lowFpsStreak,
       prevHighFpsStreak: highFpsStreak,
     });
+    const prevStep = currentStep;
+    const prevHeadroomConfirmed = headroomConfirmed;
     headroomStreak = decision.headroomStreak;
     headroomConfirmed = decision.headroomConfirmed;
     lowFpsStreak = decision.lowFpsStreak;
     highFpsStreak = decision.highFpsStreak;
     if (decision.notifyPostFx !== null) postfx.setHeadroomConfirmed?.(decision.notifyPostFx);
 
+    let changed = false;
     if (decision.action !== 'none') {
+      changed = true;
       currentStep = decision.nextStep;
       cooldownUntilMs = sample.nowMs + decision.cooldownMs;
-      if (decision.action === 'degrade') {
-        const tag = lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO';
-        activeReason = `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(fps)} FPS)`;
-      } else {
-        activeReason = currentStep > 0 ? `Авто-адаптация: Ступень ${currentStep}/4` : null;
-      }
+      const tag = lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO';
+      activeReason = decision.action === 'degrade'
+        ? `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(fps)} FPS)`
+        : currentStep > 0 ? `Авто-адаптация: Ступень ${currentStep}/4` : null;
       adaptiveOverrides = buildBottleneckAwareOverrides(currentStep, lastBottleneck, getSanitizedSource(), capabilities);
       applyAllSubsystems();
-      return { changed: true, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
-    return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
+    try { emitAdaptiveTelemetryEvents(adaptiveTelemetryObserver, { prevStep, nextStep: currentStep, prevHeadroomConfirmed, decision, bottleneck: lastBottleneck }); } catch {}
+    return { changed, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
   };
 
   return {
@@ -369,10 +375,12 @@ export function createGraphicsQualityManager(params: {
     getEffectiveRenderScale: () => effectiveConfig.renderScale,
     getDegradationStep: () => currentStep,
     getBottleneckState: () => ({ kind: lastBottleneck, confidence: lastBottleneckConfidence, headroomConfirmed }),
+    setAdaptiveTelemetryObserver: (observer) => { adaptiveTelemetryObserver = observer; },
     evaluateAdaptiveFrameSample,
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      adaptiveTelemetryObserver = null;
       if (transientPinned) { transientPinned = false; textureRegistry.setPinnedForSession?.(false); }
       studioEnv.dispose();
     },

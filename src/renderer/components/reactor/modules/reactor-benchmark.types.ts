@@ -2,8 +2,6 @@ import type {
   GraphicsConfig,
   GraphicsPmremQuality,
 } from '../../../features/settings/logic/graphics-presets';
-import type { PerfTargetFps } from '../../../../shared/config/perf-config';
-import type { PerformanceMode } from '../../../features/modules/types/performance.types';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import type { PbrTextureTier, ReactorTextureRegistry, TextureTierReadyStatus } from './reactor-texture-registry';
 import type { BottleneckClass } from './reactor-bottleneck-classifier';
@@ -13,27 +11,50 @@ import type {
   IntentionalThrottleReason,
 } from './reactor-quality-manager.types';
 import type {
-  DisplayRefreshSourceKind,
-  DisplayRefreshStatus,
-} from './reactor-frame-scheduler';
-import type {
   EstimatedGpuResourceMemory,
   ReactorRuntimeProfiler,
 } from './reactor-runtime-profiler';
 import type { WebglRuntimeState } from './reactor-diagnostics-types';
+import type {
+  AdaptiveStepBoundarySnapshot,
+  BenchmarkAdaptiveTelemetryEvent,
+  BenchmarkMatrixPlan,
+  BenchmarkOfatCasePlan,
+  BenchmarkOfatFactorId,
+  BenchmarkOfatScope,
+  BenchmarkPassDiagnosticCasePlan,
+  BenchmarkRuntimeEnvironment,
+  BenchmarkScheduleChangeEvent,
+  BenchmarkScheduleEnvironmentSnapshot,
+  BenchmarkSkipReason,
+  BenchmarkSkippedCase,
+  BenchmarkUserStateSnapshot,
+} from './reactor-benchmark-telemetry.types';
+
+export type {
+  AdaptiveDprSnapshot,
+  AdaptiveProfilerSnapshot,
+  AdaptiveStepBoundarySnapshot,
+  AdaptiveTelemetryEventContext,
+  BenchmarkAdaptiveTelemetryEvent,
+  BenchmarkMatrixPlan,
+  BenchmarkOfatCasePlan,
+  BenchmarkOfatFactorId,
+  BenchmarkOfatScope,
+  BenchmarkPassDiagnosticCasePlan,
+  BenchmarkRuntimeEnvironment,
+  BenchmarkScheduleChangeEvent,
+  BenchmarkScheduleEnvironmentSnapshot,
+  BenchmarkSkipReason,
+  BenchmarkSkippedCase,
+  BenchmarkUserStateSnapshot,
+  TimerlessRecoveryStatus,
+} from './reactor-benchmark-telemetry.types';
 
 export type BenchmarkSuiteMode = 'quick' | 'full';
-export type BenchmarkOfatScope = 'all' | 'extremes';
 export type BenchmarkRunStatus = 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
 export type BenchmarkPhaseKind = 'ab' | 'ofat' | 'pass_diagnostic';
 export type BenchmarkReportFormat = 'json' | 'markdown';
-
-export type BenchmarkSkipReason =
-  | 'unsupported_by_gpu'
-  | 'ao_pass_unavailable'
-  | 'sanitized_by_capabilities'
-  | 'matches_baseline'
-  | 'baseline_bloom_disabled';
 
 export type BenchmarkMeasurementValidity =
   | 'valid'
@@ -53,18 +74,6 @@ export type BenchmarkCancelReason =
   | 'visibility_lost'
   | 'reactor_disposed'
   | 'runtime_error';
-
-export type BenchmarkOfatFactorId =
-  | 'renderScale'
-  | 'msaaSamples'
-  | 'aoMode'
-  | 'shadowQuality'
-  | 'bloomResolutionScale'
-  | 'dynamicPointLights'
-  | 'volumetricRays'
-  | 'particleDensity'
-  | 'textureResolution'
-  | 'pmremQuality';
 
 export interface BenchmarkNumericSummary {
   avg: number | null;
@@ -114,86 +123,6 @@ export interface BenchmarkReadinessResult {
   failureReason: string | null;
 }
 
-export interface BenchmarkScheduleEnvironmentSnapshot {
-  policyMode: PerformanceMode;
-  policyTargetFps: number;
-  isOperatorOverride: boolean;
-  userTargetFps: PerfTargetFps | string;
-  appliedDisableVsync: boolean;
-  displayRefreshStatus: DisplayRefreshStatus;
-  displayRefreshHz: number | null;
-  displayRefreshSource: DisplayRefreshSourceKind;
-  displayCap: number | null;
-  ecoState: string;
-  ecoHidden: boolean;
-  isHighComputeLoad: boolean;
-  activeTab: string;
-  pageHidden: boolean;
-  paused: boolean;
-  effectiveTargetFps: number | null;
-  budgetTargetFps: number;
-  intentionalThrottleReason: IntentionalThrottleReason;
-}
-
-export interface BenchmarkScheduleChangeEvent {
-  atOffsetMs: number;
-  kind:
-    | 'display_refresh_changed'
-    | 'display_refresh_source_changed'
-    | 'policy_changed'
-    | 'vsync_changed'
-    | 'eco_or_load_changed'
-    | 'visibility_or_tab_changed'
-    | 'target_fps_changed';
-  affectsSchedule: boolean;
-  detail: string;
-  before: Partial<BenchmarkScheduleEnvironmentSnapshot>;
-  after: Partial<BenchmarkScheduleEnvironmentSnapshot>;
-}
-
-export interface BenchmarkUserStateSnapshot {
-  graphicsConfig: GraphicsConfig;
-  graphicsPreset: string;
-  autoAdjustGraphics: boolean;
-  showcaseActive: boolean;
-  targetFps: PerfTargetFps | string;
-  appliedDisableVsync: boolean;
-}
-
-export interface BenchmarkOfatCasePlan {
-  id: string;
-  label: string;
-  factor: BenchmarkOfatFactorId;
-  requestedValue: GraphicsConfig[BenchmarkOfatFactorId];
-  config: GraphicsConfig;
-}
-
-export interface BenchmarkSkippedCase {
-  id: string;
-  label: string;
-  factor: BenchmarkOfatFactorId;
-  requestedValue: GraphicsConfig[BenchmarkOfatFactorId];
-  reason: BenchmarkSkipReason;
-  detail: string;
-}
-
-export interface BenchmarkPassDiagnosticCasePlan {
-  id: string;
-  label: string;
-  sourceCaseId: string;
-  config: GraphicsConfig;
-}
-
-export interface BenchmarkMatrixPlan {
-  scope: BenchmarkOfatScope;
-  totalCatalogSlots: number;
-  evaluatedSlots: number;
-  sanitizedBaseline: GraphicsConfig;
-  activeCases: BenchmarkOfatCasePlan[];
-  skippedCases: BenchmarkSkippedCase[];
-  passDiagnosticCases: BenchmarkPassDiagnosticCasePlan[];
-}
-
 export interface BenchmarkFrameRunResult {
   id: string;
   label: string;
@@ -237,6 +166,9 @@ export interface BenchmarkFrameRunResult {
   warmupConfigUnchanged: boolean;
   throttledDuringMeasure: boolean;
   throttleReasonsObserved: IntentionalThrottleReason[];
+  adaptiveSnapshotAtStart?: AdaptiveStepBoundarySnapshot;
+  adaptiveSnapshotAtEnd?: AdaptiveStepBoundarySnapshot;
+  adaptiveTelemetryEvents?: BenchmarkAdaptiveTelemetryEvent[];
 }
 
 export interface BenchmarkPassDiagnosticRunResult {
@@ -287,6 +219,7 @@ export interface BenchmarkReport {
   status: BenchmarkRunStatus;
   mode: BenchmarkSuiteMode;
   ofatScope: BenchmarkOfatScope;
+  includeOfat?: boolean;
   startedAtIso: string;
   completedAtIso: string;
   totalDurationMs: number;
@@ -295,6 +228,7 @@ export interface BenchmarkReport {
     commit: string;
     commitSource: string;
   };
+  runtimeEnvironment?: BenchmarkRuntimeEnvironment;
   gpuCapabilities: GpuCapabilities;
   initialScheduleEnvironment: BenchmarkScheduleEnvironmentSnapshot;
   finalScheduleEnvironment: BenchmarkScheduleEnvironmentSnapshot;
@@ -346,6 +280,7 @@ export interface BenchmarkRunOptions {
   readinessTimeoutMs?: number;
   gpuDrainTimeoutMs?: number;
   abortOnScheduleChange?: boolean;
+  includeOfat?: boolean;
   includePassDiagnostics?: boolean;
   onProgress?: (status: BenchmarkStatusSnapshot) => void;
 }
@@ -387,6 +322,9 @@ export interface BenchmarkRunnerDeps {
   isBottleneckOverrideActive: () => boolean;
   syncAdaptiveTelemetry?: () => void;
   getBuildMeta?: () => { version: string; commit: string; commitSource: string };
+  getEffectiveDpr?: () => number | null;
+  getDrawingBufferSize?: () => { width: number; height: number } | null;
+  getRuntimeEnvironment?: () => BenchmarkRuntimeEnvironment;
   nowMs?: () => number;
   waitMs?: (ms: number, signal?: AbortSignal) => Promise<void>;
   tickMs?: number;

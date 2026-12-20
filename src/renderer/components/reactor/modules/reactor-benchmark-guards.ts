@@ -172,6 +172,7 @@ export function restoreBenchmarkRuntimeState(params: {
   const warnings: string[] = [];
   let strategy: BenchmarkRestorationReport['strategy'] = 'none';
 
+  try { deps.qualityManager.setAdaptiveTelemetryObserver?.(null); } catch (e) { errors.push(String(e)); }
   try { deps.profiler.setSampleObservers(null); } catch (e) { errors.push(String(e)); }
   try { deps.profiler.setGpuQueryIssuancePaused(false); } catch (e) { errors.push(String(e)); }
   try { deps.profiler.setGpuTimingMode(initialGpuTimingMode); } catch (e) { errors.push(String(e)); }

@@ -61,6 +61,35 @@ export interface QualityManagerStateSnapshot {
   remainingCooldownMs: number;
 }
 
+export type AdaptiveTelemetryObserverEvent =
+  | {
+      kind: 'headroom_confirmed' | 'headroom_lost';
+      fromStep: number;
+      toStep: number;
+      bottleneck: BottleneckClass;
+      headroomConfirmed: boolean;
+      headroomStreak: number;
+    }
+  | {
+      kind: 'step_degraded';
+      fromStep: number;
+      toStep: number;
+      bottleneck: BottleneckClass;
+      headroomConfirmed: boolean;
+      preResetLowFpsStreak: number;
+    }
+  | {
+      kind: 'step_recovered';
+      fromStep: number;
+      toStep: number;
+      bottleneck: BottleneckClass;
+      headroomConfirmed: boolean;
+      preResetHighFpsStreak: number;
+      timerlessRecoveryEligible: boolean;
+    };
+
+export type AdaptiveTelemetryObserver = (event: AdaptiveTelemetryObserverEvent) => void;
+
 export type BenchmarkExitInstruction =
   | { kind: 'restore_snapshot'; snapshot: QualityManagerStateSnapshot }
   | { kind: 'apply_user_state'; baseConfig: GraphicsConfig; showcaseActive: boolean };
@@ -95,6 +124,7 @@ export interface GraphicsQualityManager {
     confidence: number;
     headroomConfirmed: boolean;
   };
+  setAdaptiveTelemetryObserver?: (observer: AdaptiveTelemetryObserver | null) => void;
   evaluateAdaptiveFrameSample: (sample: AdaptiveFrameSampleInput) => {
     changed: boolean;
     step: number;

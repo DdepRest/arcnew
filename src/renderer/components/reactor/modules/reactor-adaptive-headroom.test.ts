@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { GRAPHICS_PRESETS, cloneGraphicsConfig } from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import {
+  evaluateAdaptiveSampleDecision,
   evaluateTimerlessRecoveryEligibility,
   hasFreshValidGpuSample,
   isStrictGpuHeadroomConfirmed,
@@ -146,6 +147,78 @@ describe('reactor-adaptive-headroom policy (ARC-112)', () => {
     expect(evaluateTimerlessRecoveryEligibility({ ...validTimerless, cpuSubmitMs: -0.1 })).toBe(false);
     expect(evaluateTimerlessRecoveryEligibility({ ...validTimerless, cpuUpdateMs: budget * 0.31 })).toBe(false);
     expect(evaluateTimerlessRecoveryEligibility({ ...validTimerless, cpuSubmitMs: Number.NaN })).toBe(false);
+  });
+
+  it('exposes pre-reset streaks and timerlessRecoveryEligible without altering decisions (ARC-115)', () => {
+    const degrade = evaluateAdaptiveSampleDecision({
+      hasSplitTelemetry: true,
+      targetFps: 60,
+      fps: 12,
+      frameIntervalP95Ms: 85,
+      cpuUpdateMs: 2,
+      cpuSubmitMs: 1,
+      gpuTimerSupported: false,
+      overBudget: true,
+      strictHeadroomConfirmed: false,
+      currentStep: 0,
+      prevHeadroomStreak: 0,
+      prevHeadroomConfirmed: false,
+      prevLowFpsStreak: 6,
+      prevHighFpsStreak: 0,
+    });
+    expect(degrade.action).toBe('degrade');
+    expect(degrade.nextStep).toBe(1);
+    expect(degrade.cooldownMs).toBe(2500);
+    expect(degrade.lowFpsStreak).toBe(0);
+    expect(degrade.preResetLowFpsStreak).toBe(8);
+    expect(degrade.preResetHighFpsStreak).toBe(0);
+    expect(degrade.timerlessRecoveryEligible).toBe(false);
+
+    const recover = evaluateAdaptiveSampleDecision({
+      hasSplitTelemetry: true,
+      targetFps: 60,
+      fps: 60,
+      frameIntervalP95Ms: 17,
+      cpuUpdateMs: 2,
+      cpuSubmitMs: 1,
+      gpuTimerSupported: false,
+      overBudget: false,
+      strictHeadroomConfirmed: false,
+      currentStep: 1,
+      prevHeadroomStreak: 0,
+      prevHeadroomConfirmed: false,
+      prevLowFpsStreak: 0,
+      prevHighFpsStreak: 23,
+    });
+    expect(recover.action).toBe('recover');
+    expect(recover.nextStep).toBe(0);
+    expect(recover.cooldownMs).toBe(4000);
+    expect(recover.highFpsStreak).toBe(0);
+    expect(recover.preResetHighFpsStreak).toBe(24);
+    expect(recover.timerlessRecoveryEligible).toBe(true);
+
+    const none = evaluateAdaptiveSampleDecision({
+      hasSplitTelemetry: true,
+      targetFps: 60,
+      fps: 60,
+      frameIntervalP95Ms: 17,
+      cpuUpdateMs: 2,
+      cpuSubmitMs: 1,
+      gpuTimerSupported: true,
+      overBudget: false,
+      strictHeadroomConfirmed: true,
+      currentStep: 0,
+      prevHeadroomStreak: 15,
+      prevHeadroomConfirmed: false,
+      prevLowFpsStreak: 0,
+      prevHighFpsStreak: 0,
+    });
+    expect(none.action).toBe('none');
+    expect(none.headroomConfirmed).toBe(true);
+    expect(none.headroomStreak).toBe(16);
+    expect(none.preResetLowFpsStreak).toBe(0);
+    expect(none.preResetHighFpsStreak).toBe(0);
+    expect(none.timerlessRecoveryEligible).toBe(false);
   });
 });
 

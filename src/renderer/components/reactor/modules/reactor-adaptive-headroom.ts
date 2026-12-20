@@ -188,6 +188,9 @@ export interface AdaptiveSampleDecision {
   notifyPostFx: boolean | null;
   lowFpsStreak: number;
   highFpsStreak: number;
+  preResetLowFpsStreak: number;
+  preResetHighFpsStreak: number;
+  timerlessRecoveryEligible: boolean;
   action: 'degrade' | 'recover' | 'none';
   nextStep: number;
   cooldownMs: number;
@@ -233,6 +236,9 @@ export function evaluateAdaptiveSampleDecision(
       notifyPostFx: latch.notifyPostFx,
       lowFpsStreak: 0,
       highFpsStreak: 0,
+      preResetLowFpsStreak: streaks.lowFpsStreak,
+      preResetHighFpsStreak: streaks.highFpsStreak,
+      timerlessRecoveryEligible,
       action: 'degrade',
       nextStep: input.currentStep + 1,
       cooldownMs: 2500,
@@ -246,6 +252,9 @@ export function evaluateAdaptiveSampleDecision(
       notifyPostFx: latch.notifyPostFx,
       lowFpsStreak: 0,
       highFpsStreak: 0,
+      preResetLowFpsStreak: streaks.lowFpsStreak,
+      preResetHighFpsStreak: streaks.highFpsStreak,
+      timerlessRecoveryEligible,
       action: 'recover',
       nextStep: input.currentStep - 1,
       cooldownMs: 4000,
@@ -258,6 +267,9 @@ export function evaluateAdaptiveSampleDecision(
     notifyPostFx: latch.notifyPostFx,
     lowFpsStreak: streaks.lowFpsStreak,
     highFpsStreak: streaks.highFpsStreak,
+    preResetLowFpsStreak: streaks.lowFpsStreak,
+    preResetHighFpsStreak: streaks.highFpsStreak,
+    timerlessRecoveryEligible,
     action: 'none',
     nextStep: input.currentStep,
     cooldownMs: 0,

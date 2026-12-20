@@ -1,4 +1,8 @@
 import { cloneGraphicsConfig } from '../../../features/settings/logic/graphics-presets';
+import {
+  formatAdaptiveTelemetryMarkdownSection,
+  formatOfatMarkdownSection,
+} from './reactor-benchmark-adaptive-report';
 import type {
   BenchmarkCancelReason,
   BenchmarkCopyResult,
@@ -140,21 +144,8 @@ export function formatBenchmarkReportMarkdown(report: BenchmarkReport): string {
     lines.push('');
   }
 
-  lines.push(`## OFAT Matrix (${report.ofat.executedCount} executed / ${report.ofat.skippedCount} skipped / ${report.ofat.totalCatalogSlots} catalog slots)`);
-  lines.push('| ID | Label | Validity | FPS | FrameAvg | FrameP95 | FrameP99 | CpuUp | CpuSub | GpuAvg | GpuP95 | ConfigApplyMs | PMREM | Texture |');
-  lines.push('|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|');
-  for (const run of report.ofat.results) {
-    lines.push(formatFrameRunRow(run));
-  }
-  lines.push('');
-
-  if (report.ofat.skipped.length > 0) {
-    lines.push('### Skipped OFAT Cases');
-    for (const sk of report.ofat.skipped) {
-      lines.push(`- \`${sk.id}\` (\`${sk.reason}\`): ${sk.detail}`);
-    }
-    lines.push('');
-  }
+  lines.push(...formatAdaptiveTelemetryMarkdownSection(report));
+  lines.push(...formatOfatMarkdownSection(report, formatFrameRunRow));
 
   lines.push('## Isolated Pass Diagnostics (`pass_diagnostic`)');
   if (report.passDiagnostics.length === 0) {
@@ -236,9 +227,11 @@ export function buildPreflightFailureReport(params: {
   reportId: string;
   mode: BenchmarkSuiteMode;
   ofatScope: BenchmarkOfatScope;
+  includeOfat?: boolean;
   startedAtIso: string;
   totalDurationMs: number;
   buildMeta: BenchmarkReport['buildMeta'];
+  runtimeEnvironment?: BenchmarkReport['runtimeEnvironment'];
   deps: BenchmarkRunnerDeps;
   timings: BenchmarkReport['timings'];
   failureReason: string;
@@ -251,10 +244,12 @@ export function buildPreflightFailureReport(params: {
     status: 'failed',
     mode: params.mode,
     ofatScope: params.ofatScope,
+    ...(params.includeOfat !== undefined ? { includeOfat: params.includeOfat } : {}),
     startedAtIso: params.startedAtIso,
     completedAtIso: new Date().toISOString(),
     totalDurationMs: Number(Math.max(0, params.totalDurationMs).toFixed(2)),
     buildMeta: params.buildMeta,
+    ...(params.runtimeEnvironment !== undefined ? { runtimeEnvironment: params.runtimeEnvironment } : {}),
     gpuCapabilities: { ...params.deps.qualityManager.capabilities },
     initialScheduleEnvironment: envNow,
     finalScheduleEnvironment: envNow,
@@ -286,9 +281,11 @@ export function assembleBenchmarkReport(params: {
   reportId: string;
   mode: BenchmarkSuiteMode;
   ofatScope: BenchmarkOfatScope;
+  includeOfat?: boolean;
   startedAtIso: string;
   totalDurationMs: number;
   buildMeta: BenchmarkReport['buildMeta'];
+  runtimeEnvironment?: BenchmarkReport['runtimeEnvironment'];
   deps: BenchmarkRunnerDeps;
   initialScheduleEnvironment: BenchmarkScheduleEnvironmentSnapshot;
   scheduleEnvironmentChanges: BenchmarkScheduleChangeEvent[];
@@ -304,6 +301,7 @@ export function assembleBenchmarkReport(params: {
   warnings: string[];
   restoration: BenchmarkRestorationReport;
 }): BenchmarkReport {
+  const includeOfat = params.includeOfat ?? true;
   const allFrameRuns = [params.abAutoOff, params.abAutoOn, ...params.ofatResults].filter(
     (r): r is BenchmarkFrameRunResult => r !== null
   );
@@ -325,10 +323,12 @@ export function assembleBenchmarkReport(params: {
     status,
     mode: params.mode,
     ofatScope: params.ofatScope,
+    includeOfat,
     startedAtIso: params.startedAtIso,
     completedAtIso: new Date().toISOString(),
     totalDurationMs: Number(Math.max(0, params.totalDurationMs).toFixed(2)),
     buildMeta: params.buildMeta,
+    ...(params.runtimeEnvironment !== undefined ? { runtimeEnvironment: params.runtimeEnvironment } : {}),
     gpuCapabilities: { ...params.deps.qualityManager.capabilities },
     initialScheduleEnvironment: params.initialScheduleEnvironment,
     finalScheduleEnvironment: params.deps.getScheduleEnvironment(),
@@ -356,14 +356,23 @@ export function assembleBenchmarkReport(params: {
         ...(params.abAutoOn?.adaptiveTransitions.map((t) => t.step) ?? [0])
       ),
     },
-    ofat: {
-      totalCatalogSlots: params.matrix.totalCatalogSlots,
-      evaluatedSlots: params.matrix.evaluatedSlots,
-      executedCount: params.ofatResults.length,
-      skippedCount: params.matrix.skippedCases.length,
-      results: params.ofatResults,
-      skipped: params.matrix.skippedCases,
-    },
+    ofat: includeOfat
+      ? {
+          totalCatalogSlots: params.matrix.totalCatalogSlots,
+          evaluatedSlots: params.matrix.evaluatedSlots,
+          executedCount: params.ofatResults.length,
+          skippedCount: params.matrix.skippedCases.length,
+          results: params.ofatResults,
+          skipped: params.matrix.skippedCases,
+        }
+      : {
+          totalCatalogSlots: 0,
+          evaluatedSlots: 0,
+          executedCount: 0,
+          skippedCount: 0,
+          results: [],
+          skipped: [],
+        },
     passDiagnostics: params.passDiagnostics,
     totals: {
       invalidMeasurements,

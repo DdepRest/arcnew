@@ -2,6 +2,7 @@ import {
   cloneGraphicsConfig,
   type GraphicsConfig,
 } from '../../../features/settings/logic/graphics-presets';
+import { createAdaptiveTelemetryCollector } from './reactor-benchmark-adaptive-telemetry';
 import { configsEqual } from './reactor-benchmark-guards';
 import { summarizeNumbers } from './reactor-benchmark-report';
 import type {
@@ -145,6 +146,7 @@ export async function executeFrameStep(
   const scheduledMeasureEndMs = measureStartMs + params.measureMs;
   let measureEndMs: number | null = null;
   rt.deps.qualityManager.resetBenchmarkAdaptiveLadder(0);
+  const telemetryCollector = createAdaptiveTelemetryCollector(rt.deps, measureStartMs, rt.nowMs);
   rt.deps.setBenchmarkAutoAdjustOverride(params.autoAdjustForMeasure);
 
   const checkThrottle = () => {
@@ -156,56 +158,63 @@ export async function executeFrameStep(
     }
   };
 
-  if (!rt.signal.aborted) {
-    checkThrottle();
-    rt.deps.profiler.setSampleObservers({
-      onFrameSample: (ev) => {
-        if (measureEndMs !== null) return;
-        if (ev.frameIntervalMs !== null) frameIntervals.push(ev.frameIntervalMs);
-        cpuUpdates.push(ev.cpuUpdateMs);
-        cpuSubmits.push(ev.cpuSubmitMs);
-        callsList.push(ev.rendererInfo.calls);
-        trisList.push(ev.rendererInfo.triangles);
-        geoList.push(ev.rendererInfo.geometries);
-        texList.push(ev.rendererInfo.textures);
-        checkThrottle();
-        const curStep = rt.deps.qualityManager.getDegradationStep();
-        if (curStep !== lastObservedStep) {
-          lastObservedStep = curStep;
-          const eff = rt.deps.qualityManager.getEffectiveConfigRef();
-          const bn = rt.deps.qualityManager.getBottleneckState();
-          adaptiveTransitions.push({
-            atOffsetMs: Math.max(0, rt.nowMs() - measureStartMs),
-            step: curStep,
-            bottleneck: bn.kind,
-            headroomConfirmed: bn.headroomConfirmed,
-            activeReason: rt.deps.qualityManager.getQualityManagerSnapshot().activeReason,
-            effectiveRenderScale: eff.renderScale,
-            effectiveMsaaSamples: eff.msaaSamples,
-            effectiveAoMode: eff.aoMode,
-            effectiveShadowQuality: eff.shadowQuality,
-          });
-        }
-      },
-      onGpuQueryResolved: (ev) => {
-        if (ev.mode !== 'frame') return;
-        if (ev.issuedAtMs < measureStartMs) { warmupExcludedGpuQueries += 1; return; }
-        const upperBoundMs = measureEndMs ?? scheduledMeasureEndMs;
-        if (ev.issuedAtMs > upperBoundMs) { postWindowExcludedGpuQueries += 1; return; }
-        if (ev.valid && ev.durationMs !== null) gpuTimes.push(ev.durationMs);
-        else if (ev.invalidReason === 'disjoint') gpuDisjointCount += 1;
-        else gpuInvalidResultCount += 1;
-      },
-    });
-    await rt.waitControlled(params.measureMs);
-  }
+  let adaptiveEndState: ReturnType<typeof telemetryCollector.finish> | null = null;
+  let gpuDrainTimedOut = false;
+  try {
+    if (!rt.signal.aborted) {
+      checkThrottle();
+      rt.deps.profiler.setSampleObservers({
+        onFrameSample: (ev) => {
+          if (measureEndMs !== null) return;
+          if (ev.frameIntervalMs !== null) frameIntervals.push(ev.frameIntervalMs);
+          cpuUpdates.push(ev.cpuUpdateMs);
+          cpuSubmits.push(ev.cpuSubmitMs);
+          callsList.push(ev.rendererInfo.calls);
+          trisList.push(ev.rendererInfo.triangles);
+          geoList.push(ev.rendererInfo.geometries);
+          texList.push(ev.rendererInfo.textures);
+          checkThrottle();
+          const curStep = rt.deps.qualityManager.getDegradationStep();
+          if (curStep !== lastObservedStep) {
+            lastObservedStep = curStep;
+            const eff = rt.deps.qualityManager.getEffectiveConfigRef();
+            const bn = rt.deps.qualityManager.getBottleneckState();
+            adaptiveTransitions.push({
+              atOffsetMs: Math.max(0, rt.nowMs() - measureStartMs),
+              step: curStep,
+              bottleneck: bn.kind,
+              headroomConfirmed: bn.headroomConfirmed,
+              activeReason: rt.deps.qualityManager.getQualityManagerSnapshot().activeReason,
+              effectiveRenderScale: eff.renderScale,
+              effectiveMsaaSamples: eff.msaaSamples,
+              effectiveAoMode: eff.aoMode,
+              effectiveShadowQuality: eff.shadowQuality,
+            });
+          }
+        },
+        onGpuQueryResolved: (ev) => {
+          if (ev.mode !== 'frame') return;
+          if (ev.issuedAtMs < measureStartMs) { warmupExcludedGpuQueries += 1; return; }
+          const upperBoundMs = measureEndMs ?? scheduledMeasureEndMs;
+          if (ev.issuedAtMs > upperBoundMs) { postWindowExcludedGpuQueries += 1; return; }
+          if (ev.valid && ev.durationMs !== null) gpuTimes.push(ev.durationMs);
+          else if (ev.invalidReason === 'disjoint') gpuDisjointCount += 1;
+          else gpuInvalidResultCount += 1;
+        },
+      });
+      await rt.waitControlled(params.measureMs);
+    }
 
-  measureEndMs = Math.min(rt.nowMs(), scheduledMeasureEndMs);
-  rt.deps.profiler.setGpuQueryIssuancePaused(true);
-  const gpuDrainTimedOut = await drainInFlightGpuQueries(rt);
-  rt.deps.profiler.setSampleObservers(null);
-  rt.deps.profiler.setGpuQueryIssuancePaused(false);
-  rt.deps.setBenchmarkAutoAdjustOverride(false);
+    measureEndMs = Math.min(rt.nowMs(), scheduledMeasureEndMs);
+    rt.deps.profiler.setGpuQueryIssuancePaused(true);
+    gpuDrainTimedOut = await drainInFlightGpuQueries(rt);
+  } finally {
+    const endMs = measureEndMs ?? Math.min(rt.nowMs(), scheduledMeasureEndMs);
+    adaptiveEndState = telemetryCollector.finish(endMs);
+    rt.deps.profiler.setSampleObservers(null);
+    rt.deps.profiler.setGpuQueryIssuancePaused(false);
+    rt.deps.setBenchmarkAutoAdjustOverride(false);
+  }
 
   const frameIntervalSummary = summarizeNumbers(frameIntervals, 'no_frame_interval_samples');
   const gpuTimerSupported = rt.deps.profiler.gpuTimerSupported;
@@ -270,6 +279,9 @@ export async function executeFrameStep(
     warmupConfigUnchanged,
     throttledDuringMeasure,
     throttleReasonsObserved: Array.from(throttleReasonsSet),
+    adaptiveSnapshotAtStart: telemetryCollector.getStartSnapshot(),
+    adaptiveSnapshotAtEnd: adaptiveEndState?.endSnapshot,
+    adaptiveTelemetryEvents: adaptiveEndState?.events ?? telemetryCollector.getEvents(),
   };
 }
 

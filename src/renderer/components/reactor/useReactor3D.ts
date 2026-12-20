@@ -1206,6 +1206,27 @@ export function useReactor3D(
                       commitSource: meta.commitSource,
                     };
                   },
+                  getEffectiveDpr: () => activePostfx.getEffectiveDpr?.() ?? null,
+                  getDrawingBufferSize: () => {
+                    if (!renderer) return null;
+                    const size = new THREE.Vector2();
+                    renderer.getDrawingBufferSize(size);
+                    return {
+                      width: Math.max(0, Math.round(size.x)),
+                      height: Math.max(0, Math.round(size.y)),
+                    };
+                  },
+                  getRuntimeEnvironment: () => ({
+                    os: systemStore.info?.os ?? null,
+                    electronVersion: systemStore.info?.electronVersion ?? null,
+                    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
+                    devicePixelRatio:
+                      typeof window !== "undefined" &&
+                      Number.isFinite(window.devicePixelRatio) &&
+                      window.devicePixelRatio > 0
+                        ? window.devicePixelRatio
+                        : null,
+                  }),
                 });
               }
               return benchmarkController;
