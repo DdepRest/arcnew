@@ -112,13 +112,13 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3.0 - 2.0 * t);
 }
 
+const contiguousRangeCache = new WeakMap<THREE.BufferAttribute, { start: number; count: number }>();
 function markContiguousUpdate(attr: THREE.BufferAttribute | undefined, activeCount: number): void {
   if (!attr || activeCount <= 0) return;
-  const maxElems = attr.count * attr.itemSize;
-  const elemCount = Math.min(maxElems, activeCount * attr.itemSize);
-  attr.clearUpdateRanges();
-  attr.addUpdateRange(0, elemCount);
-  attr.needsUpdate = true;
+  const elemCount = Math.min(attr.count * attr.itemSize, activeCount * attr.itemSize);
+  let range = contiguousRangeCache.get(attr);
+  if (!range) { range = { start: 0, count: elemCount }; contiguousRangeCache.set(attr, range); }
+  range.start = 0; range.count = elemCount; attr.clearUpdateRanges(); attr.updateRanges.push(range); attr.needsUpdate = true;
 }
 
 function updateAmbientPool(

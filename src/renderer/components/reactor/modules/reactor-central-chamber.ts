@@ -99,6 +99,7 @@ export function buildCentralChamber(
     tubeMesh.rotation.z = Math.PI / 2;
     tubeMesh.position.set(0, APOTHEM_INNER, 0.24);
     tubeMesh.name = `arc-inner-plasma-tube-${i}`;
+    tubeMesh.updateMatrix(); tubeMesh.matrixAutoUpdate = false;
     edgeGroup.add(tubeMesh);
 
     // 2 Clamping Yokes (gunmetal) + Riser Stanchions + Subtle Copper Contacts per edge
@@ -329,12 +330,11 @@ export function buildCentralChamber(
   }
 
   // LAYER 7: Integrated Central Chamber A.R.C. Logo Assembly
-  const lettersGroup = new THREE.Group();
-  lettersGroup.name = "arc-central-letters-logo";
-  lettersGroup.position.set(0, 0.0, 0.38);
+  const lettersGroup = new THREE.Group(); lettersGroup.name = "arc-central-letters-logo";
+  lettersGroup.position.set(0, 0.0, 0.38); lettersGroup.updateMatrix(); lettersGroup.matrixAutoUpdate = false;
   const hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.3625), materials.arcCenterLogoMat);
   hudMesh.name = "arc-central-hud-mesh"; hudMesh.position.set(0, 1.070, -0.072); hudMesh.renderOrder = 7;
-  hudMesh.userData.excludeFromGtao = true;
+  hudMesh.userData.excludeFromGtao = true; hudMesh.updateMatrix(); hudMesh.matrixAutoUpdate = false;
   lettersGroup.add(hudMesh); group.add(lettersGroup);
 
   // 3 PIER-SUPPORTED ARMORED RADIAL POWER BRIDGES + INSTANCED CONDUIT RUNNERS

@@ -212,5 +212,7 @@ export function buildHybridEnclosureAndRearHousing(
   ensureUv2(secondaryRingGeo);
   const secondaryCarrier = new THREE.Mesh(secondaryRingGeo, materials.ringFrameMat);
   secondaryCarrier.name = 'arc-turbine-secondary-carrier';
+  secondaryCarrier.updateMatrix();
+  secondaryCarrier.matrixAutoUpdate = false;
   internalTurbineSecondary.add(secondaryCarrier);
 }

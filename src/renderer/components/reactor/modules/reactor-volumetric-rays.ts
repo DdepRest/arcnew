@@ -25,7 +25,8 @@ const VOLUMETRIC_RAYS_VERTEX_SHADER = /* glsl */ `
 const VOLUMETRIC_RAYS_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uColor;
   uniform float uIntensity;
-  uniform float uTime;
+  uniform vec2 uPhasePrimary;
+  uniform vec2 uPhaseSecondary;
   uniform float uMidLevel;
 
   varying vec3 vLocalPos;
@@ -41,10 +42,18 @@ const VOLUMETRIC_RAYS_FRAGMENT_SHADER = /* glsl */ `
     float outerFade = 1.0 - smoothstep(0.74, 1.16, r);
     float radialBand = innerClear * outerFade;
 
-    // 6-blade aperture light shafts aligned with the mechanical iris geometry
-    float theta = atan(vLocalPos.y, vLocalPos.x);
-    float shaftPrimary = 0.5 + 0.5 * cos(theta * 6.0 - uTime * 0.28);
-    float shaftSecondary = 0.5 + 0.5 * sin(theta * 3.0 + uTime * 0.18);
+    // 6-blade aperture light shafts via exact triple/sextuple-angle identities (no atan/cos/sin)
+    float invR = 1.0 / max(r, 1e-6);
+    float c = vLocalPos.x * invR;
+    float s = vLocalPos.y * invR;
+    float c2 = c * c;
+    float s2 = s * s;
+    float c3 = c * (c2 - 3.0 * s2);
+    float s3 = s * (3.0 * c2 - s2);
+    float c6 = c3 * c3 - s3 * s3;
+    float s6 = 2.0 * c3 * s3;
+    float shaftPrimary = 0.5 + 0.5 * (c6 * uPhasePrimary.x + s6 * uPhasePrimary.y);
+    float shaftSecondary = 0.5 + 0.5 * (s3 * uPhaseSecondary.x + c3 * uPhaseSecondary.y);
     float shaftPattern = mix(0.42, 1.0, pow(shaftPrimary, 1.45) * 0.72 + shaftSecondary * 0.28);
 
     // Depth fade along Z (-0.32 at plasma well to +0.16 below optic glass)
@@ -72,7 +81,8 @@ export function createCoreVolumetricRays(initialColorHex: number): THREE.Mesh {
     uniforms: {
       uColor: { value: new THREE.Color(initialColorHex) },
       uIntensity: { value: 0.0 },
-      uTime: { value: 0.0 },
+      uPhasePrimary: { value: new THREE.Vector2(1.0, 0.0) },
+      uPhaseSecondary: { value: new THREE.Vector2(1.0, 0.0) },
       uMidLevel: { value: 0.0 },
     },
     vertexShader: VOLUMETRIC_RAYS_VERTEX_SHADER,
@@ -88,6 +98,8 @@ export function createCoreVolumetricRays(initialColorHex: number): THREE.Mesh {
   mesh.position.set(0, 0, -0.08);
   mesh.renderOrder = 5;
   mesh.visible = false;
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
   return mesh;
 }
 
@@ -104,9 +116,12 @@ export function updateCoreVolumetricRays(
 
   const mat = mesh.material as THREE.ShaderMaterial;
   if (mat && mat.uniforms) {
+    const a1 = params.time * 0.28;
+    const a2 = params.time * 0.18;
     mat.uniforms.uColor.value.copy(params.color);
     mat.uniforms.uIntensity.value = Math.max(0.0, Math.min(1.35, params.intensity));
-    mat.uniforms.uTime.value = params.time;
+    mat.uniforms.uPhasePrimary.value.set(Math.cos(a1), Math.sin(a1));
+    mat.uniforms.uPhaseSecondary.value.set(Math.cos(a2), Math.sin(a2));
     mat.uniforms.uMidLevel.value = Math.max(0.0, Math.min(1.0, params.midLevel));
   }
 }

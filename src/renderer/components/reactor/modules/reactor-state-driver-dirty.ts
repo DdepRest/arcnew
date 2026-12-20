@@ -56,7 +56,7 @@ export function computeReactorGtaoWorldBounds(
   const parent = reactorGroup.parent;
   let parentMaxScale = 1;
   if (parent) {
-    parent.updateMatrixWorld();
+    parent.updateWorldMatrix(true, false);
     outCenterWorld.copy(baseLocal).applyMatrix4(parent.matrixWorld);
     outParentScale.setFromMatrixScale(parent.matrixWorld);
     parentMaxScale = Math.max(

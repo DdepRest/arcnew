@@ -67,114 +67,54 @@ export function computeLinearGaussianKernel(kernelRadius: number): LinearGaussia
   };
 }
 
+export function buildLinearBlurFragmentShader(kernel: LinearGaussianKernel): string {
+  const tapLines = kernel.offsets.map((offset, i) => `        uvOffset = texelStep * ${offset.toFixed(9)}; diffuseSum += (texture2D(colorTexture, vUv + uvOffset).rgb + texture2D(colorTexture, vUv - uvOffset).rgb) * ${kernel.weights[i].toFixed(9)};`).join('\n');
+  return /* glsl */ `
+      varying vec2 vUv; uniform sampler2D colorTexture; uniform vec2 invSize; uniform vec2 direction;
+      void main() {
+        vec2 texelStep = direction * invSize; vec2 uvOffset;
+        vec3 diffuseSum = texture2D(colorTexture, vUv).rgb * ${kernel.centerWeight.toFixed(9)};
+${tapLines}
+        gl_FragColor = vec4(diffuseSum, 1.0);
+      }`;
+}
+
+export function computeBloomCompositeWeights(
+  strength: number, radius: number, factors: readonly number[], tints: readonly THREE.Vector3[], out: THREE.Vector4[]
+): void {
+  for (let i = 0; i < factors.length; i++) {
+    const f = factors[i], effective = strength * (f + (1.2 - 2.0 * f) * radius), t = tints[i];
+    out[i].set(effective * t.x, effective * t.y, effective * t.z, effective);
+  }
+}
+
 function createLinearSeparableBlurMaterial(kernelRadius: number): THREE.ShaderMaterial {
   const kernel = computeLinearGaussianKernel(kernelRadius);
-  const pairCount = kernel.offsets.length;
-
   return new THREE.ShaderMaterial({
-    blending: THREE.NoBlending,
-    depthTest: false,
-    depthWrite: false,
-    defines: {
-      PAIR_COUNT: pairCount,
-    },
-    uniforms: {
-      colorTexture: { value: null },
-      invSize: { value: new THREE.Vector2(0.5, 0.5) },
-      direction: { value: new THREE.Vector2(1.0, 0.0) },
-      centerWeight: { value: kernel.centerWeight },
-      tapOffsets: { value: kernel.offsets.slice() },
-      tapWeights: { value: kernel.weights.slice() },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      uniform sampler2D colorTexture;
-      uniform vec2 invSize;
-      uniform vec2 direction;
-      uniform float centerWeight;
-      uniform float tapOffsets[PAIR_COUNT];
-      uniform float tapWeights[PAIR_COUNT];
-
-      void main() {
-        vec3 diffuseSum = texture2D(colorTexture, vUv).rgb * centerWeight;
-        for (int i = 0; i < PAIR_COUNT; i++) {
-          vec2 uvOffset = direction * invSize * tapOffsets[i];
-          vec3 s1 = texture2D(colorTexture, vUv + uvOffset).rgb;
-          vec3 s2 = texture2D(colorTexture, vUv - uvOffset).rgb;
-          diffuseSum += (s1 + s2) * tapWeights[i];
-        }
-        gl_FragColor = vec4(diffuseSum, 1.0);
-      }
-    `,
+    blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+    uniforms: { colorTexture: { value: null }, invSize: { value: new THREE.Vector2(0.5, 0.5) }, direction: { value: new THREE.Vector2(1.0, 0.0) } },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: buildLinearBlurFragmentShader(kernel),
   });
 }
 
 function createBloomCompositeMaterial(nMips: number): THREE.ShaderMaterial {
+  const bloomFactors = [1.0, 0.8, 0.6, 0.4, 0.2];
+  const bloomTintColors = Array.from({ length: nMips }, () => new THREE.Vector3(1, 1, 1));
+  const bloomWeights = Array.from({ length: nMips }, () => new THREE.Vector4(1, 1, 1, 1));
+  computeBloomCompositeWeights(1.0, 0.0, bloomFactors, bloomTintColors, bloomWeights);
   return new THREE.ShaderMaterial({
-    blending: THREE.NoBlending,
-    depthTest: false,
-    depthWrite: false,
-    defines: { NUM_MIPS: nMips },
+    blending: THREE.NoBlending, depthTest: false, depthWrite: false, defines: { NUM_MIPS: nMips },
     uniforms: {
-      blurTexture1: { value: null },
-      blurTexture2: { value: null },
-      blurTexture3: { value: null },
-      blurTexture4: { value: null },
-      blurTexture5: { value: null },
-      bloomStrength: { value: 1.0 },
-      bloomFactors: { value: [1.0, 0.8, 0.6, 0.4, 0.2] },
-      bloomTintColors: {
-        value: [
-          new THREE.Vector3(1, 1, 1),
-          new THREE.Vector3(1, 1, 1),
-          new THREE.Vector3(1, 1, 1),
-          new THREE.Vector3(1, 1, 1),
-          new THREE.Vector3(1, 1, 1),
-        ],
-      },
-      bloomRadius: { value: 0.0 },
+      blurTexture1: { value: null }, blurTexture2: { value: null }, blurTexture3: { value: null }, blurTexture4: { value: null }, blurTexture5: { value: null },
+      bloomStrength: { value: 1.0 }, bloomFactors: { value: bloomFactors }, bloomTintColors: { value: bloomTintColors }, bloomWeights: { value: bloomWeights }, bloomRadius: { value: 0.0 },
     },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      uniform sampler2D blurTexture1;
-      uniform sampler2D blurTexture2;
-      uniform sampler2D blurTexture3;
-      uniform sampler2D blurTexture4;
-      uniform sampler2D blurTexture5;
-      uniform float bloomStrength;
-      uniform float bloomRadius;
-      uniform float bloomFactors[NUM_MIPS];
-      uniform vec3 bloomTintColors[NUM_MIPS];
-
-      float lerpBloomFactor(const in float factor) {
-        float mirrorFactor = 1.2 - factor;
-        return mix(factor, mirrorFactor, bloomRadius);
-      }
-
+      varying vec2 vUv; uniform sampler2D blurTexture1; uniform sampler2D blurTexture2; uniform sampler2D blurTexture3; uniform sampler2D blurTexture4; uniform sampler2D blurTexture5; uniform vec4 bloomWeights[NUM_MIPS];
       void main() {
-        gl_FragColor = bloomStrength * (
-          lerpBloomFactor(bloomFactors[0]) * vec4(bloomTintColors[0], 1.0) * texture2D(blurTexture1, vUv) +
-          lerpBloomFactor(bloomFactors[1]) * vec4(bloomTintColors[1], 1.0) * texture2D(blurTexture2, vUv) +
-          lerpBloomFactor(bloomFactors[2]) * vec4(bloomTintColors[2], 1.0) * texture2D(blurTexture3, vUv) +
-          lerpBloomFactor(bloomFactors[3]) * vec4(bloomTintColors[3], 1.0) * texture2D(blurTexture4, vUv) +
-          lerpBloomFactor(bloomFactors[4]) * vec4(bloomTintColors[4], 1.0) * texture2D(blurTexture5, vUv)
-        );
-      }
-    `,
+        gl_FragColor = bloomWeights[0] * texture2D(blurTexture1, vUv) + bloomWeights[1] * texture2D(blurTexture2, vUv) + bloomWeights[2] * texture2D(blurTexture3, vUv) + bloomWeights[3] * texture2D(blurTexture4, vUv) + bloomWeights[4] * texture2D(blurTexture5, vUv);
+      }`,
   });
 }
 
@@ -206,6 +146,10 @@ export class ArcLinearBloomPass extends Pass {
   private readonly compositeMaterial: THREE.ShaderMaterial;
   private readonly materialCopy: THREE.ShaderMaterial;
   private readonly fsQuad: FullScreenQuad;
+  private cachedStrength = NaN;
+  private cachedRadius = NaN;
+  private readonly cachedFactors: number[] = [];
+  private readonly cachedTints: THREE.Vector3[] = [];
   private disposed = false;
 
   constructor(
@@ -299,6 +243,27 @@ export class ArcLinearBloomPass extends Pass {
     return this.renderTargetsHorizontal[0].texture;
   }
 
+  private syncCompositeWeights(): void {
+    const uniforms = this.compositeMaterial.uniforms;
+    const factors = uniforms.bloomFactors.value as number[];
+    const tints = uniforms.bloomTintColors.value as THREE.Vector3[];
+    let dirty = this.strength !== this.cachedStrength || this.radius !== this.cachedRadius || this.cachedFactors.length !== factors.length;
+    for (let i = 0; !dirty && i < factors.length; i++) {
+      if (factors[i] !== this.cachedFactors[i] || !tints[i].equals(this.cachedTints[i])) dirty = true;
+    }
+    if (!dirty) return;
+    this.cachedStrength = this.strength;
+    this.cachedRadius = this.radius;
+    uniforms.bloomStrength.value = this.strength;
+    uniforms.bloomRadius.value = this.radius;
+    for (let i = 0; i < factors.length; i++) {
+      this.cachedFactors[i] = factors[i];
+      if (!this.cachedTints[i]) this.cachedTints[i] = tints[i].clone();
+      else this.cachedTints[i].copy(tints[i]);
+    }
+    computeBloomCompositeWeights(this.strength, this.radius, factors, tints, uniforms.bloomWeights.value as THREE.Vector4[]);
+  }
+
   public setSize(width: number, height: number): void {
     const safeW = Math.max(1, Math.round(width));
     const safeH = Math.max(1, Math.round(height));
@@ -356,8 +321,7 @@ export class ArcLinearBloomPass extends Pass {
       }
 
       // 3. Composite all 5 mips into renderTargetsHorizontal[0] (free after mip-0 V pass)
-      this.compositeMaterial.uniforms.bloomStrength.value = this.strength;
-      this.compositeMaterial.uniforms.bloomRadius.value = this.radius;
+      this.syncCompositeWeights();
       this.fsQuad.material = this.compositeMaterial;
       renderer.setRenderTarget(this.renderTargetsHorizontal[0]);
       this.fsQuad.render(renderer);

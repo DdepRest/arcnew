@@ -237,6 +237,8 @@ export function buildReactorGeometry(
   }
   bladeInst.instanceMatrix.needsUpdate = true;
   bladeInst.computeBoundingSphere();
+  bladeInst.updateMatrix();
+  bladeInst.matrixAutoUpdate = false;
   internalTurbine.add(bladeInst);
 
   const rotorHubGeo = createChamferedRingLathe(
@@ -269,6 +271,8 @@ export function buildReactorGeometry(
   }
   statorInst.instanceMatrix.needsUpdate = true;
   statorInst.computeBoundingSphere();
+  statorInst.updateMatrix();
+  statorInst.matrixAutoUpdate = false;
   internalTurbineSecondary.add(statorInst);
   reactorGroup.add(internalTurbineSecondary);
 

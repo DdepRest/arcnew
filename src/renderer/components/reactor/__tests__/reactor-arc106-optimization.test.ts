@@ -1032,28 +1032,41 @@ describe('ARC-106: Particle Flow Math & dt === 0 Snapshot Guard', () => {
     const particles = createReactorParticles(scene, reactorGroup, materials);
     const posAttr = particles.sparksSystem!.geometry.attributes.position as THREE.BufferAttribute;
     let rangeWrites = 0;
-    const origAddRange = posAttr.addUpdateRange.bind(posAttr);
-    posAttr.addUpdateRange = (start: number, count: number) => {
+    const origClearRanges = posAttr.clearUpdateRanges.bind(posAttr);
+    posAttr.clearUpdateRanges = () => {
       rangeWrites++;
-      origAddRange(start, count);
+      origClearRanges();
     };
 
     const ctrl = createReactorParticleFlowController(particles);
     const input = makeParticleInput();
 
     // First frame always updates even with dt === 0
+    const v0 = posAttr.version;
     ctrl.updateFrame(0, input);
     expect(rangeWrites).toBeGreaterThan(0);
+    expect(posAttr.version).toBeGreaterThan(v0);
+    expect(posAttr.updateRanges.length).toBe(1);
+    expect(posAttr.updateRanges[0].start).toBe(0);
+    expect(posAttr.updateRanges[0].count).toBeGreaterThan(0);
 
     // Identical dt === 0 skips uploads
     rangeWrites = 0;
+    const v1 = posAttr.version;
+    origClearRanges();
     ctrl.updateFrame(0, input);
     expect(rangeWrites).toBe(0);
+    expect(posAttr.version).toBe(v1);
+    expect(posAttr.updateRanges.length).toBe(0);
 
     // Nonzero dt always updates even with identical inputs
     rangeWrites = 0;
     ctrl.updateFrame(0.016, input);
     expect(rangeWrites).toBeGreaterThan(0);
+    expect(posAttr.version).toBeGreaterThan(v1);
+    expect(posAttr.updateRanges.length).toBe(1);
+    expect(posAttr.updateRanges[0].start).toBe(0);
+    expect(posAttr.updateRanges[0].count).toBeGreaterThan(0);
 
     particles.dispose();
   });

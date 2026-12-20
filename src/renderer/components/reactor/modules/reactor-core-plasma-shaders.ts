@@ -172,8 +172,8 @@ export function installProceduralCoreShaders(
   uniforms.vortex.uDetailLevel.value = CORE_PLASMA_SHADER_CONFIG.detailLevel[tier];
   uniforms.vortex.uVortexGain.value = CORE_PLASMA_SHADER_CONFIG.vortexGain[tier];
 
-  // 1. Main Triangular Plasma Body (single-pass replacement of emissivemap_fragment)
-  singularityCoreEmissiveMat.emissiveMap = textures.thermalMap;
+  // 1. Main Triangular Plasma Body (single-pass replacement of emissivemap_fragment; Eco keeps thermalMap)
+  singularityCoreEmissiveMat.emissiveMap = null;
   singularityCoreEmissiveMat.customProgramCacheKey = () => `arc-plasma-body-${tier}-${ver}`;
   singularityCoreEmissiveMat.onBeforeCompile = (shader) => {
     shader.uniforms.uCoreThermalMap = uniforms.body.uCoreThermalMap;

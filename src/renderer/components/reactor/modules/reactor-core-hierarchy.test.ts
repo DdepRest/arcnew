@@ -256,15 +256,17 @@ describe('ARC-056 — Central Plasma Core: Thermal Hierarchy, Containment & Ligh
     const coreMatRef = mats.singularityCoreEmissiveMat;
     const pointMatRef = mats.singularityPointMat;
     const vortexMatRef = mats.plasmaVortexMat;
-    const thermalTexRef = mats.singularityCoreEmissiveMat.emissiveMap;
     const hotTexRef = mats.singularityPointMat.map;
 
-    expect(thermalTexRef).toBeTruthy();
+    // Initial mode is Balanced (procedural shader replaces emissivemap_fragment)
+    expect(mats.singularityCoreEmissiveMat.emissiveMap).toBeNull();
     expect(hotTexRef).toBeTruthy();
 
-    // 1. Switch to Eco -> genuine static fallback (no custom GLSL injection)
+    // 1. Switch to Eco -> genuine static fallback (no custom GLSL injection; keeps thermalMap)
     expect(resolveCorePlasmaMode(GRAPHICS_PRESETS.Eco)).toBe('eco');
     mats.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, null);
+    const thermalTexRef = mats.singularityCoreEmissiveMat.emissiveMap;
+    expect(thermalTexRef).toBeTruthy();
     expect(mats.singularityCoreEmissiveMat.customProgramCacheKey()).toContain('eco-static');
     expect(mats.singularityPointMat.customProgramCacheKey()).toContain('eco-static');
     expect(mats.plasmaVortexMat.customProgramCacheKey()).toContain('eco-static');
@@ -281,6 +283,7 @@ describe('ARC-056 — Central Plasma Core: Thermal Hierarchy, Containment & Ligh
     expect(resolveCorePlasmaMode(GRAPHICS_PRESETS.Balanced)).toBe('balanced');
     mats.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, null);
     expect(mats.singularityCoreEmissiveMat.customProgramCacheKey()).toContain('balanced');
+    expect(mats.singularityCoreEmissiveMat.emissiveMap).toBeNull();
     const balStub = {
       vertexShader: THREE.ShaderLib.standard.vertexShader,
       fragmentShader: THREE.ShaderLib.standard.fragmentShader,
@@ -294,6 +297,7 @@ describe('ARC-056 — Central Plasma Core: Thermal Hierarchy, Containment & Ligh
     // 3. Switch Balanced -> Cinematic -> higher thermal detail & contrast
     expect(resolveCorePlasmaMode(GRAPHICS_PRESETS.Cinematic)).toBe('cinematic');
     mats.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, null);
+    expect(mats.singularityCoreEmissiveMat.emissiveMap).toBeNull();
     expect(mats.singularityCoreEmissiveMat.customProgramCacheKey()).toContain('cinematic');
     const cinStub = {
       vertexShader: THREE.ShaderLib.standard.vertexShader,
