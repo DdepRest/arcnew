@@ -106,6 +106,10 @@ function isMaterialWithUniforms(value: unknown): value is MaterialWithUniforms {
   );
 }
 
+function isNoBlendingMaterial(value: unknown): boolean {
+  return isRecord(value) && (value as { blending?: unknown }).blending === THREE.NoBlending;
+}
+
 function collectExtraDisposableMaterials(pass: object): DisposableResource[] {
   const result: DisposableResource[] = [];
   for (const key of ['gtaoMaterial', 'blendMaterial'] as const) {
@@ -145,28 +149,14 @@ function resolveGtaoAdapterInternals(pass: object): GtaoAdapterInternals | null 
   const pdDiffuseUniform = pdMat.uniforms.tDiffuse;
   const blendIntensityUniform = blendMat.uniforms.intensity;
   const blendDiffuseUniform = blendMat.uniforms.tDiffuse;
-
-  if (
-    !isUniformLike(pdDiffuseUniform) ||
-    !isUniformLike(blendIntensityUniform) ||
-    !isUniformLike(blendDiffuseUniform)
-  ) {
+  if (!isUniformLike(pdDiffuseUniform) || !isUniformLike(blendIntensityUniform) || !isUniformLike(blendDiffuseUniform)) {
     return null;
   }
-
   return {
-    normalRenderTarget: normalRt,
-    gtaoRenderTarget: gtaoRt,
-    pdRenderTarget: pdRt,
-    gtaoMaterial: gtaoMat,
-    pdMaterial: pdMat,
-    blendMaterial: blendMat,
-    copyMaterial: copyMat,
-    renderPass: renderPass as GtaoRenderPassFn,
-    render: render as GtaoRenderFn,
-    pdDiffuseUniform,
-    blendIntensityUniform,
-    blendDiffuseUniform,
+    normalRenderTarget: normalRt, gtaoRenderTarget: gtaoRt, pdRenderTarget: pdRt,
+    gtaoMaterial: gtaoMat, pdMaterial: pdMat, blendMaterial: blendMat, copyMaterial: copyMat,
+    renderPass: renderPass as GtaoRenderPassFn, render: render as GtaoRenderFn,
+    pdDiffuseUniform, blendIntensityUniform, blendDiffuseUniform,
   };
 }
 
@@ -270,11 +260,30 @@ export function attachArcGtaoAdapter(
     options?.createRenderTarget ??
     ((w: number, h: number, opts: THREE.RenderTargetOptions) => new THREE.WebGLRenderTarget(w, h, opts));
 
-  // PHASE 1: Prepare both replacement targets and commit all four fields atomically.
+  // PHASE 1: Prepare both replacement targets and commit fields atomically.
   const origGtaoRt = internals.gtaoRenderTarget;
   const origPdRt = internals.pdRenderTarget;
   const origPdDiffuseTex = internals.pdDiffuseUniform.value;
   const origPdBlending = internals.pdMaterial.blending;
+  const origRender = internals.render;
+  const origRenderPass = internals.renderPass;
+  let suppressIntermediateClears = false;
+  const wrappedRenderPass: GtaoRenderPassFn = (renderer, passMaterial, renderTarget, clearColor, clearAlpha) => {
+    if (suppressIntermediateClears) {
+      const gtaoRt = Reflect.get(target, 'gtaoRenderTarget');
+      const pdRt = Reflect.get(target, 'pdRenderTarget');
+      const gtaoMat = Reflect.get(target, 'gtaoMaterial');
+      const pdMat = Reflect.get(target, 'pdMaterial');
+      const isMatch =
+        (renderTarget === gtaoRt && passMaterial === gtaoMat) ||
+        (renderTarget === pdRt && passMaterial === pdMat);
+      if (isMatch && isNoBlendingMaterial(gtaoMat) && isNoBlendingMaterial(pdMat)) {
+        origRenderPass.call(pass, renderer, passMaterial, renderTarget, undefined, undefined);
+        return;
+      }
+    }
+    origRenderPass.call(pass, renderer, passMaterial, renderTarget, clearColor, clearAlpha);
+  };
   let nextGtaoRt: THREE.WebGLRenderTarget | null = null;
   let nextPdRt: THREE.WebGLRenderTarget | null = null;
   let committed = false;
@@ -284,20 +293,18 @@ export function attachArcGtaoAdapter(
     const gtaoH = Math.max(1, Math.round(origGtaoRt.height));
     const pdW = Math.max(1, Math.round(origPdRt.width));
     const pdH = Math.max(1, Math.round(origPdRt.height));
-
     nextGtaoRt = createRt(gtaoW, gtaoH, buildDepthlessTargetOptions(origGtaoRt));
     nextPdRt = createRt(pdW, pdH, buildDepthlessTargetOptions(origPdRt));
-
     if (!isValidReplacementTarget(nextGtaoRt) || !isValidReplacementTarget(nextPdRt)) {
       throw new Error('[ArcGtaoAdapter] Replacement render target failed validation');
     }
     if (origGtaoRt.texture.name) nextGtaoRt.texture.name = origGtaoRt.texture.name;
     if (origPdRt.texture.name) nextPdRt.texture.name = origPdRt.texture.name;
-
     setReflectOrThrow(target, 'gtaoRenderTarget', nextGtaoRt);
     setReflectOrThrow(target, 'pdRenderTarget', nextPdRt);
     internals.pdDiffuseUniform.value = nextGtaoRt.texture;
     internals.pdMaterial.blending = THREE.NoBlending;
+    setReflectOrThrow(target, 'renderPass', wrappedRenderPass);
     committed = true;
   } catch (err) {
     if (!committed) {
@@ -305,6 +312,7 @@ export function attachArcGtaoAdapter(
       try { Reflect.set(target, 'pdRenderTarget', origPdRt); } catch {}
       try { internals.pdDiffuseUniform.value = origPdDiffuseTex; } catch {}
       try { internals.pdMaterial.blending = origPdBlending; } catch {}
+      try { Reflect.set(target, 'renderPass', origRenderPass); } catch {}
       safeDisposeResource(nextGtaoRt, 'replacement gtaoRenderTarget');
       safeDisposeResource(nextPdRt, 'replacement pdRenderTarget');
       restorePassStockFallback(pass);
@@ -317,8 +325,6 @@ export function attachArcGtaoAdapter(
   safeDisposeResource(origGtaoRt, 'original gtaoRenderTarget');
   safeDisposeResource(origPdRt, 'original pdRenderTarget');
 
-  const origRender = internals.render;
-  const origRenderPass = internals.renderPass;
   const initialOutput = pass.output;
   const initialNeedsSwap = pass.needsSwap;
   const savedClearColor = new THREE.Color();
@@ -330,9 +336,7 @@ export function attachArcGtaoAdapter(
     renderer.getClearColor(savedClearColor);
     const savedClearAlpha = renderer.getClearAlpha();
 
-    const shouldDelegateStock =
-      prevOutput !== GTAOPass.OUTPUT.Default || pass.renderToScreen === true;
-
+    const shouldDelegateStock = prevOutput !== GTAOPass.OUTPUT.Default || pass.renderToScreen === true;
     if (shouldDelegateStock) {
       pass.needsSwap = true;
       pass.output = prevOutput;
@@ -349,10 +353,11 @@ export function attachArcGtaoAdapter(
 
     // In-place path: strictly offscreen Default output -> readBuffer with needsSwap = false.
     pass.needsSwap = false;
+    suppressIntermediateClears = true;
     try {
       pass.output = GTAOPass.OUTPUT.Off;
       origRender.call(pass, renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-
+      suppressIntermediateClears = false;
       const currentPdRt = Reflect.get(target, 'pdRenderTarget');
       if (!isRenderTargetLike(currentPdRt)) {
         throw new Error('[ArcGtaoAdapter] Active pdRenderTarget is unavailable for AO blend');
@@ -361,6 +366,7 @@ export function attachArcGtaoAdapter(
       internals.blendDiffuseUniform.value = currentPdRt.texture;
       origRenderPass.call(pass, renderer, internals.blendMaterial as unknown as THREE.Material, readBuffer);
     } finally {
+      suppressIntermediateClears = false;
       pass.output = prevOutput;
       renderer.setRenderTarget(prevRenderTarget);
       renderer.autoClear = prevAutoClear;
@@ -369,9 +375,7 @@ export function attachArcGtaoAdapter(
   };
 
   pass.render = wrappedRender as typeof pass.render;
-  if (pass.output === GTAOPass.OUTPUT.Default && !pass.renderToScreen) {
-    pass.needsSwap = false;
-  }
+  if (pass.output === GTAOPass.OUTPUT.Default && !pass.renderToScreen) pass.needsSwap = false;
 
   return {
     isSupported: true,
@@ -379,6 +383,8 @@ export function attachArcGtaoAdapter(
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      suppressIntermediateClears = false;
+      try { Reflect.set(target, 'renderPass', origRenderPass); } catch {}
       try { pass.render = origRender as typeof pass.render; } catch {}
       try { pass.output = initialOutput; } catch {}
       try { pass.needsSwap = initialNeedsSwap; } catch {}

@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import {
+  clearGtaoTargetsNeutral,
+  copyScissorRect,
+  createGtaoScissorClearScratch,
+  isRectContained,
+} from './reactor-postfx-scissor-clear';
 
 export interface GtaoR174Internals {
   normalRenderTarget: THREE.WebGLRenderTarget;
@@ -27,7 +33,7 @@ export interface GtaoScissorController {
     renderer: THREE.WebGLRenderer,
     enabled: boolean,
     marginPx?: number
-  ) => GtaoScissorRect;
+  ) => Readonly<GtaoScissorRect>;
   invalidateBounds: (renderer?: THREE.WebGLRenderer) => void;
   invalidateExcludedObjects: () => void;
   getLastRect: () => GtaoScissorRect;
@@ -92,7 +98,59 @@ const _projEdgeX = new THREE.Vector3();
 const _projEdgeY = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _camUp = new THREE.Vector3();
-const _oldClearColor = new THREE.Color();
+
+function setFullFallback(out: GtaoScissorRect, safeW: number, safeH: number): GtaoScissorRect {
+  out.x = 0; out.y = 0; out.width = safeW; out.height = safeH; out.coverageRatio = 1; out.active = false;
+  return out;
+}
+
+function computeProjectedGtaoScissorInto(
+  camera: THREE.PerspectiveCamera,
+  centerWorld: THREE.Vector3,
+  boundingRadiusWorld: number,
+  rtWidth: number,
+  rtHeight: number,
+  marginPx: number,
+  out: GtaoScissorRect
+): GtaoScissorRect {
+  const safeW = Math.max(1, Math.round(rtWidth));
+  const safeH = Math.max(1, Math.round(rtHeight));
+  if (!Number.isFinite(boundingRadiusWorld) || boundingRadiusWorld <= 0) {
+    return setFullFallback(out, safeW, safeH);
+  }
+  camera.updateMatrixWorld();
+  _projCenter.copy(centerWorld).project(camera);
+  if (
+    !Number.isFinite(_projCenter.x) || !Number.isFinite(_projCenter.y) ||
+    !Number.isFinite(_projCenter.z) || _projCenter.z < -1 || _projCenter.z > 1
+  ) {
+    return setFullFallback(out, safeW, safeH);
+  }
+  _camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+  _camUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+  _projEdgeX.copy(centerWorld).addScaledVector(_camRight, boundingRadiusWorld).project(camera);
+  _projEdgeY.copy(centerWorld).addScaledVector(_camUp, boundingRadiusWorld).project(camera);
+  const halfNdcX = Math.abs(_projEdgeX.x - _projCenter.x);
+  const halfNdcY = Math.abs(_projEdgeY.y - _projCenter.y);
+  if (!Number.isFinite(halfNdcX) || !Number.isFinite(halfNdcY) || halfNdcX <= 0 || halfNdcY <= 0) {
+    return setFullFallback(out, safeW, safeH);
+  }
+  const cx = (_projCenter.x * 0.5 + 0.5) * safeW;
+  const cy = (_projCenter.y * 0.5 + 0.5) * safeH;
+  const rx = halfNdcX * 0.5 * safeW + Math.max(0, marginPx);
+  const ry = halfNdcY * 0.5 * safeH + Math.max(0, marginPx);
+  const minX = Math.max(0, Math.floor(cx - rx));
+  const minY = Math.max(0, Math.floor(cy - ry));
+  const maxX = Math.min(safeW, Math.ceil(cx + rx));
+  const maxY = Math.min(safeH, Math.ceil(cy + ry));
+  const width = maxX - minX;
+  const height = maxY - minY;
+  if (width <= 0 || height <= 0) return setFullFallback(out, safeW, safeH);
+  const coverageRatio = (width * height) / (safeW * safeH);
+  if (!Number.isFinite(coverageRatio) || coverageRatio > 0.85) return setFullFallback(out, safeW, safeH);
+  out.x = minX; out.y = minY; out.width = width; out.height = height; out.coverageRatio = coverageRatio; out.active = true;
+  return out;
+}
 
 /**
  * Projects a world-space bounding sphere into pixel scissor coordinates of the actual
@@ -107,116 +165,26 @@ export function computeProjectedGtaoScissor(
   rtHeight: number,
   marginPx = 28
 ): GtaoScissorRect {
-  const safeW = Math.max(1, Math.round(rtWidth));
-  const safeH = Math.max(1, Math.round(rtHeight));
-  const fullFallback: GtaoScissorRect = {
-    x: 0,
-    y: 0,
-    width: safeW,
-    height: safeH,
-    coverageRatio: 1,
-    active: false,
-  };
-
-  if (!Number.isFinite(boundingRadiusWorld) || boundingRadiusWorld <= 0) {
-    return fullFallback;
-  }
-
-  camera.updateMatrixWorld();
-  _projCenter.copy(centerWorld).project(camera);
-  if (
-    !Number.isFinite(_projCenter.x) ||
-    !Number.isFinite(_projCenter.y) ||
-    !Number.isFinite(_projCenter.z) ||
-    _projCenter.z < -1 ||
-    _projCenter.z > 1
-  ) {
-    return fullFallback;
-  }
-
-  _camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-  _camUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-
-  _projEdgeX.copy(centerWorld).addScaledVector(_camRight, boundingRadiusWorld).project(camera);
-  _projEdgeY.copy(centerWorld).addScaledVector(_camUp, boundingRadiusWorld).project(camera);
-
-  const halfNdcX = Math.abs(_projEdgeX.x - _projCenter.x);
-  const halfNdcY = Math.abs(_projEdgeY.y - _projCenter.y);
-  if (!Number.isFinite(halfNdcX) || !Number.isFinite(halfNdcY) || halfNdcX <= 0 || halfNdcY <= 0) {
-    return fullFallback;
-  }
-
-  const cx = (_projCenter.x * 0.5 + 0.5) * safeW;
-  const cy = (_projCenter.y * 0.5 + 0.5) * safeH;
-  const rx = halfNdcX * 0.5 * safeW + Math.max(0, marginPx);
-  const ry = halfNdcY * 0.5 * safeH + Math.max(0, marginPx);
-
-  const minX = Math.max(0, Math.floor(cx - rx));
-  const minY = Math.max(0, Math.floor(cy - ry));
-  const maxX = Math.min(safeW, Math.ceil(cx + rx));
-  const maxY = Math.min(safeH, Math.ceil(cy + ry));
-  const width = maxX - minX;
-  const height = maxY - minY;
-
-  if (width <= 0 || height <= 0) {
-    return fullFallback;
-  }
-
-  const coverageRatio = (width * height) / (safeW * safeH);
-  if (!Number.isFinite(coverageRatio) || coverageRatio > 0.85) {
-    return fullFallback;
-  }
-
-  return { x: minX, y: minY, width, height, coverageRatio, active: true };
-}
-
-function clearGtaoTargetsNeutral(
-  renderer: THREE.WebGLRenderer,
-  internals: GtaoR174Internals
-): void {
-  const targets = [internals.normalRenderTarget, internals.gtaoRenderTarget, internals.pdRenderTarget];
-  const prevScissorTests = targets.map((rt) => rt.scissorTest);
-  const oldAutoClear = renderer.autoClear;
-  const oldRenderTarget = renderer.getRenderTarget();
-  renderer.getClearColor(_oldClearColor);
-  const oldClearAlpha = renderer.getClearAlpha();
-
-  renderer.autoClear = false;
-  try {
-    for (const rt of targets) rt.scissorTest = false;
-
-    renderer.setRenderTarget(internals.normalRenderTarget);
-    renderer.setClearColor(0x7777ff, 1.0);
-    renderer.clear(true, true, false);
-
-    renderer.setRenderTarget(internals.gtaoRenderTarget);
-    renderer.setClearColor(0xffffff, 1.0);
-    renderer.clear(true, false, false);
-
-    renderer.setRenderTarget(internals.pdRenderTarget);
-    renderer.setClearColor(0xffffff, 1.0);
-    renderer.clear(true, false, false);
-  } finally {
-    for (let i = 0; i < targets.length; i++) {
-      targets[i].scissorTest = prevScissorTests[i];
-    }
-    renderer.setClearColor(_oldClearColor, oldClearAlpha);
-    renderer.autoClear = oldAutoClear;
-    renderer.setRenderTarget(oldRenderTarget);
-  }
+  return computeProjectedGtaoScissorInto(
+    camera, centerWorld, boundingRadiusWorld, rtWidth, rtHeight, marginPx,
+    { x: 0, y: 0, width: 0, height: 0, coverageRatio: 1, active: false }
+  );
 }
 
 /**
  * Attaches a Three.js r174 GTAOPass scissor + non-AO mesh visibility controller.
- * - Scissor reduces fragment/rasterization area on normal, GTAO, and Poisson denoise targets.
- * - Non-AO visibility filtering (`userData.excludeFromGtao === true`) separately reduces
- *   normal/depth draw calls while preserving original Points/Line visibility semantics and
- *   restoring visibility even if rendering throws.
+ * - Tracks `forceFullClear` and `hasCleanActiveRect` explicitly to preserve the
+ *   neutral-exterior invariant while avoiding redundant full-target clears.
+ * - Non-AO visibility filtering (`userData.excludeFromGtao === true`) keeps the
+ *   `isDescendantOfScene` membership check and restores visibility on throw.
  */
 export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorController {
   const internals = resolveGtaoR174Internals(pass);
-  let lastRect: GtaoScissorRect = { x: 0, y: 0, width: 0, height: 0, coverageRatio: 1, active: false };
-  let needsNeutralClear = true;
+  const lastRect: GtaoScissorRect = { x: 0, y: 0, width: 0, height: 0, coverageRatio: 1, active: false };
+  const nextRect: GtaoScissorRect = { x: 0, y: 0, width: 0, height: 0, coverageRatio: 1, active: false };
+  const outputRect: GtaoScissorRect = { x: 0, y: 0, width: 0, height: 0, coverageRatio: 1, active: false };
+  let forceFullClear = true;
+  let hasCleanActiveRect = false;
   let lastRtW = 0;
   let lastRtH = 0;
   let disposed = false;
@@ -224,13 +192,15 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
   if (!pass || !internals) {
     return {
       isSupported: false,
-      updateProjection: () => lastRect,
+      updateProjection: () => outputRect,
       invalidateBounds: () => {},
       invalidateExcludedObjects: () => {},
       getLastRect: () => ({ ...lastRect }),
       dispose: () => {},
     };
   }
+
+  const clearScratch = createGtaoScissorClearScratch(internals);
 
   const excludedObjects: THREE.Object3D[] = [];
   const hiddenExcludedObjects: THREE.Object3D[] = [];
@@ -275,9 +245,13 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     hiddenPrevVisible.length = 0;
   };
 
-  const applyTargetsScissor = (rect: GtaoScissorRect) => {
-    const targets = [internals.normalRenderTarget, internals.gtaoRenderTarget, internals.pdRenderTarget];
-    for (const rt of targets) {
+  const applyTargetsScissor = (rect: Readonly<GtaoScissorRect>) => {
+    const { targets } = clearScratch;
+    targets[0] = internals.normalRenderTarget;
+    targets[1] = internals.gtaoRenderTarget;
+    targets[2] = internals.pdRenderTarget;
+    for (let i = 0; i < 3; i++) {
+      const rt = targets[i];
       rt.scissorTest = rect.active;
       if (rect.active) {
         rt.scissor.set(rect.x, rect.y, rect.width, rect.height);
@@ -328,48 +302,70 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     enabled,
     marginPx = 28
   ) => {
-    if (disposed) return lastRect;
+    if (disposed) return outputRect;
     const rtW = Math.max(1, internals.normalRenderTarget.width);
     const rtH = Math.max(1, internals.normalRenderTarget.height);
     const resized = rtW !== lastRtW || rtH !== lastRtH;
     lastRtW = rtW;
     lastRtH = rtH;
 
-    const nextRect: GtaoScissorRect = enabled
-      ? computeProjectedGtaoScissor(camera, centerWorld, boundingRadiusWorld, rtW, rtH, marginPx)
-      : { x: 0, y: 0, width: rtW, height: rtH, coverageRatio: 1, active: false };
-
-    const rectChanged =
-      resized ||
-      nextRect.active !== lastRect.active ||
-      nextRect.x !== lastRect.x ||
-      nextRect.y !== lastRect.y ||
-      nextRect.width !== lastRect.width ||
-      nextRect.height !== lastRect.height;
-
-    if (rectChanged) {
-      needsNeutralClear = true;
+    if (resized) {
+      forceFullClear = true;
+      hasCleanActiveRect = false;
     }
 
-    if (needsNeutralClear && nextRect.active) {
-      clearGtaoTargetsNeutral(renderer, internals);
-      needsNeutralClear = false;
+    if (enabled) {
+      computeProjectedGtaoScissorInto(camera, centerWorld, boundingRadiusWorld, rtW, rtH, marginPx, nextRect);
+    } else {
+      setFullFallback(nextRect, rtW, rtH);
+    }
+
+    if (!nextRect.active) {
+      if (lastRect.active) {
+        forceFullClear = true;
+        hasCleanActiveRect = false;
+      }
+    } else {
+      const canUsePartial =
+        !forceFullClear && hasCleanActiveRect && lastRect.active && lastRect.width > 0 && lastRect.height > 0;
+      if (!canUsePartial) {
+        try {
+          clearGtaoTargetsNeutral(renderer, internals, null, clearScratch);
+        } catch (err) {
+          forceFullClear = true;
+          hasCleanActiveRect = false;
+          throw err;
+        }
+        forceFullClear = false;
+        hasCleanActiveRect = true;
+      } else if (!isRectContained(lastRect, nextRect)) {
+        try {
+          clearGtaoTargetsNeutral(renderer, internals, lastRect, clearScratch);
+        } catch (err) {
+          forceFullClear = true;
+          hasCleanActiveRect = false;
+          throw err;
+        }
+      }
     }
 
     applyTargetsScissor(nextRect);
-    lastRect = nextRect;
-    return { ...lastRect };
+    copyScissorRect(lastRect, nextRect);
+    copyScissorRect(outputRect, lastRect);
+    return outputRect;
   };
 
   return {
     isSupported: true,
     updateProjection,
     invalidateBounds: (renderer?: THREE.WebGLRenderer) => {
-      needsNeutralClear = true;
+      forceFullClear = true;
+      hasCleanActiveRect = false;
       invalidateExcludedObjects();
       if (renderer && !disposed && lastRect.active) {
-        clearGtaoTargetsNeutral(renderer, internals);
-        needsNeutralClear = false;
+        clearGtaoTargetsNeutral(renderer, internals, null, clearScratch);
+        forceFullClear = false;
+        hasCleanActiveRect = true;
       }
     },
     invalidateExcludedObjects,
@@ -377,12 +373,14 @@ export function attachGtaoScissorController(pass: GTAOPass | null): GtaoScissorC
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      forceFullClear = true;
+      hasCleanActiveRect = false;
       const set = sceneExcludedInvalidators.get(sceneRef);
       if (set) {
         set.delete(invalidateExcludedObjects);
         if (set.size === 0) sceneExcludedInvalidators.delete(sceneRef);
       }
-      applyTargetsScissor({ x: 0, y: 0, width: lastRtW, height: lastRtH, coverageRatio: 1, active: false });
+      applyTargetsScissor(setFullFallback(nextRect, lastRtW, lastRtH));
       restoreNonAo();
       excludedObjects.length = 0;
       pass.overrideVisibility = rawOverride;
