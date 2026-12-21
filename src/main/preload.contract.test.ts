@@ -91,6 +91,7 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'getAvailableModels',
   'getCacheStats',
   'getDbStatus',
+  'getDisplayFrequency',
   'getLlmCacheStats',
   'getModulesStatus',
   'getMultimodalModel',
@@ -158,6 +159,7 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'onAppModulesLoaded',
   'onAppToast',
   'onApprovalRequest',
+  'onDisplayFrequencyChanged',
   'onFocusChanged',
   'onHfCooldownTick',
   'onLlmFallbackRequired',
@@ -280,9 +282,9 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     expect(mockExposeInMainWorld).toHaveBeenCalledWith('api', expect.any(Object));
   });
 
-  it('exposes the exact 233-property public API surface (191 regular, 41 on*, 1 nested clipboard)', () => {
+  it('exposes the exact 235-property public API surface (192 regular, 42 on*, 1 nested clipboard)', () => {
     const actualKeys = Object.keys(exposedApi).sort();
-    expect(actualKeys).toHaveLength(233);
+    expect(actualKeys).toHaveLength(235);
     expect(actualKeys).toEqual([...EXPECTED_API_KEYS]);
 
     expect(typeof exposedApi.clipboard).toBe('object');
@@ -290,13 +292,13 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     expect(typeof exposedApi.clipboard.writeText).toBe('function');
 
     const nonClipboardKeys = actualKeys.filter((k) => k !== 'clipboard');
-    expect(nonClipboardKeys).toHaveLength(232);
+    expect(nonClipboardKeys).toHaveLength(234);
     for (const key of nonClipboardKeys) {
       expect(typeof (exposedApi as unknown as Record<string, unknown>)[key]).toBe('function');
     }
 
     const onMethods = actualKeys.filter((k) => /^on[A-Z]/.test(k));
-    expect(onMethods).toHaveLength(41);
+    expect(onMethods).toHaveLength(42);
 
     // Ensure the 3 stale declarations are absent from runtime
     expect('onAiModelTelemetry' in exposedApi).toBe(false);
@@ -319,11 +321,11 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     }
   });
 
-  it('ensures all 41 on* methods strip the raw Electron event, forward payloads, and remove the exact listener on unsubscribe', () => {
+  it('ensures all 42 on* methods strip the raw Electron event, forward payloads, and remove the exact listener on unsubscribe', () => {
     const onMethods = Object.keys(exposedApi)
       .filter((k) => /^on[A-Z]/.test(k))
       .sort();
-    expect(onMethods).toHaveLength(41);
+    expect(onMethods).toHaveLength(42);
 
     const zeroArgMethods = new Set([
       'onAppModulesLoaded',
