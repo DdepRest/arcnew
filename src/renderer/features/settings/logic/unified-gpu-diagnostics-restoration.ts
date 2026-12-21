@@ -284,8 +284,13 @@ export function executeTransactionalRestorationR1ToR8(
     if (capturePort && typeof capturePort.getTransientLightingOverride === 'function' && capturePort.getTransientLightingOverride() !== null) r8Errs.push('R8: transientLightingOverride !== null');
     if (capturePort && typeof capturePort.getDiagnosticFrozenEnergyState === 'function' && capturePort.getDiagnosticFrozenEnergyState() !== null) r8Errs.push('R8: diagnosticFrozenEnergyState !== null');
     if (capturePort && ctx.preRunLightingSnapshot && typeof capturePort.getLightingGroupSnapshot === 'function') {
-      const cmp = compareLightingSnapshotsForRestoration(ctx.preRunLightingSnapshot, capturePort.getLightingGroupSnapshot());
-      if (!cmp.ok) r8Errs.push(...cmp.errors.map((e) => `R8: ${e}`));
+      const liveLightingSnapshot = capturePort.getLightingGroupSnapshot();
+      if (!liveLightingSnapshot) {
+        r8Errs.push('R8: Не удалось получить текущий снимок групп освещения для финального аудита');
+      } else {
+        const cmp = compareLightingSnapshotsForRestoration(ctx.preRunLightingSnapshot, liveLightingSnapshot);
+        if (!cmp.ok) r8Errs.push(...cmp.errors.map((e) => `R8: ${e}`));
+      }
     }
     if (capturePort ? capturePort.isQualityWatcherSuppressed() : isQualityWatcherSuppressed()) r8Errs.push('R8: Подавление вотчеров качества осталось активным');
     if (getRegisteredBottleneckRawSampleListenerCount() !== baselineListenerCount) r8Errs.push('R8: Счётчик raw-слушателей не равен базовому');

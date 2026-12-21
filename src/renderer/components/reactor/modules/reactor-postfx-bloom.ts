@@ -264,7 +264,7 @@ export class ArcLinearBloomPass extends Pass {
     computeBloomCompositeWeights(this.strength, this.radius, factors, tints, uniforms.bloomWeights.value as THREE.Vector4[]);
   }
 
-  public setSize(width: number, height: number): void {
+  public override setSize(width: number, height: number): void {
     const safeW = Math.max(1, Math.round(width));
     const safeH = Math.max(1, Math.round(height));
     this.resolution.set(safeW, safeH);
@@ -282,7 +282,7 @@ export class ArcLinearBloomPass extends Pass {
     }
   }
 
-  public render(
+  public override render(
     renderer: THREE.WebGLRenderer,
     _writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
@@ -339,7 +339,7 @@ export class ArcLinearBloomPass extends Pass {
     }
   }
 
-  public dispose(): void {
+  public override dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.renderTargetBright.dispose();

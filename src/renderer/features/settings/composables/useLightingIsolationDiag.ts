@@ -66,7 +66,7 @@ export async function runLightingIsolationDiag(options: RunLightingIsolationOpti
   let frozenEnergyState: ReactorFrozenEnergyState | null = null, r7Reached = false;
   const envListenersCleanup: { current: (() => void) | null } = { current: null };
   const clearEnvListeners = () => { const fn = envListenersCleanup.current; if (!fn) return; envListenersCleanup.current = null; try { fn(); } catch {} };
-  let transactionStarted = false, restorationAttempted = false, restorationOutcome: TransactionalRestorationOutcome | null = null, restorationDurationMs: number | null = null;
+  let transactionStarted = false, restorationAttempted = false, restorationDurationMs: number | null = null; const restorationOutcomeRef: { current: TransactionalRestorationOutcome | null } = { current: null };
   let initialTimingMode: GpuTimingMode | null = null, runtimeTimingModeVerified: 'frame' | null = null;
   let elapsedTimer: ReturnType<typeof setInterval> | null = null;
   const clearElapsedTimer = () => { if (elapsedTimer !== null) { clearInterval(elapsedTimer); elapsedTimer = null; } };
@@ -82,7 +82,7 @@ export async function runLightingIsolationDiag(options: RunLightingIsolationOpti
     restorationAttempted = true;
     const restStartMs = performance.now();
     try {
-      restorationOutcome = executeTransactionalRestorationR1ToR8({
+      restorationOutcomeRef.current = executeTransactionalRestorationR1ToR8({
         snapshot, capturePort, gpuBridge, settingsStore, uiStore, ecoStore,
         getActiveRawListenerCleanup: () => activeRawListenerCleanup.current, clearActiveRawListenerCleanup: () => { activeRawListenerCleanup.current = null; },
         getActiveValidationSnapshot: () => activeValidationSnapshot, clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
@@ -96,7 +96,7 @@ export async function runLightingIsolationDiag(options: RunLightingIsolationOpti
     } catch (restErr: any) {
       const msg = `Restoration exception: ${String(restErr?.message || restErr)}`;
       hasTechError = true; if (!abortReason) abortReason = msg; warnings.push(msg);
-      restorationOutcome = { restorationStatus: 'FAIL', restorationSteps: [], restorationErrors: [msg], safetyOverrideReason: null };
+      restorationOutcomeRef.current = { restorationStatus: 'FAIL', restorationSteps: [], restorationErrors: [msg], safetyOverrideReason: null };
       try { capturePort?.setTransientLightingOverride?.(null); } catch {}
       try { capturePort?.setDiagnosticFrozenEnergyState?.(null); } catch {}
       try { capturePort?.setTransientDiagnosticConfig?.(null); } catch {}
@@ -217,6 +217,7 @@ export async function runLightingIsolationDiag(options: RunLightingIsolationOpti
       // Pin Ultra config ONCE before B0 and freeze energy + color ONCE before B0
       validCapturePort.setTransientDiagnosticConfig(cloneGraphicsConfig(savedConfig));
       const capturedColor = validCapturePort.captureCurrentLightColor!();
+      if (!capturedColor) throw new Error('Failed to capture current light color for lighting isolation diagnostic.');
       const reducedMotion = validCapturePort.getPrefersReducedMotion?.() ?? false;
       frozenEnergyState = createCanonicalFrozenEnergyState(capturedColor, reducedMotion);
       validCapturePort.setDiagnosticFrozenEnergyState!(frozenEnergyState);
@@ -331,7 +332,7 @@ export async function runLightingIsolationDiag(options: RunLightingIsolationOpti
     } finally { clearEnvListeners(); }
 
     runRestorationOnce();
-    const restoration: TransactionalRestorationOutcome = restorationOutcome ?? { restorationStatus: 'FAIL', restorationSteps: [], restorationErrors: ['Restoration did not execute'], safetyOverrideReason: null };
+    const restoration: TransactionalRestorationOutcome = restorationOutcomeRef.current ?? { restorationStatus: 'FAIL', restorationSteps: [], restorationErrors: ['Restoration did not execute'], safetyOverrideReason: null };
     const verifiedRestorationStatus: 'PASS' | 'FAIL' = restorationAttempted && restoration.restorationStatus === 'PASS' && restoration.restorationErrors.length === 0 && restoration.restorationSteps.length === 8 && restoration.restorationSteps.every((s) => s.status === 'PASS') ? 'PASS' : 'FAIL';
     const ranked = hasTechError || wasCancelled ? [] : buildRankedConfirmedLightingGroups(screeningResults, confirmatoryResults);
     let finalState: MaliRunState = 'completed', outcomeStatus: LightingReportOutcomeStatus = 'no_significant_lighting_bottleneck_confirmed';
@@ -361,7 +362,7 @@ export async function runLightingIsolationDiag(options: RunLightingIsolationOpti
       reportId, generatedAtIso, totalDurationMs: Math.max(0, Math.round(performance.now() - startedAtMs)),
       abortReason: abortReason || msg, gpuBridge, initialTimingMode,
       savedConfig: settingsStore?.graphicsConfig ?? ({} as any), savedPreset: settingsStore?.graphicsPreset ?? 'Ultra',
-      configuredTargetFps: settingsStore?.targetFps ?? null, restorationErrors: restorationOutcome?.restorationErrors.length ? restorationOutcome.restorationErrors : [msg],
+      configuredTargetFps: settingsStore?.targetFps ?? null, restorationErrors: restorationOutcomeRef.current?.restorationErrors.length ? restorationOutcomeRef.current.restorationErrors : [msg],
     });
     lastReport.value = failReport;
     progressState.value = { runState: 'failed', phaseLabel: failReport.abortReason ?? msg, currentStepId: null, currentStepIndex: 0, totalStepsPlanned: 0, progressPercent: 0, elapsedMs: failReport.totalDurationMs, stageNumber: null, stageLabel: '', estimatedRemainingMs: null };
