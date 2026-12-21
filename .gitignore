@@ -66,6 +66,7 @@ userData/
 .aistudio/
 .commit_hash
 /app/
+public/assets/aistudio/
 
 
 data/

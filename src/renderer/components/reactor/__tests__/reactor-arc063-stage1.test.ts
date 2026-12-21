@@ -90,7 +90,7 @@ describe("ARC-063 Stage 1 — Neutral Studio Illumination, Neutral Rim Light & T
 
     // Neutral ground bounce restored (zero crimson tint)
     expect(lighting.hemiLight.color.getHex()).toBe(0xcbd3e0);
-    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x161a24);
+    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x0e1118);
 
     // Profile tier scaling including Eco, Balanced, Cinematic, and Software WebGL
     const mockRenderer = {
@@ -99,25 +99,25 @@ describe("ARC-063 Stage 1 — Neutral Studio Illumination, Neutral Rim Light & T
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, mockRenderer, null);
     expect(lighting.neutralRimLight.visible).toBe(true);
-    expect(lighting.neutralRimLight.intensity).toBe(0.60);
-    expect(lighting.keyLight.intensity).toBe(1.86);
-    expect(lighting.fillLight.intensity).toBe(0.63);
-    expect(lighting.topSpot.intensity).toBe(0.56);
-    expect(lighting.hemiLight.intensity).toBe(0.34);
+    expect(lighting.neutralRimLight.intensity).toBe(0.66);
+    expect(lighting.keyLight.intensity).toBe(1.54);
+    expect(lighting.fillLight.intensity).toBe(0.46);
+    expect(lighting.topSpot.intensity).toBe(0.46);
+    expect(lighting.hemiLight.intensity).toBe(0.22);
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, mockRenderer, null);
     expect(lighting.neutralRimLight.visible).toBe(true);
-    expect(lighting.neutralRimLight.intensity).toBe(0.82);
-    expect(lighting.keyLight.intensity).toBe(2.10);
-    expect(lighting.fillLight.intensity).toBe(0.68); // contact shadow tier
+    expect(lighting.neutralRimLight.intensity).toBe(0.84);
+    expect(lighting.keyLight.intensity).toBe(1.74);
+    expect(lighting.fillLight.intensity).toBe(0.52); // contact shadow tier
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, mockRenderer, null);
     expect(lighting.neutralRimLight.visible).toBe(true);
     expect(lighting.neutralRimLight.intensity).toBe(0.94);
-    expect(lighting.keyLight.intensity).toBe(2.24);
-    expect(lighting.fillLight.intensity).toBe(0.75);
-    expect(lighting.topSpot.intensity).toBe(0.82);
-    expect(lighting.hemiLight.intensity).toBe(0.40);
+    expect(lighting.keyLight.intensity).toBe(1.88);
+    expect(lighting.fillLight.intensity).toBe(0.58);
+    expect(lighting.topSpot.intensity).toBe(0.66);
+    expect(lighting.hemiLight.intensity).toBe(0.27);
 
     const swCaps: GpuCapabilities = {
       isWebGL2: true,
