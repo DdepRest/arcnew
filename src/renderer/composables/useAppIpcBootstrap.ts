@@ -2,6 +2,7 @@ import { ref, type Ref } from 'vue';
 import { logger } from '../utils/logger';
 import { useUIStore } from '../stores/ui.store';
 import { useEcoStore } from '../stores/eco.store';
+import { useSystemStore } from '../stores/system.store';
 import { useSettingsStore } from '../features/settings/stores/settings.store';
 import { useModelDownloadStore } from '../features/modelDownload/stores/modelDownload.store';
 import { audioManager } from './useAudioManager';
@@ -126,6 +127,7 @@ export function useAppIpcBootstrap(params: {
 
   const mountBootstrap = () => {
     useEcoStore().initActivityListeners();
+    void useSystemStore().initialize();
     audioManager.initialize();
     window.addEventListener('click', () => {
       if (!audioManager.isUnlocked.value && (settingsStore as any).audioActivationMode === 'click') audioManager.resume();
@@ -239,6 +241,7 @@ export function useAppIpcBootstrap(params: {
 
   const unmountBootstrap = () => {
     useEcoStore().destroyListeners();
+    useSystemStore().stopPolling();
     if (unsubLoading) unsubLoading();
     if (unsubLoaded) unsubLoaded();
     if (unsubNavigate) unsubNavigate();

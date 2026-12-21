@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
-import { useEcoStore } from './eco.store';
+import { watch } from 'vue';
+import { useEcoStore, type EcoState } from './eco.store';
 import { usePerformanceStore } from './performance.store';
+import type { PerformancePolicy } from '../features/modules/types/performance.types';
 import {
   createPendingCapabilitySnapshot,
   normalizeModulesCapabilityResponse,
@@ -31,6 +33,29 @@ export interface SystemMetrics {
   gpuTemperature?: number | null;
   gpuLoad?: number | null;
   modelLatency?: LocalModelLatencyMetrics;
+}
+
+export interface TelemetrySchedule {
+  paused: boolean;
+  intervalMs: number;
+  cadenceLabel: string;
+}
+
+export function resolveTelemetrySchedule(
+  ecoState: EcoState,
+  isThrottled: boolean,
+  policy: Pick<PerformancePolicy, 'telemetryMode' | 'pollingMode'>
+): TelemetrySchedule {
+  if (isThrottled || ecoState === 'hidden') {
+    return { paused: true, intervalMs: 0, cadenceLabel: 'PAUSED' };
+  }
+  if (policy.telemetryMode === 'EVENT_DRIVEN' || policy.pollingMode === 'MINIMAL') {
+    return { paused: false, intervalMs: 60000, cadenceLabel: 'EVENT_DRIVEN (60s fallback)' };
+  }
+  if (policy.telemetryMode === 'THROTTLED_02HZ' || ecoState === 'idle') {
+    return { paused: false, intervalMs: 25000, cadenceLabel: 'THROTTLED_02HZ (25s)' };
+  }
+  return { paused: false, intervalMs: 10000, cadenceLabel: 'STREAMING_1HZ (10s)' };
 }
 
 function normalizeFiniteMetric(
@@ -79,6 +104,180 @@ export interface SystemInfo {
   nodeVersion?: string;
   chromeVersion?: string;
   electronVersion?: string;
+}
+
+interface TelemetryRuntime {
+  pollTimeout: ReturnType<typeof setTimeout> | null;
+  pollingActive: boolean;
+  lifecycleEpoch: number;
+  timerToken: number;
+  lastMetricsPollAt: number;
+  inFlightPollPromise: Promise<void> | null;
+  inFlightInitPromise: Promise<void> | null;
+  inFlightInitEpoch: number | null;
+  activeModulesPromise: Promise<ModulesCapabilitySnapshot> | null;
+  activeModulesIsManual: boolean;
+  queuedManualModulesPromise: Promise<ModulesCapabilitySnapshot> | null;
+  activeModulesCount: number;
+  stopWatchers: Array<() => void>;
+}
+
+const telemetryRuntimes = new WeakMap<object, TelemetryRuntime>();
+
+function getTelemetryRuntime(store: object): TelemetryRuntime {
+  let runtime = telemetryRuntimes.get(store);
+  if (!runtime) {
+    runtime = {
+      pollTimeout: null,
+      pollingActive: false,
+      lifecycleEpoch: 0,
+      timerToken: 0,
+      lastMetricsPollAt: 0,
+      inFlightPollPromise: null,
+      inFlightInitPromise: null,
+      inFlightInitEpoch: null,
+      activeModulesPromise: null,
+      activeModulesIsManual: false,
+      queuedManualModulesPromise: null,
+      activeModulesCount: 0,
+      stopWatchers: []
+    };
+    telemetryRuntimes.set(store, runtime);
+  }
+  return runtime;
+}
+
+function hasWindowApi(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.api);
+}
+
+function clearPollTimer(runtime: TelemetryRuntime) {
+  if (runtime.pollTimeout !== null) {
+    clearTimeout(runtime.pollTimeout);
+    runtime.pollTimeout = null;
+  }
+  runtime.timerToken += 1;
+}
+
+type SystemStoreInstance = ReturnType<typeof useSystemStore>;
+
+function scheduleNextPoll(store: SystemStoreInstance, runtime: TelemetryRuntime) {
+  clearPollTimer(runtime);
+
+  if (!hasWindowApi()) {
+    return;
+  }
+
+  const ecoStore = useEcoStore();
+  const perfStore = usePerformanceStore();
+  const schedule = resolveTelemetrySchedule(
+    ecoStore.currentEcoState,
+    ecoStore.isThrottled,
+    perfStore.policy
+  );
+  store.effectiveTelemetryCadence = schedule.cadenceLabel;
+
+  if (!runtime.pollingActive || schedule.paused || runtime.inFlightPollPromise) {
+    return;
+  }
+
+  const now = Date.now();
+  const delayMs =
+    runtime.lastMetricsPollAt === 0
+      ? 0
+      : Math.max(0, schedule.intervalMs - Math.max(0, now - runtime.lastMetricsPollAt));
+
+  const firedEpoch = runtime.lifecycleEpoch;
+  const firedToken = runtime.timerToken;
+
+  runtime.pollTimeout = setTimeout(() => {
+    if (
+      !runtime.pollingActive ||
+      firedEpoch !== runtime.lifecycleEpoch ||
+      firedToken !== runtime.timerToken
+    ) {
+      return;
+    }
+    runtime.pollTimeout = null;
+    void executeMetricsPoll(store, runtime, { swallowErrors: true });
+  }, delayMs);
+}
+
+function executeMetricsPoll(
+  store: SystemStoreInstance,
+  runtime: TelemetryRuntime,
+  options: { swallowErrors: boolean }
+): Promise<void> {
+  if (!hasWindowApi()) {
+    return Promise.resolve();
+  }
+  if (runtime.inFlightPollPromise) {
+    return runtime.inFlightPollPromise;
+  }
+
+  runtime.lastMetricsPollAt = Date.now();
+
+  const currentPromise = (async () => {
+    try {
+      const fetched = await window.api.getSystemMetrics();
+      store.metrics = normalizeFetchedSystemMetrics(fetched, store.metrics.modelLatency);
+      await store.refreshModulesStatus();
+    } catch (err) {
+      if (options.swallowErrors) {
+        console.warn('[SystemStore] Scheduled telemetry poll failed:', err);
+      } else {
+        throw err;
+      }
+    }
+  })().finally(() => {
+    if (runtime.inFlightPollPromise === currentPromise) {
+      runtime.inFlightPollPromise = null;
+    }
+    if (runtime.pollingActive && runtime.inFlightPollPromise === null) {
+      scheduleNextPoll(store, runtime);
+    }
+  });
+
+  runtime.inFlightPollPromise = currentPromise;
+  return currentPromise;
+}
+
+async function runSingleModulesIpc(
+  store: SystemStoreInstance,
+  isManual: boolean
+): Promise<ModulesCapabilitySnapshot> {
+  try {
+    if (!hasWindowApi() || !window.api.getModulesStatus) {
+      const browserSnap = createPendingCapabilitySnapshot(
+        'IPC Electron недоступен в текущем окружении',
+        'unknown',
+        null
+      );
+      store.applyModulesSnapshot(browserSnap);
+      return browserSnap;
+    }
+    const raw = await window.api.getModulesStatus(isManual ? { refresh: true } : undefined);
+    const normalized = normalizeModulesCapabilityResponse(raw);
+    if (normalized) {
+      store.applyModulesSnapshot(normalized);
+      return normalized;
+    }
+    const invalidSnap = createPendingCapabilitySnapshot(
+      'Получен некорректный формат снимка модулей',
+      'unknown',
+      null
+    );
+    store.applyModulesSnapshot(invalidSnap);
+    store.modulesError = 'Некорректный формат ответа system:modules';
+    return invalidSnap;
+  } catch (err: any) {
+    const errMsg = err?.message || 'Не удалось получить статус модулей';
+    const fallback = createPendingCapabilitySnapshot(errMsg, 'unknown', null);
+    store.capabilitiesSnapshot = fallback;
+    store.modulesStatus = { ...fallback.legacyStatusMap };
+    store.modulesError = errMsg;
+    return fallback;
+  }
 }
 
 export const useSystemStore = defineStore('system', {
@@ -145,119 +344,187 @@ export const useSystemStore = defineStore('system', {
       this.modulesStatus = { ...snapshot.legacyStatusMap };
       this.modulesError = null;
     },
-    async refreshModulesStatus(options?: ModulesStatusRequestOptions): Promise<ModulesCapabilitySnapshot> {
-      const isManual = Boolean(options?.refresh);
-      if (isManual && this.modulesRefreshing) {
-        return this.capabilitiesSnapshot;
+    applyValidatedSystemInfo(rawInfo: any) {
+      if (
+        rawInfo &&
+        typeof rawInfo === 'object' &&
+        typeof rawInfo.os === 'string' &&
+        typeof rawInfo.arch === 'string' &&
+        typeof rawInfo.cores === 'number' &&
+        typeof rawInfo.memory === 'number'
+      ) {
+        this.info = {
+          ...rawInfo,
+          distro: typeof rawInfo.distro === 'string' ? rawInfo.distro : '',
+          cpu: typeof rawInfo.cpu === 'string' ? rawInfo.cpu : '',
+          usedMemory:
+            typeof rawInfo.usedMemory === 'number' && Number.isFinite(rawInfo.usedMemory)
+              ? rawInfo.usedMemory
+              : 0
+        };
+      } else {
+        this.info = null;
       }
+    },
+    refreshModulesStatus(options?: ModulesStatusRequestOptions): Promise<ModulesCapabilitySnapshot> {
+      const runtime = getTelemetryRuntime(this);
+      const isManual = Boolean(options?.refresh);
+
+      if (runtime.queuedManualModulesPromise) {
+        return runtime.queuedManualModulesPromise;
+      }
+
+      if (runtime.activeModulesPromise) {
+        if (!isManual || runtime.activeModulesIsManual) {
+          return runtime.activeModulesPromise;
+        }
+
+        // Manual refresh arrived while a background probe is active: wait for it to finish
+        // and then execute exactly one forced refresh without overlapping IPC calls.
+        const waitFor = runtime.activeModulesPromise;
+        runtime.activeModulesCount += 1;
+        this.modulesLoading = true;
+        this.modulesRefreshing = true;
+
+        const queued = (async () => {
+          await waitFor.catch(() => {});
+          const nextPromise = runSingleModulesIpc(this, true);
+          runtime.activeModulesPromise = nextPromise;
+          runtime.activeModulesIsManual = true;
+          runtime.queuedManualModulesPromise = null;
+          try {
+            return await nextPromise;
+          } finally {
+            if (runtime.activeModulesPromise === nextPromise) {
+              runtime.activeModulesPromise = null;
+              runtime.activeModulesIsManual = false;
+            }
+          }
+        })().finally(() => {
+          if (runtime.queuedManualModulesPromise === queued) {
+            runtime.queuedManualModulesPromise = null;
+          }
+          runtime.activeModulesCount = Math.max(0, runtime.activeModulesCount - 1);
+          this.modulesLoading = runtime.activeModulesCount > 0;
+          this.modulesRefreshing = false;
+        });
+
+        runtime.queuedManualModulesPromise = queued;
+        return queued;
+      }
+
+      runtime.activeModulesCount += 1;
       this.modulesLoading = true;
       if (isManual) this.modulesRefreshing = true;
 
-      try {
-        if (!window.api?.getModulesStatus) {
-          const browserSnap = createPendingCapabilitySnapshot(
-            'IPC Electron недоступен в текущем окружении',
-            'unknown',
-            null
-          );
-          this.applyModulesSnapshot(browserSnap);
-          return browserSnap;
+      const wrapped = runSingleModulesIpc(this, isManual).finally(() => {
+        if (runtime.activeModulesPromise === wrapped) {
+          runtime.activeModulesPromise = null;
+          runtime.activeModulesIsManual = false;
         }
-        const raw = await window.api.getModulesStatus(isManual ? { refresh: true } : undefined);
-        const normalized = normalizeModulesCapabilityResponse(raw);
-        if (normalized) {
-          this.applyModulesSnapshot(normalized);
-          return normalized;
+        runtime.activeModulesCount = Math.max(0, runtime.activeModulesCount - 1);
+        this.modulesLoading = runtime.activeModulesCount > 0;
+        if (isManual && !runtime.queuedManualModulesPromise) {
+          this.modulesRefreshing = false;
         }
-        const invalidSnap = createPendingCapabilitySnapshot(
-          'Получен некорректный формат снимка модулей',
-          'unknown',
-          null
-        );
-        this.applyModulesSnapshot(invalidSnap);
-        this.modulesError = 'Некорректный формат ответа system:modules';
-        return invalidSnap;
-      } catch (err: any) {
-        const errMsg = err?.message || 'Не удалось получить статус модулей';
-        const fallback = createPendingCapabilitySnapshot(errMsg, 'unknown', null);
-        this.capabilitiesSnapshot = fallback;
-        this.modulesStatus = { ...fallback.legacyStatusMap };
-        this.modulesError = errMsg;
-        return fallback;
-      } finally {
-        this.modulesLoading = false;
-        if (isManual) this.modulesRefreshing = false;
+      });
+
+      runtime.activeModulesPromise = wrapped;
+      runtime.activeModulesIsManual = isManual;
+      return wrapped;
+    },
+    async initialize(): Promise<void> {
+      if (!hasWindowApi()) return;
+
+      const runtime = getTelemetryRuntime(this);
+
+      if (this.isReady) {
+        if (!runtime.pollingActive) {
+          this.startPolling();
+        }
+        return;
       }
-    },
-    async initialize() {
-      if (window.api) {
-        const rawInfo = await window.api.getSystemInfo();
-        if (
-          rawInfo &&
-          typeof rawInfo === 'object' &&
-          typeof rawInfo.os === 'string' &&
-          typeof rawInfo.arch === 'string' &&
-          typeof rawInfo.cores === 'number' &&
-          typeof rawInfo.memory === 'number'
-        ) {
-          this.info = {
-            ...rawInfo,
-            distro: typeof rawInfo.distro === 'string' ? rawInfo.distro : '',
-            cpu: typeof rawInfo.cpu === 'string' ? rawInfo.cpu : '',
-            usedMemory:
-              typeof rawInfo.usedMemory === 'number' && Number.isFinite(rawInfo.usedMemory)
-                ? rawInfo.usedMemory
-                : 0
-          };
-        } else {
-          this.info = null;
-        }
-        await this.refreshModulesStatus();
-        await this.fetchMetricsNow();
-        this.startPolling();
-        this.isReady = true;
+
+      const myEpoch = runtime.lifecycleEpoch;
+
+      if (runtime.inFlightInitPromise && runtime.inFlightInitEpoch === myEpoch) {
+        return runtime.inFlightInitPromise;
       }
-    },
-    async fetchMetricsNow() {
-      if (!window.api) return;
-      const fetched = await window.api.getSystemMetrics();
-      this.metrics = normalizeFetchedSystemMetrics(fetched, this.metrics.modelLatency);
-      await this.refreshModulesStatus();
-    },
-    async startPolling() {
-      let lastPollTime = 0;
-      setInterval(async () => {
-        const ecoStore = useEcoStore();
-        const perfStore = usePerformanceStore();
-        if (!window.api) return;
-        
-        if (ecoStore.isThrottled || ecoStore.currentEcoState === 'hidden') {
-          this.effectiveTelemetryCadence = 'PAUSED';
+
+      const previousInit = runtime.inFlightInitPromise;
+      runtime.inFlightInitEpoch = myEpoch;
+
+      const initPromise = (async () => {
+        if (previousInit) {
+          await previousInit.catch(() => {});
+        }
+        if (runtime.lifecycleEpoch !== myEpoch) return;
+        if (this.isReady) {
+          if (!runtime.pollingActive) this.startPolling();
           return;
         }
-        
-        const policy = perfStore.policy;
-        let interval = 10000;
 
-        if (policy.telemetryMode === 'EVENT_DRIVEN' || policy.pollingMode === 'MINIMAL') {
-          interval = 60000;
-          this.effectiveTelemetryCadence = 'EVENT_DRIVEN (60s fallback)';
-        } else if (policy.telemetryMode === 'THROTTLED_02HZ' || ecoStore.currentEcoState === 'idle') {
-          interval = 25000;
-          this.effectiveTelemetryCadence = 'THROTTLED_02HZ (25s)';
-        } else {
-          interval = 10000;
-          this.effectiveTelemetryCadence = 'STREAMING_1HZ (10s)';
+        const rawInfo = await window.api.getSystemInfo();
+        if (runtime.lifecycleEpoch !== myEpoch) return;
+        this.applyValidatedSystemInfo(rawInfo);
+
+        await this.fetchMetricsNow();
+        if (runtime.lifecycleEpoch !== myEpoch) return;
+
+        runtime.lastMetricsPollAt = Date.now();
+        this.startPolling();
+        this.isReady = true;
+      })().finally(() => {
+        if (runtime.inFlightInitPromise === initPromise) {
+          runtime.inFlightInitPromise = null;
+          runtime.inFlightInitEpoch = null;
         }
-        
-        const now = Date.now();
-        if (now - lastPollTime >= interval) {
-          lastPollTime = now;
-          const fetched = await window.api.getSystemMetrics();
-          this.metrics = normalizeFetchedSystemMetrics(fetched, this.metrics.modelLatency);
-          await this.refreshModulesStatus();
+      });
+
+      runtime.inFlightInitPromise = initPromise;
+      return initPromise;
+    },
+    fetchMetricsNow(): Promise<void> {
+      return executeMetricsPoll(this, getTelemetryRuntime(this), { swallowErrors: false });
+    },
+    startPolling() {
+      if (!hasWindowApi()) return;
+
+      const runtime = getTelemetryRuntime(this);
+      if (runtime.pollingActive) {
+        scheduleNextPoll(this, runtime);
+        return;
+      }
+
+      runtime.pollingActive = true;
+
+      const ecoStore = useEcoStore();
+      const perfStore = usePerformanceStore();
+      const stopWatch = watch(
+        [
+          () => ecoStore.isThrottled,
+          () => ecoStore.currentEcoState,
+          () => perfStore.policy.telemetryMode,
+          () => perfStore.policy.pollingMode
+        ],
+        () => {
+          if (!runtime.pollingActive) return;
+          scheduleNextPoll(this, runtime);
         }
-      }, 1000);
+      );
+      runtime.stopWatchers.push(stopWatch);
+
+      scheduleNextPoll(this, runtime);
+    },
+    stopPolling() {
+      const runtime = getTelemetryRuntime(this);
+      runtime.lifecycleEpoch += 1;
+      runtime.pollingActive = false;
+      clearPollTimer(runtime);
+      for (const stop of runtime.stopWatchers) {
+        stop();
+      }
+      runtime.stopWatchers = [];
     }
   }
 });
