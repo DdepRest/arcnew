@@ -27,7 +27,11 @@ export interface AdaptiveFrameSampleInput {
   gpuSampleValid?: boolean;
   gpuSampleAgeMs?: number | null;
   gpuTimerSupported?: boolean;
+  frameIntervalP50Ms?: number | null;
+  frameIntervalSampleCount?: number | null;
   frameIntervalP95Ms?: number | null;
+  displayRefreshHz?: number | null;
+  displayRefreshStatus?: 'known' | 'unknown';
   gpuTimingMode?: GpuTimingMode;
 }
 
@@ -59,6 +63,12 @@ export interface QualityManagerStateSnapshot {
   activeReason: string | null;
   remainingWarmupMs: number;
   remainingCooldownMs: number;
+  oscillationDamping?: 1 | 2 | 4;
+  lastRecoveredFromStep?: number | null;
+  msSinceLastRecover?: number | null;
+  degradeSustainedMs?: number;
+  recoverSustainedMs?: number;
+  stableStepMs?: number;
 }
 
 export type AdaptiveTelemetryObserverEvent =

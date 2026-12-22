@@ -29,6 +29,8 @@ export interface TimerlessRecoveryInput {
   cpuUpdateMs: number | null | undefined;
   cpuSubmitMs: number | null | undefined;
   gpuTimerSupported: boolean | undefined;
+  frameIntervalP50Ms?: number | null;
+  referenceIntervalMs?: number | null;
 }
 
 export interface HeadroomLatchState {
@@ -104,7 +106,14 @@ export function evaluateTimerlessRecoveryEligibility(input: TimerlessRecoveryInp
   if (input.frameIntervalP95Ms > frameBudgetMs * HEADROOM_P95_BUDGET_MULT) return false;
   if (!isFiniteNonNegative(input.cpuUpdateMs)) return false;
   if (!isFiniteNonNegative(input.cpuSubmitMs)) return false;
-  return input.cpuUpdateMs + input.cpuSubmitMs <= frameBudgetMs * HEADROOM_CPU_BUDGET_RATIO;
+  if (input.cpuUpdateMs + input.cpuSubmitMs > frameBudgetMs * HEADROOM_CPU_BUDGET_RATIO) return false;
+  if (input.frameIntervalP50Ms != null) {
+    const refMs = isFinitePositive(input.referenceIntervalMs) ? input.referenceIntervalMs : frameBudgetMs;
+    if (!isFinitePositive(input.frameIntervalP50Ms) || input.frameIntervalP50Ms > refMs * 1.1) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**

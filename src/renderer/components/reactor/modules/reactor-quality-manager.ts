@@ -22,6 +22,11 @@ import {
   type BottleneckClass,
 } from './reactor-bottleneck-classifier';
 import { evaluateAdaptiveSampleDecision } from './reactor-adaptive-headroom';
+import {
+  buildTimerlessTelemetryDecision, createInitialTimerlessPolicyState, evaluateTimerlessPolicySample,
+  extractTimerlessSnapshotFields, resetTimerlessTransientWindows, restoreTimerlessPolicyState,
+  type TimerlessPolicyState,
+} from './reactor-adaptive-policy';
 import { emitAdaptiveTelemetryEvents } from './reactor-quality-manager-telemetry';
 import type {
   AdaptiveFrameSampleInput,
@@ -86,6 +91,7 @@ export function createGraphicsQualityManager(params: {
   let prevPmrem: GraphicsConfig['pmremQuality'] | null = null;
   let prevTexKey = '';
   let adaptiveTelemetryObserver: AdaptiveTelemetryObserver | null = null;
+  let timerlessState: TimerlessPolicyState = createInitialTimerlessPolicyState();
 
   const getRawSource = (): GraphicsConfig =>
     transientDiagnosticConfig !== null
@@ -149,6 +155,7 @@ export function createGraphicsQualityManager(params: {
     adaptiveOverrides = {};
     warmupUntilMs = getNowMs() + warmupMs;
     cooldownUntilMs = 0;
+    timerlessState = createInitialTimerlessPolicyState();
     postfx.setHeadroomConfirmed?.(false);
   };
 
@@ -169,12 +176,14 @@ export function createGraphicsQualityManager(params: {
   };
 
   const setTransientDiagnosticConfig = (config: GraphicsConfig | null) => {
+    const wasActive = transientDiagnosticConfig !== null;
     const nextPinned = config !== null;
     if (nextPinned !== transientPinned) {
       transientPinned = nextPinned;
       textureRegistry.setPinnedForSession?.(nextPinned);
     }
     transientDiagnosticConfig = config ? cloneGraphicsConfig(config) : null;
+    if (wasActive !== nextPinned) timerlessState = resetTimerlessTransientWindows(timerlessState);
     applyAllSubsystems(true);
   };
 
@@ -198,6 +207,7 @@ export function createGraphicsQualityManager(params: {
     activeReason = snapshot.activeReason;
     warmupUntilMs = snapshot.remainingWarmupMs > 0 ? now + snapshot.remainingWarmupMs : 0;
     cooldownUntilMs = snapshot.remainingCooldownMs > 0 ? now + snapshot.remainingCooldownMs : 0;
+    timerlessState = restoreTimerlessPolicyState(snapshot);
     if (resetHeadroom) {
       headroomStreak = 0;
       headroomConfirmed = false;
@@ -231,6 +241,7 @@ export function createGraphicsQualityManager(params: {
       activeReason,
       remainingWarmupMs: Math.max(0, warmupUntilMs - now),
       remainingCooldownMs: Math.max(0, cooldownUntilMs - now),
+      ...extractTimerlessSnapshotFields(timerlessState),
     };
   };
 
@@ -244,110 +255,106 @@ export function createGraphicsQualityManager(params: {
     applyAllSubsystems();
   };
 
-  const evaluateAdaptiveFrameSample = (
-    sample: AdaptiveFrameSampleInput
-  ): {
-    changed: boolean;
-    step: number;
-    activeReason: string | null;
-    bottleneck: BottleneckClass;
-    headroomConfirmed: boolean;
+  const formatReason = (action: 'degrade' | 'recover', step: number, fps: number): string | null =>
+    action === 'degrade'
+      ? `Авто-адаптация (${lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO'}): Ступень ${step}/4 (${Math.round(fps)} FPS)`
+      : step > 0 ? `Авто-адаптация: Ступень ${step}/4` : null;
+
+  const evaluateAdaptiveFrameSample = (sample: AdaptiveFrameSampleInput): {
+    changed: boolean; step: number; activeReason: string | null; bottleneck: BottleneckClass; headroomConfirmed: boolean;
   } => {
     if (transientDiagnosticConfig !== null) {
       return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
     if (!sample.autoAdjustGraphics) {
-      lowFpsStreak = 0;
-      highFpsStreak = 0;
-      headroomStreak = 0;
+      lowFpsStreak = 0; highFpsStreak = 0; headroomStreak = 0;
+      timerlessState = createInitialTimerlessPolicyState();
       if (currentStep !== 0 || Object.keys(adaptiveOverrides).length > 0) {
-        currentStep = 0;
-        activeReason = null;
-        adaptiveOverrides = {};
+        currentStep = 0; activeReason = null; adaptiveOverrides = {};
         applyAllSubsystems();
         return { changed: true, step: 0, activeReason: null, bottleneck: lastBottleneck, headroomConfirmed };
       }
       return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
 
-    const isPaused =
-      sample.isDiagnosticActive ||
-      sample.gpuTimingMode === 'pass_diagnostic' ||
-      sample.isHighComputeLoad ||
-      sample.isEcoIdleThrottled ||
-      sample.expectedTargetFps < 58 ||
+    const isHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+    const isPaused = isHidden || sample.isDiagnosticActive || sample.gpuTimingMode === 'pass_diagnostic' ||
+      sample.isHighComputeLoad || sample.isEcoIdleThrottled || sample.expectedTargetFps < 58 ||
       sample.intentionalThrottleReason !== 'none';
     if (isPaused) {
-      lowFpsStreak = 0;
-      highFpsStreak = 0;
-      headroomStreak = 0;
+      lowFpsStreak = 0; highFpsStreak = 0; headroomStreak = 0;
+      timerlessState = resetTimerlessTransientWindows(timerlessState);
       return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
-    if (sample.nowMs < warmupUntilMs || sample.nowMs < cooldownUntilMs) {
+    const isTimerlessStrict = sample.gpuTimerSupported === false;
+    const isCooldownActive = sample.nowMs < cooldownUntilMs;
+    if (sample.nowMs < warmupUntilMs || (!isTimerlessStrict && isCooldownActive)) {
       return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
 
     const fps = typeof sample.fps === 'number' && Number.isFinite(sample.fps) && sample.fps > 0 ? sample.fps : null;
     if (fps === null) {
       lowFpsStreak = 0; highFpsStreak = 0; headroomStreak = 0;
+      timerlessState = resetTimerlessTransientWindows(timerlessState);
       return { changed: false, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
     }
 
-    const hasSplitTelemetry =
-      sample.cpuUpdateMs !== undefined ||
-      sample.cpuSubmitMs !== undefined ||
-      sample.gpuTimeMs !== undefined ||
-      sample.gpuTimerSupported !== undefined;
-
+    const hasSplitTelemetry = sample.cpuUpdateMs !== undefined || sample.cpuSubmitMs !== undefined ||
+      sample.gpuTimeMs !== undefined || sample.gpuTimerSupported !== undefined;
     const classification = hasSplitTelemetry
       ? classifyBottleneck({
-          targetFps: sample.expectedTargetFps,
-          achievedAppFps: fps,
-          frameIntervalP95Ms: sample.frameIntervalP95Ms ?? null,
-          cpuUpdateMs: sample.cpuUpdateMs ?? null,
-          cpuSubmitMs: sample.cpuSubmitMs ?? null,
-          gpuTimeMs: sample.gpuTimeMs ?? null,
-          gpuSampleValid: Boolean(sample.gpuSampleValid),
-          gpuSampleAgeMs: sample.gpuSampleAgeMs ?? null,
+          targetFps: sample.expectedTargetFps, achievedAppFps: fps, frameIntervalP95Ms: sample.frameIntervalP95Ms ?? null,
+          cpuUpdateMs: sample.cpuUpdateMs ?? null, cpuSubmitMs: sample.cpuSubmitMs ?? null, gpuTimeMs: sample.gpuTimeMs ?? null,
+          gpuSampleValid: Boolean(sample.gpuSampleValid), gpuSampleAgeMs: sample.gpuSampleAgeMs ?? null,
           gpuTimerSupported: Boolean(sample.gpuTimerSupported),
         })
       : buildLegacyBottleneckFallback(sample.expectedTargetFps, fps, sample.threeUpdateTimeMs);
     lastBottleneck = classification.kind;
     lastBottleneckConfidence = classification.confidence;
-
-    const decision = evaluateAdaptiveSampleDecision({
-      hasSplitTelemetry,
-      targetFps: sample.expectedTargetFps,
-      fps,
-      frameIntervalP95Ms: sample.frameIntervalP95Ms ?? null,
-      cpuUpdateMs: sample.cpuUpdateMs ?? null,
-      cpuSubmitMs: sample.cpuSubmitMs ?? null,
-      gpuTimerSupported: sample.gpuTimerSupported,
-      overBudget: classification.overBudget,
-      strictHeadroomConfirmed: classification.headroomConfirmed,
-      currentStep,
-      prevHeadroomStreak: headroomStreak,
-      prevHeadroomConfirmed: headroomConfirmed,
-      prevLowFpsStreak: lowFpsStreak,
-      prevHighFpsStreak: highFpsStreak,
-    });
     const prevStep = currentStep;
     const prevHeadroomConfirmed = headroomConfirmed;
-    headroomStreak = decision.headroomStreak;
-    headroomConfirmed = decision.headroomConfirmed;
-    lowFpsStreak = decision.lowFpsStreak;
-    highFpsStreak = decision.highFpsStreak;
+
+    if (isTimerlessStrict) {
+      const res = evaluateTimerlessPolicySample({
+        nowMs: sample.nowMs, fps, expectedTargetFps: sample.expectedTargetFps,
+        frameIntervalP50Ms: sample.frameIntervalP50Ms, frameIntervalP95Ms: sample.frameIntervalP95Ms,
+        frameIntervalSampleCount: sample.frameIntervalSampleCount, cpuUpdateMs: sample.cpuUpdateMs,
+        cpuSubmitMs: sample.cpuSubmitMs, displayRefreshHz: sample.displayRefreshHz,
+        displayRefreshStatus: sample.displayRefreshStatus, gpuTimerSupported: sample.gpuTimerSupported,
+        bottleneck: lastBottleneck, currentStep, currentOverrides: adaptiveOverrides,
+        sanitizedBase: getSanitizedSource(), caps: capabilities, isCooldownActive,
+        isDocumentHidden: isHidden, state: timerlessState,
+      });
+      timerlessState = res.state;
+      headroomStreak = 0; headroomConfirmed = false; lowFpsStreak = 0; highFpsStreak = 0;
+      if (prevHeadroomConfirmed) postfx.setHeadroomConfirmed?.(false);
+      if (res.cooldownMs > 0) cooldownUntilMs = sample.nowMs + res.cooldownMs;
+      let changed = false;
+      if (res.action !== 'none') {
+        changed = true; currentStep = res.nextStep; adaptiveOverrides = res.nextOverrides ?? {};
+        activeReason = formatReason(res.action, currentStep, fps);
+        applyAllSubsystems();
+      }
+      const decision = buildTimerlessTelemetryDecision(res, currentStep, prevHeadroomConfirmed);
+      try { emitAdaptiveTelemetryEvents(adaptiveTelemetryObserver, { prevStep, nextStep: currentStep, prevHeadroomConfirmed, decision, bottleneck: lastBottleneck }); } catch {}
+      return { changed, step: currentStep, activeReason, bottleneck: lastBottleneck, headroomConfirmed };
+    }
+
+    const decision = evaluateAdaptiveSampleDecision({
+      hasSplitTelemetry, targetFps: sample.expectedTargetFps, fps, frameIntervalP95Ms: sample.frameIntervalP95Ms ?? null,
+      cpuUpdateMs: sample.cpuUpdateMs ?? null, cpuSubmitMs: sample.cpuSubmitMs ?? null,
+      gpuTimerSupported: sample.gpuTimerSupported, overBudget: classification.overBudget,
+      strictHeadroomConfirmed: classification.headroomConfirmed, currentStep,
+      prevHeadroomStreak: headroomStreak, prevHeadroomConfirmed: headroomConfirmed, prevLowFpsStreak: lowFpsStreak, prevHighFpsStreak: highFpsStreak,
+    });
+    headroomStreak = decision.headroomStreak; headroomConfirmed = decision.headroomConfirmed;
+    lowFpsStreak = decision.lowFpsStreak; highFpsStreak = decision.highFpsStreak;
     if (decision.notifyPostFx !== null) postfx.setHeadroomConfirmed?.(decision.notifyPostFx);
 
     let changed = false;
     if (decision.action !== 'none') {
-      changed = true;
-      currentStep = decision.nextStep;
-      cooldownUntilMs = sample.nowMs + decision.cooldownMs;
-      const tag = lastBottleneck === 'gpu-bound' ? 'GPU' : lastBottleneck === 'cpu-bound' ? 'CPU' : 'AUTO';
-      activeReason = decision.action === 'degrade'
-        ? `Авто-адаптация (${tag}): Ступень ${currentStep}/4 (${Math.round(fps)} FPS)`
-        : currentStep > 0 ? `Авто-адаптация: Ступень ${currentStep}/4` : null;
+      changed = true; currentStep = decision.nextStep; cooldownUntilMs = sample.nowMs + decision.cooldownMs;
+      activeReason = formatReason(decision.action, currentStep, fps);
       adaptiveOverrides = buildBottleneckAwareOverrides(currentStep, lastBottleneck, getSanitizedSource(), capabilities);
       applyAllSubsystems();
     }

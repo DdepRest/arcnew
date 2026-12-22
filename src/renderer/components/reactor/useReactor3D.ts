@@ -642,7 +642,11 @@ export function useReactor3D(
           gpuSampleValid: snap.gpuSampleValid,
           gpuSampleAgeMs: snap.gpuSampleAgeMs,
           gpuTimerSupported: snap.gpuTimerSupported,
+          frameIntervalP50Ms: snap.rawActiveFrameInterval.p50,
+          frameIntervalSampleCount: snap.rawActiveFrameInterval.sampleCount,
           frameIntervalP95Ms: snap.rawActiveFrameInterval.p95,
+          displayRefreshHz: displayState.status === 'known' ? displayState.hz : null,
+          displayRefreshStatus: displayState.status,
           gpuTimingMode: snap.gpuTimingMode,
         });
         syncAdaptiveTelemetry(res.changed ? res.activeReason : undefined, schedule, snap);

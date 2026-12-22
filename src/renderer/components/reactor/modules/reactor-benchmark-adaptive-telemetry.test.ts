@@ -177,38 +177,99 @@ describe('ARC-115 adaptive telemetry observer and discriminated events', () => {
     if (lost.kind === 'headroom_lost') expect(lost.headroomStreak).toBe(0);
   });
 
-  it('emits step_degraded (>= 8) and step_recovered (>= 24) with pre-reset streaks and timerlessRecoveryEligible', () => {
+  it('emits typed step_degraded (3500ms) and step_recovered (10000ms) on timerless devices with full ARC-135 contracts', () => {
     const qm = createQm(MALI_CAPS);
+    const events: AdaptiveTelemetryObserverEvent[] = [];
+    qm.setAdaptiveTelemetryObserver?.((ev) => events.push(ev));
+
+    const timerlessBase: Partial<AdaptiveFrameSampleInput> = {
+      expectedTargetFps: 60, cpuUpdateMs: 1.5, cpuSubmitMs: 1.0,
+      gpuTimerSupported: false, gpuSampleValid: false, gpuTimeMs: null, gpuSampleAgeMs: null,
+      frameIntervalSampleCount: 120, displayRefreshStatus: 'known', displayRefreshHz: 60,
+    };
+    const degradeInput: Partial<AdaptiveFrameSampleInput> = {
+      ...timerlessBase, fps: 12, frameIntervalP50Ms: 83.3, frameIntervalP95Ms: 85,
+    };
+    const recoverInput: Partial<AdaptiveFrameSampleInput> = {
+      ...timerlessBase, fps: 60, frameIntervalP50Ms: 16.6, frameIntervalP95Ms: 16.8,
+    };
+
+    // Anchor sample at 100_000 does not accrue elapsed time
+    qm.evaluateAdaptiveFrameSample(makeSample({ ...degradeInput, nowMs: 100_000 }));
+    for (let ts = 100_250; ts < 103_500; ts += 250) {
+      qm.evaluateAdaptiveFrameSample(makeSample({ ...degradeInput, nowMs: ts }));
+    }
+    expect(events.some((e) => e.kind === 'step_degraded')).toBe(false);
+
+    // Exact 3500 ms boundary emits step_degraded
+    qm.evaluateAdaptiveFrameSample(makeSample({ ...degradeInput, nowMs: 103_500 }));
+    const deg = events.find((e): e is Extract<AdaptiveTelemetryObserverEvent, { kind: 'step_degraded' }> => e.kind === 'step_degraded');
+    expect(deg).toBeDefined();
+    expect(deg?.kind).toBe('step_degraded');
+    expect(deg?.fromStep).toBe(0);
+    expect(deg?.toStep).toBe(1);
+    expect(deg?.bottleneck).toBe('gpu-bound');
+    expect(deg?.headroomConfirmed).toBe(false);
+    expect(deg?.preResetLowFpsStreak).toBe(0);
+    expect(deg && 'headroomStreak' in deg).toBe(false);
+
+    // Respect 3500 ms degrade cooldown (103_750..106_750); recovery begins accruing at 107_000 (dtMs = 250 ms)
+    for (let ts = 103_750; ts < 116_750; ts += 250) {
+      qm.evaluateAdaptiveFrameSample(makeSample({ ...recoverInput, nowMs: ts }));
+    }
+    expect(events.some((e) => e.kind === 'step_recovered')).toBe(false);
+
+    // Exact 10_000 ms recovery boundary emits step_recovered with full contract
+    qm.evaluateAdaptiveFrameSample(makeSample({ ...recoverInput, nowMs: 116_750 }));
+    const rec = events.find((e): e is Extract<AdaptiveTelemetryObserverEvent, { kind: 'step_recovered' }> => e.kind === 'step_recovered');
+    expect(rec).toBeDefined();
+    expect(rec?.kind).toBe('step_recovered');
+    expect(rec?.fromStep).toBe(1);
+    expect(rec?.toStep).toBe(0);
+    expect(rec?.bottleneck).toBe('unknown');
+    expect(rec?.headroomConfirmed).toBe(false);
+    expect(rec?.preResetHighFpsStreak).toBe(0);
+    expect(rec?.timerlessRecoveryEligible).toBe(true);
+  });
+
+  it('preserves legacy step_degraded (>= 8) and step_recovered (>= 24) streak telemetry for gpuTimerSupported === true', () => {
+    const qm = createQm(DISCRETE_CAPS);
     const events: AdaptiveTelemetryObserverEvent[] = [];
     qm.setAdaptiveTelemetryObserver?.((ev) => events.push(ev));
     let t = 100_000;
 
     for (let i = 0; i < 4; i++) {
       qm.evaluateAdaptiveFrameSample(makeSample({
-        nowMs: t, fps: 12, frameIntervalP95Ms: 85, gpuTimerSupported: false, gpuSampleValid: false, gpuTimeMs: null, gpuSampleAgeMs: null,
+        nowMs: t, fps: 12, gpuTimeMs: 25, frameIntervalP95Ms: 85,
+        gpuTimerSupported: true, gpuSampleValid: true, gpuSampleAgeMs: 50,
       }));
       t += 100;
     }
-    const deg = events.find((e) => e.kind === 'step_degraded');
+    const deg = events.find((e): e is Extract<AdaptiveTelemetryObserverEvent, { kind: 'step_degraded' }> => e.kind === 'step_degraded');
     expect(deg).toBeDefined();
-    if (deg?.kind === 'step_degraded') {
-      expect(deg.preResetLowFpsStreak).toBeGreaterThanOrEqual(8);
-      expect('headroomStreak' in deg).toBe(false);
-    }
+    expect(deg?.fromStep).toBe(0);
+    expect(deg?.toStep).toBe(1);
+    expect(deg?.bottleneck).toBe('gpu-bound');
+    expect(deg?.headroomConfirmed).toBe(false);
+    expect(deg?.preResetLowFpsStreak).toBeGreaterThanOrEqual(8);
+    expect(deg && 'headroomStreak' in deg).toBe(false);
 
     t += 2600;
     for (let i = 0; i < 24; i++) {
       qm.evaluateAdaptiveFrameSample(makeSample({
-        nowMs: t, fps: 60, frameIntervalP95Ms: 16.8, gpuTimerSupported: false, gpuSampleValid: false, gpuTimeMs: null, gpuSampleAgeMs: null,
+        nowMs: t, fps: 60, gpuTimeMs: 5.0, frameIntervalP95Ms: 16.8,
+        gpuTimerSupported: true, gpuSampleValid: true, gpuSampleAgeMs: 50,
       }));
       t += 100;
     }
-    const rec = events.find((e) => e.kind === 'step_recovered');
+    const rec = events.find((e): e is Extract<AdaptiveTelemetryObserverEvent, { kind: 'step_recovered' }> => e.kind === 'step_recovered');
     expect(rec).toBeDefined();
-    if (rec?.kind === 'step_recovered') {
-      expect(rec.preResetHighFpsStreak).toBeGreaterThanOrEqual(24);
-      expect(rec.timerlessRecoveryEligible).toBe(true);
-    }
+    expect(rec?.fromStep).toBe(1);
+    expect(rec?.toStep).toBe(0);
+    expect(rec?.bottleneck).toBe('unknown');
+    expect(rec?.headroomConfirmed).toBe(false);
+    expect(rec?.preResetHighFpsStreak).toBeGreaterThanOrEqual(24);
+    expect(rec?.timerlessRecoveryEligible).toBe(false);
   });
 
   it('isolates per-event observer throws so the second simultaneous event is delivered and state is unchanged', () => {

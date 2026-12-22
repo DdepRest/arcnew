@@ -277,67 +277,170 @@ describe('createGraphicsQualityManager headroom & timerless recovery (ARC-112)',
     expect(setHeadroomConfirmed).not.toHaveBeenCalledWith(true);
   });
 
-  it('degrades normally and recovers exactly one step on timerless devices only on the 24th eligible sample with cooldown', () => {
+  it('degrades and recovers exactly one step on timerless devices at exact 3500ms/10000ms confirmation boundaries with 3500ms/6000ms cooldowns (ARC-135)', () => {
     const { qm, setHeadroomConfirmed, base, baseSnapshot } = createQmHarness();
     setHeadroomConfirmed.mockClear();
+    const timerlessCommon: Partial<AdaptiveFrameSampleInput> = {
+      expectedTargetFps: 60,
+      cpuUpdateMs: 1.5,
+      cpuSubmitMs: 1.0,
+      gpuTimerSupported: false,
+      gpuSampleValid: false,
+      gpuTimeMs: null,
+      gpuSampleAgeMs: null,
+      frameIntervalSampleCount: 120,
+      displayRefreshStatus: 'known',
+      displayRefreshHz: 60,
+    };
+    const degradeSample: Partial<AdaptiveFrameSampleInput> = {
+      ...timerlessCommon,
+      fps: 48,
+      frameIntervalP50Ms: 20.8,
+      frameIntervalP95Ms: 22,
+    };
+    const recoverSample: Partial<AdaptiveFrameSampleInput> = {
+      ...timerlessCommon,
+      fps: 60,
+      frameIntervalP50Ms: 16.6,
+      frameIntervalP95Ms: 17.0,
+    };
+
+    // First sample after reset only establishes the timing anchor (does not accrue dtMs)
     let t = 100_000;
+    const anchor = qm.evaluateAdaptiveFrameSample(makeSample({ ...degradeSample, nowMs: t }));
+    expect(anchor.changed).toBe(false);
+    expect(anchor.step).toBe(0);
+    expect(anchor.headroomConfirmed).toBe(false);
 
-    // Trigger GPU-bound degradation to Step 1 (lowFpsStreak >= 8 via fpsRatio < 0.87 -> 8 samples)
-    for (let i = 0; i < 8; i++) {
-      qm.evaluateAdaptiveFrameSample(
-        makeSample({
-          nowMs: t,
-          fps: 48,
-          frameIntervalP95Ms: 22,
-          cpuUpdateMs: 1.5,
-          cpuSubmitMs: 1.0,
-          gpuTimerSupported: false,
-          gpuSampleValid: false,
-          gpuTimeMs: null,
-          gpuSampleAgeMs: null,
-        })
-      );
-      t += 100;
+    // Sustained 3250 ms (< 3500 ms) must not degrade
+    for (let elapsed = 250; elapsed < 3500; elapsed += 250) {
+      t = 100_000 + elapsed;
+      const res = qm.evaluateAdaptiveFrameSample(makeSample({ ...degradeSample, nowMs: t }));
+      expect(res.changed).toBe(false);
+      expect(res.step).toBe(0);
+      expect(res.headroomConfirmed).toBe(false);
     }
-    expect(qm.getDegradationStep()).toBe(1);
 
-    // Wait past 2500 ms degradation cooldown
-    t += 2600;
-    for (let i = 0; i < 23; i++) {
-      const res = qm.evaluateAdaptiveFrameSample(
-        makeSample({
-          nowMs: t,
-          gpuTimerSupported: false,
-          gpuSampleValid: false,
-          gpuTimeMs: null,
-          gpuSampleAgeMs: null,
-        })
-      );
+    // Exact 3500 ms boundary degrades one step via ARC-135 ladder
+    t = 103_500;
+    const degraded = qm.evaluateAdaptiveFrameSample(makeSample({ ...degradeSample, nowMs: t }));
+    expect(degraded.changed).toBe(true);
+    expect(degraded.step).toBe(1);
+    expect(degraded.headroomConfirmed).toBe(false);
+    expect(qm.getAdaptiveOverrides().dynamicPointLights).toBe('eco');
+
+    // Inside 3500 ms degradation cooldown (103_750..106_750): recovery window must not accrue
+    for (let ts = 103_750; ts < 107_000; ts += 250) {
+      const res = qm.evaluateAdaptiveFrameSample(makeSample({ ...recoverSample, nowMs: ts }));
+      expect(res.changed).toBe(false);
       expect(res.step).toBe(1);
       expect(res.headroomConfirmed).toBe(false);
-      t += 100;
     }
+    expect(qm.getQualityManagerSnapshot().recoverSustainedMs).toBe(0);
 
-    const recovered = qm.evaluateAdaptiveFrameSample(
-      makeSample({
-        nowMs: t,
-        gpuTimerSupported: false,
-        gpuSampleValid: false,
-        gpuTimeMs: null,
-        gpuSampleAgeMs: null,
-      })
-    );
+    // At 107_000 cooldown expires (dtMs = 250 ms from 106_750); recovery reaches 10_000 ms at 116_750
+    for (let ts = 107_000; ts < 116_750; ts += 250) {
+      const res = qm.evaluateAdaptiveFrameSample(makeSample({ ...recoverSample, nowMs: ts }));
+      expect(res.changed).toBe(false);
+      expect(res.step).toBe(1);
+      expect(res.headroomConfirmed).toBe(false);
+    }
+    expect(qm.getQualityManagerSnapshot().recoverSustainedMs).toBe(9750);
+
+    const recovered = qm.evaluateAdaptiveFrameSample(makeSample({ ...recoverSample, nowMs: 116_750 }));
     expect(recovered.changed).toBe(true);
     expect(recovered.step).toBe(0);
     expect(recovered.headroomConfirmed).toBe(false);
     expect(setHeadroomConfirmed).not.toHaveBeenCalledWith(true);
 
-    // Deterministic cooldown: next sample within 4000 ms is ignored
-    const duringCooldown = qm.evaluateAdaptiveFrameSample(
-      makeSample({ nowMs: t + 1000, fps: 30, gpuTimerSupported: false, gpuTimeMs: null, gpuSampleValid: false })
+    // Inside 6000 ms recovery cooldown (117_000..122_250): no transition and degrade window stays 0
+    for (let ts = 117_000; ts < 122_750; ts += 250) {
+      const res = qm.evaluateAdaptiveFrameSample(
+        makeSample({ ...degradeSample, fps: 30, frameIntervalP50Ms: 33.3, frameIntervalP95Ms: 34, nowMs: ts })
+      );
+      expect(res.changed).toBe(false);
+      expect(res.step).toBe(0);
+      expect(res.headroomConfirmed).toBe(false);
+    }
+    expect(qm.getQualityManagerSnapshot().degradeSustainedMs).toBe(0);
+
+    // At 122_750 cooldown expired (250 ms accrued, still well below 3500 ms)
+    const afterCooldown = qm.evaluateAdaptiveFrameSample(
+      makeSample({ ...degradeSample, fps: 30, frameIntervalP50Ms: 33.3, frameIntervalP95Ms: 34, nowMs: 122_750 })
     );
-    expect(duringCooldown.changed).toBe(false);
+    expect(afterCooldown.changed).toBe(false);
+    expect(afterCooldown.step).toBe(0);
+    expect(qm.getQualityManagerSnapshot().degradeSustainedMs).toBe(250);
     expect(JSON.stringify(base)).toBe(baseSnapshot);
+  });
+
+  it('retains legacy 8-sample/24-sample streak behavior for gpuTimerSupported === true and undefined (ARC-135 gate)', () => {
+    const timerBacked = createQmHarness();
+    let t = 100_000;
+    for (let i = 0; i < 7; i++) {
+      expect(
+        timerBacked.qm.evaluateAdaptiveFrameSample(
+          makeSample({ nowMs: t, fps: 48, gpuTimeMs: 19, frameIntervalP95Ms: 22, gpuTimerSupported: true })
+        ).step
+      ).toBe(0);
+      t += 100;
+    }
+    const degTrue = timerBacked.qm.evaluateAdaptiveFrameSample(
+      makeSample({ nowMs: t, fps: 48, gpuTimeMs: 19, frameIntervalP95Ms: 22, gpuTimerSupported: true })
+    );
+    expect(degTrue.changed).toBe(true);
+    expect(degTrue.step).toBe(1);
+    expect(timerBacked.qm.getAdaptiveOverrides().dofEnabled).toBe(false);
+
+    t += 2600;
+    for (let i = 0; i < 23; i++) {
+      expect(
+        timerBacked.qm.evaluateAdaptiveFrameSample(
+          makeSample({ nowMs: t, fps: 60, gpuTimeMs: 5.0, frameIntervalP95Ms: 17.0, gpuTimerSupported: true })
+        ).step
+      ).toBe(1);
+      t += 100;
+    }
+    const recTrue = timerBacked.qm.evaluateAdaptiveFrameSample(
+      makeSample({ nowMs: t, fps: 60, gpuTimeMs: 5.0, frameIntervalP95Ms: 17.0, gpuTimerSupported: true })
+    );
+    expect(recTrue.changed).toBe(true);
+    expect(recTrue.step).toBe(0);
+
+    // gpuTimerSupported === undefined must never route into the ARC-135 timerless policy
+    const undef = createQmHarness();
+    t = 100_000;
+    for (let i = 0; i < 7; i++) {
+      expect(
+        undef.qm.evaluateAdaptiveFrameSample(
+          makeSample({
+            nowMs: t,
+            fps: 48,
+            gpuTimerSupported: undefined,
+            gpuSampleValid: false,
+            gpuTimeMs: null,
+            gpuSampleAgeMs: null,
+            frameIntervalP95Ms: 22,
+          })
+        ).step
+      ).toBe(0);
+      t += 100;
+    }
+    const degUndef = undef.qm.evaluateAdaptiveFrameSample(
+      makeSample({
+        nowMs: t,
+        fps: 48,
+        gpuTimerSupported: undefined,
+        gpuSampleValid: false,
+        gpuTimeMs: null,
+        gpuSampleAgeMs: null,
+        frameIntervalP95Ms: 22,
+      })
+    );
+    expect(degUndef.changed).toBe(true);
+    expect(degUndef.step).toBe(1);
+    expect(undef.qm.getAdaptiveOverrides().dofEnabled).toBe(false);
+    expect(undef.qm.getAdaptiveOverrides().dynamicPointLights).toBeUndefined();
   });
 
   it('blocks timerless recovery when GPU timer is supported with invalid/stale samples or when CPU/P95 telemetry is missing', () => {
