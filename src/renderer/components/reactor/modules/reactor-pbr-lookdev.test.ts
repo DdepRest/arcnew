@@ -170,7 +170,7 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(mats.coreDiodeMat.metalness).toBeCloseTo(0.28, 4);
     expect(mats.coreDiodeMat.roughness).toBeCloseTo(0.11, 4);
     expect(mats.arcCenterLogoMat.color.getHex()).toBe(0xffffff);
-    expect(mats.arcCenterLogoMat.opacity).toBeLessThanOrEqual(0.86);
+    expect(mats.arcCenterLogoMat.opacity).toBeCloseTo(0.90, 4);
 
     const anodizedF0 = 0.04 * (1 - mats.anodizedBlack.metalness) + anodizedAlbedo.mean * mats.anodizedBlack.metalness;
     expect(anodizedF0).toBeGreaterThanOrEqual(0.038);
