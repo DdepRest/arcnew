@@ -5,10 +5,15 @@ import path from 'path';
 import * as VueRuntime from 'vue';
 import { createSSRApp, ref, computed, watch, nextTick, defineComponent, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { parse as parseSfc, compileTemplate } from '@vue/compiler-sfc';
+import { parse as parseSfc, compileTemplate, compileScript } from '@vue/compiler-sfc';
 import * as ts from 'typescript';
 import { createPinia, setActivePinia } from 'pinia';
-import { useSettingsNav, resolveTabAndSection, type SettingsTab } from './composables/useSettingsNav';
+import {
+  useSettingsNav,
+  resolveTabAndSection,
+  LEGACY_SECTION_MIGRATIONS,
+  type SettingsTab
+} from './composables/useSettingsNav';
 import { searchSettingsInRegistry } from './composables/useSettingsSearch';
 import {
   useModelHubSession,
@@ -710,70 +715,233 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     expect(updatesSearch.detailedResults.some(r => r.id === 'updates.app.check' && r.categoryTab === 'updates' && r.sectionId === 'section-updates-latest')).toBe(true);
   });
 
-  it('verifies all 20/20 canonical section IDs exist in real target components routed through real category wrappers', async () => {
+  it('mounts all 5 real category shells with all 20 real target components and renders only the active canonical section ID', async () => {
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      api: undefined
+    });
+
+    const NestedUiStub = defineComponent({
+      setup(_props, { slots }) {
+        return () =>
+          h('div', { class: 'stub-nested' }, [
+            slots.actions?.(),
+            slots.badge?.(),
+            slots.summary?.(),
+            slots.default?.()
+          ]);
+      }
+    });
+
+    const lucideIconStubs = new Proxy(
+      { __esModule: true },
+      {
+        get(target, prop) {
+          if (prop in target) return (target as Record<PropertyKey, unknown>)[prop];
+          if (typeof prop === 'symbol' || prop === 'then' || prop === 'toJSON') return undefined;
+          return StubIcon;
+        }
+      }
+    );
+
+    const tsModuleLoaders: Record<string, () => Promise<unknown>> = {
+      './composables/useSettingsNav': () => import('./composables/useSettingsNav'),
+      './stores/settings.store': () => import('./stores/settings.store'),
+      './config/releases.registry': () => import('./config/releases.registry'),
+      './logic/updates-status': () => import('./logic/updates-status'),
+      '../../components/widgets/presets': () => import('../../components/widgets/presets'),
+      '../../services/hotkeys.service': () => import('../../services/hotkeys.service'),
+      '../../stores/aiConfig': () => import('../../stores/aiConfig'),
+      './composables/useLocalAIEngine': () => import('./composables/useLocalAIEngine'),
+      './logic/ai-status': () => import('./logic/ai-status'),
+      './logic/provider-validation': () => import('./logic/provider-validation'),
+      './composables/useProviderInspectorDraft': () => import('./composables/useProviderInspectorDraft'),
+      './composables/useModelHubSession': () => import('./composables/useModelHubSession'),
+      './composables/useModelManagerConfig': () => import('./composables/useModelManagerConfig'),
+      '../../stores/ui.store': () => import('../../stores/ui.store'),
+      './composables/useSttStatus': () => import('./composables/useSttStatus'),
+      './logic/voice-status': () => import('./logic/voice-status'),
+      './composables/useTtsSection': () => import('./composables/useTtsSection'),
+      '../../composables/useVoice': () => import('../../composables/useVoice'),
+      './composables/useMicTest': () => import('./composables/useMicTest'),
+      './logic/graphics-presets': () => import('./logic/graphics-presets'),
+      './logic/diagnostic-execution-lock': () => import('./logic/diagnostic-execution-lock'),
+      '../../stores/system.store': () => import('../../stores/system.store'),
+      './composables/usePerformanceTest': () => import('./composables/usePerformanceTest'),
+      './composables/useRenderBottleneckDiag': () => import('./composables/useRenderBottleneckDiag'),
+      './components/sections/system/diagnostic-center.config': () =>
+        import('./components/sections/system/diagnostic-center.config'),
+      './components/sections/system/storage-db-presentation': () =>
+        import('./components/sections/system/storage-db-presentation'),
+      '../../../shared/config/build-metadata': () => import('../../../shared/config/build-metadata')
+    };
+
+    const tsModulesByAbsPath = new Map<string, unknown>();
+    await Promise.all(
+      Object.entries(tsModuleLoaders).map(async ([rel, loader]) => {
+        tsModulesByAbsPath.set(path.resolve(__dirname, rel), await loader());
+      })
+    );
+
+    const compiledVueByAbsPath = new Map<string, ReturnType<typeof defineComponent>>();
+
+    const compileRealSfcComponent = (relativeVuePath: string) => {
+      const fullPath = path.resolve(__dirname, relativeVuePath);
+      const source = fs.readFileSync(fullPath, 'utf8');
+      const { descriptor, errors } = parseSfc(source, { filename: fullPath });
+      if (errors?.length) {
+        throw new Error(`SFC parse error in ${relativeVuePath}: ${errors.map(String).join('; ')}`);
+      }
+      if (!descriptor.scriptSetup && !descriptor.script) {
+        throw new Error(`No <script> block found in ${relativeVuePath}`);
+      }
+      if (!descriptor.template) {
+        throw new Error(`No <template> found in ${relativeVuePath}`);
+      }
+
+      const compiledScript = compileScript(descriptor, {
+        id: fullPath,
+        isProd: false,
+        inlineTemplate: true,
+        templateOptions: {
+          compilerOptions: {
+            isTS: true,
+            expressionPlugins: ['typescript']
+          }
+        }
+      });
+
+      const scriptSource = compiledScript.content.replace(/\bimport\.meta\.env\.DEV\b/g, 'false');
+      const transpiled = ts.transpileModule(scriptSource, {
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.CommonJS,
+          esModuleInterop: true
+        }
+      });
+
+      const customRequire = (specifier: string) => {
+        if (specifier === 'vue') return VueRuntime;
+        if (specifier === 'lucide-vue-next') return lucideIconStubs;
+        const resolvedAbs = path.resolve(path.dirname(fullPath), specifier);
+        if (specifier.endsWith('.vue')) {
+          return compiledVueByAbsPath.get(resolvedAbs) ?? NestedUiStub;
+        }
+        if (tsModulesByAbsPath.has(resolvedAbs)) {
+          return tsModulesByAbsPath.get(resolvedAbs);
+        }
+        throw new Error(
+          `Unmapped module import "${specifier}" (resolved: ${resolvedAbs}) from ${relativeVuePath}`
+        );
+      };
+
+      const mod = { exports: {} as Record<string, unknown> };
+      const fn = new Function('require', 'module', 'exports', transpiled.outputText);
+      fn(customRequire, mod, mod.exports);
+
+      const component = mod.exports.default as ReturnType<typeof defineComponent> | undefined;
+      if (!component) {
+        throw new Error(`No default export produced for ${relativeVuePath}`);
+      }
+      compiledVueByAbsPath.set(fullPath, component);
+      return component;
+    };
+
+    // Compile embedded legacy action components first so real DiagnosticsSection and UpdatesHistorySection mount them
+    const realEmbeddedComponents = [
+      './components/sections/general/DiagnosticsExportSection.vue',
+      './components/sections/general/AppUpdatesSection.vue'
+    ];
+    for (const rel of realEmbeddedComponents) {
+      compileRealSfcComponent(rel);
+    }
+
+    // Compile 18 standalone real target subsection SFCs (UpdatesHistorySection serves both updates IDs)
+    const realSubsectionComponents = [
+      './components/sections/general/QuickCoreSection.vue',
+      './components/sections/general/AppearanceSection.vue',
+      './components/sections/general/TabNavigationSection.vue',
+      './components/sections/general/WidgetControlsSection.vue',
+      './components/sections/general/HotkeysSection.vue',
+      './components/sections/general/VkIntegrationsSection.vue',
+      './components/sections/RoutingSection.vue',
+      './components/sections/ProvidersSection.vue',
+      './components/sections/LocalAISection.vue',
+      './components/sections/ModelManagerSection.vue',
+      './components/sections/STTSection.vue',
+      './components/sections/TTSSection.vue',
+      './components/sections/voice/VoiceAudioSection.vue',
+      './components/sections/system/GraphicsReactorSection.vue',
+      './components/sections/system/PerformanceOptionsSection.vue',
+      './components/sections/system/DiagnosticsSection.vue',
+      './components/sections/system/SafetySecuritySection.vue',
+      './components/sections/system/StorageDataSection.vue'
+    ];
+    for (const rel of realSubsectionComponents) {
+      compileRealSfcComponent(rel);
+    }
+
+    // Compile all 5 real category shells after their real target subsections
+    const wrapperComponents: Record<SettingsTab, ReturnType<typeof defineComponent>> = {
+      core: compileRealSfcComponent('./components/sections/GeneralSettingsSection.vue'),
+      intelligence: compileRealSfcComponent('./components/AiSettings.vue'),
+      voice: compileRealSfcComponent('./components/VoiceSettings.vue'),
+      system: compileRealSfcComponent('./components/PerformanceSettings.vue'),
+      updates: compileRealSfcComponent('./components/UpdatesHistorySection.vue')
+    };
+
+    expect(compiledVueByAbsPath.size).toBe(25);
+
     const nav = useSettingsNav();
-    const expectedIds = nav.SETTINGS_MENU.flatMap(cat =>
-      cat.sections.map(sec => ({ tab: cat.id, sectionId: sec.id }))
+    const expectedIds = nav.SETTINGS_MENU.flatMap((cat) =>
+      cat.sections.map((sec) => ({ tab: cat.id, sectionId: sec.id }))
     );
     expect(expectedIds).toHaveLength(20);
 
-    const wrapperMap: Record<SettingsTab, string> = {
-      core: './components/sections/GeneralSettingsSection.vue',
-      intelligence: './components/AiSettings.vue',
-      voice: './components/VoiceSettings.vue',
-      system: './components/PerformanceSettings.vue',
-      updates: './components/UpdatesHistorySection.vue'
-    };
-
-    const componentMap: Record<string, { file: string; componentName: string }> = {
-      'section-quick': { file: './components/sections/general/QuickCoreSection.vue', componentName: 'QuickCoreSection' },
-      'section-appearance': { file: './components/sections/general/AppearanceSection.vue', componentName: 'AppearanceSection' },
-      'section-navigation': { file: './components/sections/general/TabNavigationSection.vue', componentName: 'TabNavigationSection' },
-      'section-widgets': { file: './components/sections/general/WidgetControlsSection.vue', componentName: 'WidgetControlsSection' },
-      'section-hotkeys': { file: './components/sections/general/HotkeysSection.vue', componentName: 'HotkeysSection' },
-      'section-integrations': { file: './components/sections/general/VkIntegrationsSection.vue', componentName: 'VkIntegrationsSection' },
-      'section-routing': { file: './components/sections/RoutingSection.vue', componentName: 'RoutingSection' },
-      'section-providers': { file: './components/sections/ProvidersSection.vue', componentName: 'ProvidersSection' },
-      'section-local-ai': { file: './components/sections/LocalAISection.vue', componentName: 'LocalAISection' },
-      'section-models': { file: './components/sections/ModelManagerSection.vue', componentName: 'ModelManagerSection' },
-      'section-stt': { file: './components/sections/STTSection.vue', componentName: 'STTSection' },
-      'section-tts': { file: './components/sections/TTSSection.vue', componentName: 'TTSSection' },
-      'section-voice-audio': { file: './components/sections/voice/VoiceAudioSection.vue', componentName: 'VoiceAudioSection' },
-      'section-graphics': { file: './components/sections/system/GraphicsReactorSection.vue', componentName: 'GraphicsReactorSection' },
-      'section-performance': { file: './components/sections/system/PerformanceOptionsSection.vue', componentName: 'PerformanceOptionsSection' },
-      'section-diagnostics': { file: './components/sections/system/DiagnosticsSection.vue', componentName: 'DiagnosticsSection' },
-      'section-safety': { file: './components/sections/system/SafetySecuritySection.vue', componentName: 'SafetySecuritySection' },
-      'section-storage': { file: './components/sections/system/StorageDataSection.vue', componentName: 'StorageDataSection' },
-      'section-updates-latest': { file: './components/UpdatesHistorySection.vue', componentName: 'UpdatesHistorySection' },
-      'section-updates-timeline': { file: './components/UpdatesHistorySection.vue', componentName: 'UpdatesHistorySection' }
-    };
-
-    const renderedWrapperTemplates = new Map<SettingsTab, ReturnType<typeof compileSfcTemplate>>();
-    for (const [tab, rel] of Object.entries(wrapperMap) as [SettingsTab, string][]) {
-      renderedWrapperTemplates.set(tab, compileSfcTemplate(rel));
-    }
+    const legacyIds = Object.keys(LEGACY_SECTION_MIGRATIONS);
 
     for (const { tab, sectionId } of expectedIds) {
-      const target = componentMap[sectionId];
-      expect(target).toBeDefined();
-      const targetSrc = fs.readFileSync(path.resolve(__dirname, target.file), 'utf8');
-      expect(targetSrc).toContain(`id="${sectionId}"`);
+      await nav.navigateToSection(tab, sectionId);
+      expect(nav.activeTab.value).toBe(tab);
+      expect(nav.activeSection.value).toBe(sectionId);
 
-      const wrapperSrc = fs.readFileSync(path.resolve(__dirname, wrapperMap[tab]), 'utf8');
-      expect(wrapperSrc).toContain(`currentSectionId === '${sectionId}'`);
-      if (tab !== 'updates') {
-        expect(wrapperSrc).toContain(target.componentName);
+      const app = createSSRApp(wrapperComponents[tab]);
+      app.use(pinia);
+      const html = await renderToString(app);
+
+      // Exactly one <section id="..."> must be rendered and it must match the active canonical sectionId
+      const renderedSectionTagIds = Array.from(
+        html.matchAll(/<section\b[^>]*\bid="([^"]+)"/g),
+        (match) => match[1]
+      );
+      expect(renderedSectionTagIds, `Expected only <section id="${sectionId}"> for tab "${tab}"`).toEqual([
+        sectionId
+      ]);
+
+      // None of the other 19 canonical IDs or 7 legacy alias IDs may appear anywhere in rendered DOM
+      const forbiddenIds = [
+        ...expectedIds.map((entry) => entry.sectionId).filter((id) => id !== sectionId),
+        ...legacyIds
+      ];
+      for (const forbiddenId of forbiddenIds) {
+        expect(html, `Unexpected id="${forbiddenId}" rendered while active section is "${sectionId}"`).not.toContain(
+          `id="${forbiddenId}"`
+        );
+      }
+
+      // Real embedded legacy actions must remain present without leaking legacy section IDs
+      if (sectionId === 'section-diagnostics') {
+        expect(html).toContain('id="system.diag.export_json"');
+        expect(html).toContain('id="general.diagnostics.export"');
+        expect(html).not.toContain('id="section-diagnostics-export"');
+      }
+      if (sectionId === 'section-updates-latest') {
+        expect(html).toContain('id="updates.app.check"');
+        expect(html).not.toContain('id="section-app-updates"');
       }
     }
-
-    // Confirm embedded legacy components do not leak duplicate legacy section IDs into active shells
-    const diagSrc = fs.readFileSync(path.resolve(__dirname, './components/sections/system/DiagnosticsSection.vue'), 'utf8');
-    expect(diagSrc).toContain('<DiagnosticsExportSection embedded');
-    expect(diagSrc).not.toContain('id="section-diagnostics-export"');
-
-    const updatesSrc = fs.readFileSync(path.resolve(__dirname, './components/UpdatesHistorySection.vue'), 'utf8');
-    expect(updatesSrc).toContain('<AppUpdatesSection embedded');
-    expect(updatesSrc).not.toContain('id="section-app-updates"');
   });
 
   it('integrates renderer useAiConfigStore with real main-process ProviderManager and SecretVaultService (P2.11)', async () => {
