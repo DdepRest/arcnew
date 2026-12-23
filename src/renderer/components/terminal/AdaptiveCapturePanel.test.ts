@@ -6,6 +6,7 @@ import { parse as parseSfc, compileTemplate } from '@vue/compiler-sfc';
 import * as ts from 'typescript';
 import fs from 'fs';
 import path from 'path';
+import * as adaptiveCaptureReport from './adaptive-capture-report';
 
 interface TextareaLike {
   focus?: () => void;
@@ -26,7 +27,11 @@ function loadPanelModule() {
   });
   const modExports: Record<string, any> = {};
   const moduleObj = { exports: modExports };
-  new Function('exports', 'module', transpiled.outputText)(modExports, moduleObj);
+  const reqShim = (id: string) => {
+    if (id === './adaptive-capture-report') return adaptiveCaptureReport;
+    throw new Error(`Unexpected runtime require in AdaptiveCapturePanel.vue: ${id}`);
+  };
+  new Function('exports', 'module', 'require', transpiled.outputText)(modExports, moduleObj, reqShim);
   return moduleObj.exports as {
     ARC137_MANUAL_COPY_MESSAGE: string;
     ARC137_UNAVAILABLE_MESSAGE: string;
@@ -76,7 +81,73 @@ function compileSfcTemplate(relPath: string) {
   return new Function('Vue', transpiled.outputText)(VueRuntime);
 }
 
-function makeHandle(overrides: Partial<Record<'start' | 'stop' | 'isActive' | 'toMarkdown' | 'reset', any>> = {}) {
+function makeSample(overrides: Record<string, any> = {}) {
+  return {
+    sampleSeq: 1,
+    nowMs: 1000,
+    elapsedMs: 1000,
+    fps: 59.84,
+    frameIntervalP50Ms: 16.64,
+    frameIntervalP95Ms: 24.36,
+    frameIntervalSampleCount: 120,
+    cpuUpdateMs: 1.234,
+    cpuSubmitMs: 2.567,
+    currentStep: 1,
+    bottleneck: 'gpu-bound',
+    activeReason: 'timerless_degrade',
+    budgetTargetFps: 60,
+    effectiveTargetFps: 60,
+    intentionalThrottleReason: 'none',
+    isDiagnosticActive: false,
+    isBenchmarkModeActive: false,
+    displayRefreshStatus: 'known',
+    displayRefreshHz: 60.2,
+    effectiveConfig: {
+      dynamicPointLights: 'eco',
+      renderScale: 0.85,
+      shadowQuality: 'contact',
+      msaaSamples: 4,
+      effectiveFxaaEnabled: false,
+    },
+    matchesBaseConfig: false,
+    ...overrides,
+  };
+}
+
+function makeReport(samples: any[] = [], overrides: Record<string, any> = {}) {
+  return {
+    session: null,
+    transitions: [],
+    samples,
+    transitionCount: 0,
+    sampleCount: samples.length,
+    droppedTransitions: 0,
+    droppedSamples: 0,
+    ...overrides,
+  };
+}
+
+function splitMarkdownRow(line: string): string[] {
+  const inner = line.replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === '\\' && i + 1 < inner.length) {
+      current += ch + inner[i + 1];
+      i++;
+    } else if (ch === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function makeHandle(overrides: Partial<Record<'start' | 'stop' | 'isActive' | 'toMarkdown' | 'getReport' | 'reset', any>> = {}) {
   let active = false;
   return {
     start: vi.fn(() => {
@@ -91,6 +162,7 @@ function makeHandle(overrides: Partial<Record<'start' | 'stop' | 'isActive' | 't
     }),
     isActive: vi.fn(() => active),
     toMarkdown: vi.fn(() => '### ARC-137 Adaptive Transition Capture\nfull-row-data'),
+    getReport: vi.fn(() => makeReport([makeSample()])),
     reset: vi.fn(),
     ...overrides,
   };
@@ -129,6 +201,15 @@ describe('ARC-138 AdaptiveCapturePanel', () => {
     expect(refreshCaptureState(state)).toBe(false);
 
     setGlobalHandle({ start: () => ({ started: true }), stop: () => ({ stopped: true }), isActive: () => false });
+    expect(resolveGlobalCaptureHandle()).toBeNull();
+    expect(refreshCaptureState(state)).toBe(false);
+
+    setGlobalHandle({
+      start: () => ({ started: true }),
+      stop: () => ({ stopped: true }),
+      isActive: () => false,
+      toMarkdown: () => '',
+    });
     expect(resolveGlobalCaptureHandle()).toBeNull();
     expect(refreshCaptureState(state)).toBe(false);
   });
@@ -208,12 +289,103 @@ describe('ARC-138 AdaptiveCapturePanel', () => {
     refreshCaptureState(state);
     startCaptureAction(state);
     expect(handle.toMarkdown).not.toHaveBeenCalled();
+    expect(handle.getReport).not.toHaveBeenCalled();
 
     generateMarkdownAction(state);
     expect(handle.toMarkdown).toHaveBeenCalledTimes(1);
+    expect(handle.getReport).toHaveBeenCalledTimes(1);
+    expect(handle.stop).not.toHaveBeenCalled();
+    expect(handle.reset).not.toHaveBeenCalled();
     expect(state.isCapturing).toBe(true);
-    expect(state.reportMarkdown).toBe(fullReport);
+    expect(state.reportMarkdown).toContain(fullReport);
+    expect(state.reportMarkdown).toContain('#### Runtime Samples');
     expect(state.statusTone).toBe('ok');
+  });
+
+  it('exports full sorted samples with tie-breakers, empty state, post-stop export, and 240-sample bound', () => {
+    const samples = [
+      makeSample({ sampleSeq: 3, elapsedMs: 3000, fps: 42.1, activeReason: 'third' }),
+      makeSample({ sampleSeq: 2, elapsedMs: 2500, fps: 48.2, activeReason: 'tie-b' }),
+      makeSample({ sampleSeq: 2, elapsedMs: 2000, fps: 49.0, activeReason: 'tie-a' }),
+      makeSample({ sampleSeq: 1, elapsedMs: 1000.4, fps: 59.9, frameIntervalP95Ms: 21.7, cpuUpdateMs: 1.5, cpuSubmitMs: 3.125 }),
+    ];
+    const originalOrder = samples.map((s) => s.activeReason);
+    const report = makeReport(samples, { sampleCount: 6, droppedSamples: 2 });
+    const state = createInitialCapturePanelState();
+    const handle = makeHandle({ getReport: vi.fn(() => report) });
+    setGlobalHandle(handle);
+
+    startCaptureAction(state);
+    stopCaptureAction(state);
+    expect(handle.getReport).not.toHaveBeenCalled();
+
+    generateMarkdownAction(state);
+    expect(samples.map((s) => s.activeReason)).toEqual(originalOrder);
+    expect(state.reportMarkdown).toContain('#### Runtime Samples (4 retained / reported 6, dropped 2)');
+    expect(state.reportMarkdown).toContain(
+      '| # | t(ms) | Step | Bottleneck | FPS | P50 | P95 | N | CPU Upd | CPU Sub | Budget | Eff FPS | Reason | Throttle | Diag | Bench | Refresh | Lights/Scale/Shadow/MSAA/FXAA | Base |',
+    );
+    const rows = state.reportMarkdown.split('\n').filter((line: string) => /^\| \d+ \|/.test(line));
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toContain('| 1 | 1000 |');
+    expect(rows[0]).toContain('| 59.9 | 16.6 | 21.7 | 120 | 1.50 | 3.13 | 60 | 60 |');
+    expect(rows[1]).toContain('tie-a');
+    expect(rows[2]).toContain('tie-b');
+    expect(rows[3]).toContain('third');
+
+    // Empty samples state
+    handle.getReport.mockReturnValue(makeReport([], { sampleCount: 0, droppedSamples: 0 }));
+    generateMarkdownAction(state);
+    expect(state.reportMarkdown).toContain('### ARC-137 Adaptive Transition Capture\nfull-row-data');
+    expect(state.reportMarkdown).toContain('#### Runtime Samples (0 retained / reported 0, dropped 0)\nNo runtime samples captured.');
+
+    // Exactly 240 samples without truncation
+    const full240 = Array.from({ length: 240 }, (_, i) =>
+      makeSample({ sampleSeq: 240 - i, elapsedMs: (240 - i) * 1000 }),
+    );
+    handle.getReport.mockReturnValue(makeReport(full240, { sampleCount: 240, droppedSamples: 10 }));
+    generateMarkdownAction(state);
+    expect(state.reportMarkdown).toContain('#### Runtime Samples (240 retained / reported 240, dropped 10)');
+    const rows240 = state.reportMarkdown.split('\n').filter((line: string) => /^\| \d+ \|/.test(line));
+    expect(rows240).toHaveLength(240);
+    const seqs = rows240.map((r: string) => Number(splitMarkdownRow(r)[0]));
+    expect(seqs).toEqual(Array.from({ length: 240 }, (_, i) => i + 1));
+  });
+
+  it('escapes Markdown table characters and formats nullable/non-finite metrics safely', () => {
+    const sample = makeSample({
+      fps: null,
+      frameIntervalP50Ms: Number.NaN,
+      frameIntervalP95Ms: Number.POSITIVE_INFINITY,
+      frameIntervalSampleCount: Number.NEGATIVE_INFINITY,
+      cpuUpdateMs: null,
+      cpuSubmitMs: Number.NaN,
+      budgetTargetFps: null,
+      effectiveTargetFps: Number.NaN,
+      activeReason: 'a\\b|c\nd\r\ne',
+      intentionalThrottleReason: 'focus|lost',
+      displayRefreshStatus: 'unknown',
+      displayRefreshHz: null,
+      effectiveConfig: null,
+      matchesBaseConfig: undefined,
+    });
+    const out = adaptiveCaptureReport.formatAdaptiveCaptureSamplesMarkdown(makeReport([sample]));
+    const dataLine = out.split('\n')[3];
+    const cells = splitMarkdownRow(dataLine);
+    expect(cells).toHaveLength(19);
+    expect(cells[4]).toBe('—');
+    expect(cells[5]).toBe('—');
+    expect(cells[6]).toBe('—');
+    expect(cells[7]).toBe('—');
+    expect(cells[8]).toBe('—');
+    expect(cells[9]).toBe('—');
+    expect(cells[10]).toBe('—');
+    expect(cells[11]).toBe('—');
+    expect(cells[12]).toBe('a\\\\b\\|c d e');
+    expect(cells[13]).toBe('focus\\|lost');
+    expect(cells[16]).toBe('unknown');
+    expect(cells[17]).toBe('—');
+    expect(cells[18]).toBe('—');
   });
 
   it('copies exact report via Clipboard API and falls back to manual textarea selection when unavailable or rejected', async () => {
@@ -283,6 +455,27 @@ describe('ARC-138 AdaptiveCapturePanel', () => {
     expect(state.statusTone).toBe('err');
     expect(state.statusMessage).toContain('boom-md');
     expect(state.reportMarkdown).toBe('keep-existing');
+
+    setGlobalHandle(makeHandle({ getReport: vi.fn(() => { throw new Error('boom-report'); }) }));
+    expect(() => generateMarkdownAction(state)).not.toThrow();
+    expect(state.statusTone).toBe('err');
+    expect(state.statusMessage).toContain('boom-report');
+    expect(state.reportMarkdown).toBe('keep-existing');
+
+    for (const bad of [
+      null,
+      { samples: 'bad', sampleCount: 0, droppedSamples: 0 },
+      { samples: [], sampleCount: -1, droppedSamples: 0 },
+      { samples: [], sampleCount: 1.5, droppedSamples: 0 },
+      { samples: [], sampleCount: Number.NaN, droppedSamples: 0 },
+      { samples: [], sampleCount: 0, droppedSamples: -2 },
+      { samples: [], sampleCount: 0, droppedSamples: Number.POSITIVE_INFINITY },
+    ]) {
+      setGlobalHandle(makeHandle({ getReport: vi.fn(() => bad) }));
+      expect(() => generateMarkdownAction(state)).not.toThrow();
+      expect(state.statusTone).toBe('err');
+      expect(state.reportMarkdown).toBe('keep-existing');
+    }
   });
 
   it('renders read-only textarea, 44px touch targets, and design tokens via SSR', async () => {
@@ -327,11 +520,14 @@ describe('ARC-138 AdaptiveCapturePanel', () => {
 
   it('preserves terminal integration, mobile responsiveness, lifecycle safety and file constraints', () => {
     const panelPath = path.resolve(__dirname, './AdaptiveCapturePanel.vue');
+    const formatterPath = path.resolve(__dirname, './adaptive-capture-report.ts');
     const overlayPath = path.resolve(__dirname, './ReactorTerminalOverlay.vue');
     const panelSrc = fs.readFileSync(panelPath, 'utf8');
+    const formatterSrc = fs.readFileSync(formatterPath, 'utf8');
     const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
 
     expect(panelSrc.split('\n').length).toBeLessThanOrEqual(300);
+    expect(formatterSrc.split('\n').length).toBeLessThanOrEqual(150);
     expect(panelSrc).toContain('import type { AdaptiveTransitionCaptureHandle }');
     expect(panelSrc).not.toMatch(/^\s*import\s+\{[^}]*\}\s+from\s+['"]\.\.\/reactor\//m);
     expect(panelSrc).not.toContain('onUnmounted');
@@ -339,7 +535,14 @@ describe('ARC-138 AdaptiveCapturePanel', () => {
     expect(panelSrc).not.toContain('setTimeout');
     expect(panelSrc).not.toContain('localStorage');
     expect(panelSrc).not.toContain('.reset(');
-    expect(panelSrc).not.toContain('.getReport(');
+    expect(panelSrc.match(/\.getReport\(/g) ?? []).toHaveLength(1);
+    expect(formatterSrc).toContain('import type {');
+    expect(formatterSrc).not.toMatch(/^\s*import\s+\{[^}]*\}\s+from\s+['"]\.\.\/reactor\//m);
+    expect(formatterSrc).not.toContain('setInterval');
+    expect(formatterSrc).not.toContain('setTimeout');
+    expect(formatterSrc).not.toContain('localStorage');
+    expect(formatterSrc).not.toContain('globalThis');
+    expect(formatterSrc).not.toContain('ipcRenderer');
     expect(panelSrc).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     const buttonCount = (panelSrc.match(/min-h-\[44px\]/g) ?? []).length;
     expect(buttonCount).toBeGreaterThanOrEqual(5);

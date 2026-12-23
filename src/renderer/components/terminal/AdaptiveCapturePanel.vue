@@ -1,8 +1,9 @@
 <script lang="ts">
 import type { AdaptiveTransitionCaptureHandle } from '../reactor/modules/reactor-adaptive-transition-capture';
+import { buildFullAdaptiveCaptureMarkdown } from './adaptive-capture-report';
 
 export type AdaptiveCaptureStatusTone = 'neutral' | 'ok' | 'warn' | 'err';
-export type RequiredCaptureHandle = Pick<AdaptiveTransitionCaptureHandle, 'start' | 'stop' | 'isActive' | 'toMarkdown'>;
+export type RequiredCaptureHandle = Pick<AdaptiveTransitionCaptureHandle, 'start' | 'stop' | 'isActive' | 'toMarkdown' | 'getReport'>;
 export interface AdaptiveCapturePanelState {
   available: boolean;
   isCapturing: boolean;
@@ -61,7 +62,8 @@ export function resolveGlobalCaptureHandle(): RequiredCaptureHandle | null {
       typeof obj.start === 'function' &&
       typeof obj.stop === 'function' &&
       typeof obj.isActive === 'function' &&
-      typeof obj.toMarkdown === 'function';
+      typeof obj.toMarkdown === 'function' &&
+      typeof obj.getReport === 'function';
     return ok ? (candidate as RequiredCaptureHandle) : null;
   } catch {
     return null;
@@ -121,13 +123,22 @@ export function stopCaptureAction(state: AdaptiveCapturePanelState): void {
   refreshCaptureState(state, true);
 }
 
+const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
 export function generateMarkdownAction(state: AdaptiveCapturePanelState): void {
   const handle = resolveGlobalCaptureHandle();
   if (!handle) return setState(state, ARC137_UNAVAILABLE_MESSAGE, 'warn', false, false);
   try {
     const markdown = handle.toMarkdown();
     if (typeof markdown !== 'string') return setState(state, 'Ошибка: toMarkdown() вернул некорректное значение.', 'err');
-    state.reportMarkdown = markdown;
+    const report = handle.getReport();
+    if (
+      !report || typeof report !== 'object' || !Array.isArray(report.samples) ||
+      !isNonNegInt(report.sampleCount) || !isNonNegInt(report.droppedSamples)
+    ) {
+      return setState(state, 'Ошибка: getReport() вернул некорректный отчёт.', 'err');
+    }
+    state.reportMarkdown = buildFullAdaptiveCaptureMarkdown(markdown, report);
     state.showManualSelectHint = false;
     setState(state, 'Markdown-отчёт сформирован.', 'ok');
     refreshCaptureState(state, true);
