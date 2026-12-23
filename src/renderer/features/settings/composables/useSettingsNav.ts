@@ -168,7 +168,6 @@ export function useSettingsNav() {
       clearTimeout(activeHighlightTimer);
       activeHighlightTimer = null;
     }
-
     activeHighlightTimer = setTimeout(() => {
       targetElement.classList.remove('search-highlight');
       activeHighlightTimer = null;

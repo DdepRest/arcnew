@@ -900,6 +900,30 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     );
     expect(expectedIds).toHaveLength(20);
 
+    const extractHtmlIds = (markup: string): Set<string> => {
+      const ids = new Set<string>();
+      for (const tagMatch of markup.matchAll(/<[a-zA-Z][^>]*>/g)) {
+        for (const idMatch of tagMatch[0].matchAll(/\sid="([^"]+)"/g)) {
+          ids.add(idMatch[1]);
+        }
+      }
+      return ids;
+    };
+
+    const extractSectionRootIds = (markup: string): string[] =>
+      Array.from(markup.matchAll(/<section\b[^>]*\sid="([^"]+)"/g), (match) => match[1]);
+
+    // Regression: fallthrough attributes such as sectionid or data-id must never match as HTML id attributes
+    const regressionHtml =
+      '<div sectionid="section-appearance" data-id="section-widgets" id="section-quick"></div>';
+    const regressionIds = extractHtmlIds(regressionHtml);
+    expect(Array.from(regressionIds)).toEqual(['section-quick']);
+    expect(regressionIds.has('section-appearance')).toBe(false);
+    expect(regressionIds.has('section-widgets')).toBe(false);
+    expect(
+      extractSectionRootIds('<section sectionid="section-appearance" data-id="section-widgets" id="section-quick"></section>')
+    ).toEqual(['section-quick']);
+
     const legacyIds = Object.keys(LEGACY_SECTION_MIGRATIONS);
 
     for (const { tab, sectionId } of expectedIds) {
@@ -912,34 +936,34 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       const html = await renderToString(app);
 
       // Exactly one <section id="..."> must be rendered and it must match the active canonical sectionId
-      const renderedSectionTagIds = Array.from(
-        html.matchAll(/<section\b[^>]*\bid="([^"]+)"/g),
-        (match) => match[1]
-      );
+      const renderedSectionTagIds = extractSectionRootIds(html);
       expect(renderedSectionTagIds, `Expected only <section id="${sectionId}"> for tab "${tab}"`).toEqual([
         sectionId
       ]);
 
-      // None of the other 19 canonical IDs or 7 legacy alias IDs may appear anywhere in rendered DOM
+      const renderedHtmlIds = extractHtmlIds(html);
+
+      // None of the other 19 canonical IDs or 7 legacy alias IDs may appear as actual id attributes in rendered DOM
       const forbiddenIds = [
         ...expectedIds.map((entry) => entry.sectionId).filter((id) => id !== sectionId),
         ...legacyIds
       ];
       for (const forbiddenId of forbiddenIds) {
-        expect(html, `Unexpected id="${forbiddenId}" rendered while active section is "${sectionId}"`).not.toContain(
-          `id="${forbiddenId}"`
-        );
+        expect(
+          renderedHtmlIds.has(forbiddenId),
+          `Unexpected id="${forbiddenId}" rendered while active section is "${sectionId}"`
+        ).toBe(false);
       }
 
       // Real embedded legacy actions must remain present without leaking legacy section IDs
       if (sectionId === 'section-diagnostics') {
-        expect(html).toContain('id="system.diag.export_json"');
-        expect(html).toContain('id="general.diagnostics.export"');
-        expect(html).not.toContain('id="section-diagnostics-export"');
+        expect(renderedHtmlIds.has('system.diag.export_json')).toBe(true);
+        expect(renderedHtmlIds.has('general.diagnostics.export')).toBe(true);
+        expect(renderedHtmlIds.has('section-diagnostics-export')).toBe(false);
       }
       if (sectionId === 'section-updates-latest') {
-        expect(html).toContain('id="updates.app.check"');
-        expect(html).not.toContain('id="section-app-updates"');
+        expect(renderedHtmlIds.has('updates.app.check')).toBe(true);
+        expect(renderedHtmlIds.has('section-app-updates')).toBe(false);
       }
     }
   });
