@@ -28,6 +28,7 @@ import {
   createGraphicsQualityManager,
   type GraphicsQualityManager,
 } from "./modules/reactor-quality-manager";
+import { createAdaptiveTransitionCapture } from "./modules/reactor-adaptive-transition-capture";
 import { resolveEffectiveFxaa } from "./modules/reactor-postfx-shaders";
 import {
   createReactorRuntimeProfiler,
@@ -265,6 +266,30 @@ export function useReactor3D(
   watch(() => settingsStore.reactorColorTheme, (theme) => {
     if (materials) applyThemeToMaterials(theme, materials);
   }, { immediate: true });
+
+  let lastCaptureSchedule: ReactorScheduleDecision | null = null;
+  const adaptiveCapture = createAdaptiveTransitionCapture({
+    getUserBaseConfig: () => settingsStore.graphicsConfig ?? null,
+    getEffectiveConfig: () => qualityManager?.getEffectiveConfigRef() ?? null,
+    getRequestedMsaaSamples: () => qualityManager?.getRequestedMsaaSamples?.() ?? settingsStore.graphicsConfig?.msaaSamples ?? null,
+    getCapabilities: () => qualityManager?.capabilities ?? null,
+    getQualityManagerSnapshot: () => qualityManager?.getQualityManagerSnapshot() ?? null,
+    getCurrentStep: () => qualityManager?.getDegradationStep() ?? null,
+    getBottleneck: () => qualityManager?.getBottleneckState().kind ?? 'unknown',
+    getActiveReason: () => settingsStore.adaptiveRuntimeState.activeReason ?? null,
+    getAutoAdjustGraphics: () => (benchmarkAutoAdjustOverride !== null ? benchmarkAutoAdjustOverride : Boolean(settingsStore.autoAdjustGraphics)),
+    getGpuTimerSupported: () => runtimeProfiler?.getSnapshot()?.gpuTimerSupported ?? qualityManager?.capabilities.supportsDisjointTimerQuery ?? null,
+    getThrottleState: () => ({
+      intentionalThrottleReason: lastCaptureSchedule?.intentionalThrottleReason ?? 'none',
+      isDiagnosticActive: lastCaptureSchedule?.intentionalThrottleReason === 'diagnostic',
+      isBenchmarkModeActive: qualityManager?.isBenchmarkModeActive() ?? false,
+    }),
+  });
+  const captureHandle = {
+    start: adaptiveCapture.start, stop: adaptiveCapture.stop, reset: adaptiveCapture.reset,
+    isActive: adaptiveCapture.isActive, getReport: adaptiveCapture.getReport, toMarkdown: adaptiveCapture.toMarkdown,
+  };
+  if (typeof globalThis !== 'undefined') (globalThis as any).__ARC_ADAPTIVE_CAPTURE__ = captureHandle;
 
   const syncAdaptiveTelemetry = (
     activeReason?: string | null,
@@ -650,6 +675,23 @@ export function useReactor3D(
           gpuTimingMode: snap.gpuTimingMode,
         });
         syncAdaptiveTelemetry(res.changed ? res.activeReason : undefined, schedule, snap);
+        lastCaptureSchedule = schedule;
+        if (adaptiveCapture.isActive()) {
+          try {
+            adaptiveCapture.recordEvaluation({
+              nowMs, currentStep: res.step, bottleneck: res.bottleneck, activeReason: res.activeReason,
+              autoAdjustGraphics: benchmarkAutoAdjustOverride !== null ? benchmarkAutoAdjustOverride : Boolean(settingsStore.autoAdjustGraphics),
+              intentionalThrottleReason: schedule.intentionalThrottleReason,
+              isDiagnosticActive: schedule.intentionalThrottleReason === 'diagnostic',
+              isBenchmarkModeActive: qualityManager.isBenchmarkModeActive(),
+              fps: snap.achievedAppFps, frameIntervalP50Ms: snap.rawActiveFrameInterval.p50,
+              frameIntervalP95Ms: snap.rawActiveFrameInterval.p95, frameIntervalSampleCount: snap.rawActiveFrameInterval.sampleCount,
+              cpuUpdateMs: snap.cpuUpdate.avg, cpuSubmitMs: snap.cpuSubmit.avg,
+              budgetTargetFps: schedule.budgetTargetFps, effectiveTargetFps: schedule.effectiveFps,
+              displayRefreshStatus: displayState.status, displayRefreshHz: displayState.hz,
+            });
+          } catch {}
+        }
       }
 
       const bottleneck = qualityManager?.getBottleneckState();
@@ -1484,6 +1526,10 @@ export function useReactor3D(
       window.removeEventListener("focus", handleVisibilityChange);
     }
     stopAudioPolling();
+    if (adaptiveCapture.isActive()) adaptiveCapture.stop('unmounted');
+    if (typeof globalThis !== 'undefined' && (globalThis as any).__ARC_ADAPTIVE_CAPTURE__ === captureHandle) {
+      delete (globalThis as any).__ARC_ADAPTIVE_CAPTURE__;
+    }
     cleanUpThree();
   });
 
