@@ -808,4 +808,115 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     expect(subsystemsAfterSwitchVm.verdictPresentation.isPartialWarning).toBe(true);
     expect(subsystemsAfterSwitchVm.verdictPresentation.headline).toBe('Кадры получены без валидных замеров этапов (0/4)');
   });
+
+  it('ARC-140 Stage 1: keeps compactOnMobile opt-in and renders FullDiagnosticsCard before telemetry and collapsed advanced disclosure', async () => {
+    const headerFn = compileSfcTemplate('../../SettingsSectionHeader.vue');
+    const headerSrc = readLocalSource('../../SettingsSectionHeader.vue');
+    const sectionSrc = readLocalSource('./DiagnosticsSection.vue');
+    const cardSrc = readLocalSource('./FullDiagnosticsCard.vue');
+
+    // compactOnMobile defaults to false
+    expect(headerSrc).toContain('compactOnMobile?: boolean');
+    expect(headerSrc).toContain('compactOnMobile: false');
+
+    const DummyIcon = defineComponent({ render: () => h('svg', { 'data-icon': 'true' }) });
+    const HeaderComp = defineComponent({
+      components: { ChevronRight: DummyIcon, ChevronDown: DummyIcon },
+      props: [
+        'title', 'icon', 'eyebrow', 'categoryLabel', 'description',
+        'blockCountText', 'statusLabel', 'statusTone', 'variant',
+        'iconColor', 'isCollapsed', 'collapsible', 'compactOnMobile',
+      ],
+      setup: (p) => ({
+        title: p.title,
+        icon: p.icon,
+        eyebrow: p.eyebrow,
+        categoryLabel: p.categoryLabel,
+        description: p.description,
+        blockCountText: p.blockCountText,
+        statusLabel: p.statusLabel,
+        statusTone: p.statusTone,
+        variant: p.variant,
+        iconColor: p.iconColor,
+        isCollapsed: p.isCollapsed,
+        collapsible: p.collapsible,
+        compactOnMobile: p.compactOnMobile,
+        statusTextClasses: 'text-[var(--arc-text-muted)]',
+        statusDotClasses: 'bg-[var(--arc-text-muted)]',
+      }),
+      render: headerFn,
+    });
+    const renderHeader = async (compactOnMobile: boolean) =>
+      renderToString(
+        createSSRApp(
+          defineComponent({
+            render: () =>
+              h(
+                HeaderComp,
+                {
+                  title: 'Диагностика и логи',
+                  icon: DummyIcon,
+                  eyebrow: '',
+                  categoryLabel: 'Система · Подсистема 03',
+                  description: 'Описание секции',
+                  blockCountText: '2 функциональные группы',
+                  statusLabel: 'ОЖИДАНИЕ ЗАМЕРА',
+                  statusTone: 'off',
+                  variant: 'workspace',
+                  iconColor: '',
+                  isCollapsed: false,
+                  collapsible: false,
+                  compactOnMobile,
+                },
+                { actions: () => h('button', 'Действие') }
+              ),
+          })
+        )
+      );
+
+    // Default (compactOnMobile: false) keeps desktop/mobile rendering unchanged
+    const defaultHtml = await renderHeader(false);
+    expect(defaultHtml).not.toContain('hidden md:flex');
+    expect(defaultHtml).not.toContain('hidden md:block');
+    expect(defaultHtml).toContain('Система · Подсистема 03');
+    expect(defaultHtml).toContain('Описание секции');
+    expect(defaultHtml).toContain('ОЖИДАНИЕ ЗАМЕРА');
+    expect(defaultHtml).toContain('Действие');
+
+    // Opt-in compactOnMobile hides eyebrow, icon, and description below md while keeping title, status & actions
+    const compactHtml = await renderHeader(true);
+    expect(compactHtml).toContain('hidden md:flex');
+    expect(compactHtml).toContain('hidden md:block');
+    expect(compactHtml).toContain('Диагностика и логи');
+    expect(compactHtml).toContain('ОЖИДАНИЕ ЗАМЕРА');
+    expect(compactHtml).toContain('Действие');
+    expect(compactHtml).toContain('md:text-[23px]');
+    expect(compactHtml).toContain('flex-wrap');
+
+    // DiagnosticsSection action-first structure and contracts
+    expect(sectionSrc).toContain('compactOnMobile');
+    expect(sectionSrc).not.toContain('SettingsSummaryStrip');
+    expect(sectionSrc).not.toContain('Одна кнопка запускает все проверки');
+    expect(cardSrc).not.toContain('ПОЛНАЯ ДИАГНОСТИКА (HTML СО СКРИНШОТАМИ)');
+    expect(cardSrc).not.toContain('Одна кнопка запускает все проверки');
+    expect(cardSrc).toContain('data-testid="full-diagnostics-card"');
+    expect(cardSrc).toContain('data-testid="run-full-diagnostics-btn"');
+    expect(cardSrc).toContain('data-testid="switch-to-ultra-btn"');
+
+    const headerIdx = sectionSrc.indexOf('<SettingsSectionHeader');
+    const cardIdx = sectionSrc.indexOf('<FullDiagnosticsCard');
+    const telemetryIdx = sectionSrc.indexOf('id="system.diag.status"');
+    const disclosureIdx = sectionSrc.indexOf('data-testid="advanced-diagnostics-disclosure"');
+    const disclosureCloseIdx = sectionSrc.indexOf('</details>', disclosureIdx);
+    const exportIdx = sectionSrc.indexOf('id="system.diag.export_json"');
+
+    expect(headerIdx).toBeGreaterThan(-1);
+    expect(cardIdx).toBeGreaterThan(headerIdx);
+    expect(telemetryIdx).toBeGreaterThan(cardIdx);
+    expect(disclosureIdx).toBeGreaterThan(telemetryIdx);
+    expect(disclosureCloseIdx).toBeGreaterThan(disclosureIdx);
+    expect(exportIdx).toBeGreaterThan(disclosureCloseIdx);
+    expect(cardIdx).toBeLessThan(disclosureIdx);
+    expect(sectionSrc).toContain('const isAdvancedOpen = ref(false);');
+  });
 });

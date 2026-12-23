@@ -1,13 +1,19 @@
 <template>
   <header
-    class="flex flex-col gap-4 select-none"
-    :class="variant === 'workspace' ? 'pb-5 mb-2 border-b border-[var(--arc-divider)]' : 'mb-4 px-1'"
+    class="flex flex-col select-none"
+    :class="[
+      compactOnMobile ? 'gap-2 md:gap-4' : 'gap-4',
+      variant === 'workspace'
+        ? (compactOnMobile ? 'pb-3 md:pb-5 mb-1 md:mb-2 border-b border-[var(--arc-divider)]' : 'pb-5 mb-2 border-b border-[var(--arc-divider)]')
+        : (compactOnMobile ? 'mb-2 md:mb-4 px-1' : 'mb-4 px-1')
+    ]"
     :style="{ fontFamily: 'var(--font-ui)' }"
   >
     <!-- Category Context Breadcrumb (Level 1 Workspace Header) -->
     <div
       v-if="eyebrow || categoryLabel"
-      class="flex items-center justify-between gap-2 text-xs font-mono text-[var(--arc-text-machine)] tracking-wider uppercase"
+      class="items-center justify-between gap-2 text-xs font-mono text-[var(--arc-text-machine)] tracking-wider uppercase"
+      :class="compactOnMobile ? 'hidden md:flex' : 'flex'"
     >
       <div class="flex items-center gap-2 min-w-0">
         <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"></span>
@@ -20,14 +26,18 @@
 
     <!-- Main Header Row -->
     <div
-      class="flex flex-col sm:flex-row sm:items-start justify-between gap-3.5"
-      :class="collapsible ? 'cursor-pointer group' : ''"
+      class="flex flex-col sm:flex-row sm:items-start justify-between"
+      :class="[
+        compactOnMobile ? 'gap-2 md:gap-3.5' : 'gap-3.5',
+        collapsible ? 'cursor-pointer group' : ''
+      ]"
       @click="collapsible && $emit('toggle')"
     >
       <div class="flex items-start gap-4 min-w-0">
         <div
           v-if="icon"
-          class="w-11 h-11 rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] text-[var(--accent)] shrink-0 flex items-center justify-center relative overflow-hidden mt-0.5"
+          class="w-11 h-11 rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] text-[var(--accent)] shrink-0 items-center justify-center relative overflow-hidden mt-0.5"
+          :class="compactOnMobile ? 'hidden md:flex' : 'flex'"
           :style="{
             background: 'var(--arc-block-gradient)',
             boxShadow: 'var(--arc-block-elevation)'
@@ -41,10 +51,15 @@
         </div>
 
         <div class="flex flex-col min-w-0">
-          <div class="flex items-center gap-3 flex-wrap">
+          <div
+            class="flex items-center flex-wrap"
+            :class="compactOnMobile ? 'gap-2 md:gap-3' : 'gap-3'"
+          >
             <h2
               :class="[
-                variant === 'workspace' ? 'text-[21px] sm:text-[23px]' : 'text-[16px] sm:text-[17px]',
+                variant === 'workspace'
+                  ? (compactOnMobile ? 'text-[18px] md:text-[23px]' : 'text-[21px] sm:text-[23px]')
+                  : 'text-[16px] sm:text-[17px]',
                 collapsible ? 'group-hover:text-white transition-colors' : ''
               ]"
               class="font-semibold text-[var(--arc-text-primary)] tracking-tight leading-[1.22]"
@@ -72,13 +87,20 @@
             </span>
           </div>
 
-          <p v-if="description" class="text-[13px] text-[var(--arc-text-hint)] leading-[1.55] max-w-[70ch] mt-1.5">
+          <p
+            v-if="description"
+            class="text-[13px] text-[var(--arc-text-hint)] leading-[1.55] max-w-[70ch] mt-1.5"
+            :class="compactOnMobile ? 'hidden md:block' : ''"
+          >
             {{ description }}
           </p>
         </div>
       </div>
 
-      <div class="flex items-center gap-2.5 shrink-0 self-start sm:self-center">
+      <div
+        class="flex items-center self-start sm:self-center"
+        :class="compactOnMobile ? 'flex-wrap gap-2 md:gap-2.5 min-w-0 max-w-full md:shrink-0' : 'gap-2.5 shrink-0'"
+      >
         <slot name="actions" />
         <div v-if="collapsible" class="text-[var(--arc-text-muted)] group-hover:text-[var(--arc-text-primary)] transition-colors">
           <ChevronRight v-if="isCollapsed" class="w-4 h-4" />
@@ -111,12 +133,14 @@ const props = withDefaults(defineProps<{
   iconColor?: string;
   isCollapsed?: boolean;
   collapsible?: boolean;
+  compactOnMobile?: boolean;
 }>(), {
   statusTone: 'off',
   variant: 'section',
   iconColor: '',
   isCollapsed: false,
-  collapsible: false
+  collapsible: false,
+  compactOnMobile: false
 });
 
 defineEmits<{

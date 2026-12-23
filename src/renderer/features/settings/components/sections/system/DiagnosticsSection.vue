@@ -1,119 +1,25 @@
 <template>
-  <section id="section-diagnostics" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-diagnostics" class="scroll-mt-14 flex flex-col gap-4 md:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
+      compactOnMobile
       categoryLabel="Система · Подсистема 03"
       title="Диагностика и логи"
-      description="Единый центр диагностики рендера и GPU с тремя сценариями (изоляция узких мест, проверка окружения, бенчмарк профилей), живой телеметрией и выгрузкой логов."
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
-      blockCountText="3 функциональные группы"
+      blockCountText="2 функциональные группы"
       :icon="Activity"
-    >
-      <template #summary>
-        <SettingsSummaryStrip :items="summaryItems" />
-      </template>
-    </SettingsSectionHeader>
+    />
 
-    <div class="flex flex-col gap-7">
+    <div class="flex flex-col gap-5 md:gap-7">
+      <FullDiagnosticsCard />
+
       <SettingsGroup
         indexLabel="01"
-        title="Диагностика рендера и GPU"
-        description="Одна кнопка запускает все проверки по очереди и сохраняет единый HTML-отчёт со скриншотами."
-        :badgeText="centerBadgeText"
-      >
-        <SettingsBlock
-          title="Полная диагностика"
-          subtitle="Один запуск — общий отчёт"
-        >
-          <FullDiagnosticsCard />
-
-          <details
-            :open="isAdvancedOpen"
-            data-testid="advanced-diagnostics-disclosure"
-            class="group mx-4 mt-2 mb-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden"
-            @toggle="isAdvancedOpen = ($event.target as HTMLDetailsElement).open"
-          >
-            <summary class="flex items-center justify-between px-3.5 py-2.5 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none">
-              <span>Отдельные проверки (для разработчиков)</span>
-              <span class="transition-transform duration-200 group-open:rotate-180">▼</span>
-            </summary>
-
-            <div class="pt-2 border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]">
-              <DiagnosticScenarioSelector
-                :scenarios="DIAGNOSTIC_SCENARIOS"
-                :activeScenario="activeScenario"
-                :disabled="isScenarioSelectorDisabled"
-                @select="handleSelectScenario"
-              />
-
-              <div
-                v-if="activeScenarioConfig"
-                class="mx-4 mb-1 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] px-3.5 py-2.5 flex flex-col gap-1"
-              >
-                <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
-                  {{ activeScenarioConfig.description }}
-                </div>
-                <div class="text-xs font-mono text-[var(--arc-text-muted)]">
-                  {{ activeScenarioConfig.durationHint }} · {{ activeScenarioConfig.limitationsNote }}
-                </div>
-              </div>
-
-              <div
-                id="diag-panel-bottleneck-isolation"
-                role="tabpanel"
-                aria-labelledby="diag-tab-bottleneck-isolation"
-                v-show="activeScenario === 'bottleneck-isolation'"
-              >
-                <MaliBottleneckIsolationCard />
-              </div>
-
-              <div
-                id="diag-panel-gpu-environment"
-                role="tabpanel"
-                aria-labelledby="diag-tab-gpu-environment"
-                v-show="activeScenario === 'gpu-environment'"
-              >
-                <UnifiedGpuDiagnosticsCard />
-              </div>
-
-              <div
-                id="diag-panel-render-benchmark"
-                role="tabpanel"
-                aria-labelledby="diag-tab-render-benchmark"
-                v-show="activeScenario === 'render-benchmark'"
-              >
-                <DiagnosticsRenderBenchmarkGroup
-                  :isDiagLocked="isDiagLocked"
-                  :benchmarkTab="benchmarkTab"
-                  :activeStage="activeStage"
-                  :isSweepRunning="isSweepRunning"
-                  :sweepCurrentStage="sweepCurrentStage"
-                  :sweepCurrentPreset="sweepCurrentPreset"
-                  :sweepProgressPercent="sweepProgressPercent"
-                  :sweepRemainingSec="sweepRemainingSec"
-                  :report="report"
-                  :lastRunOutcome="lastRunOutcome"
-                  :lastRunError="lastRunError"
-                  :lastRunCoverage="lastRunCoverage"
-                  :setDiagnosticStage="setDiagnosticStage"
-                  :runDiagnosticSweep="runDiagnosticSweep"
-                  :runPresetBenchmark="runPresetBenchmark"
-                  @update:benchmarkTab="benchmarkTab = $event"
-                />
-              </div>
-            </div>
-          </details>
-        </SettingsBlock>
-      </SettingsGroup>
-
-      <SettingsGroup
-        indexLabel="02"
         title="Мониторинг вычислительных ресурсов"
-        description="Живая телеметрия нагрузки процессора, оперативной памяти и процесса приложения"
         :badgeText="hasLiveMetrics ? `CPU ${cpuPercent !== null ? `${cpuPercent}%` : '—'} · RAM ${ramPercent !== null ? `${ramPercent}%` : '—'}` : 'Ожидание замера'"
       >
-        <SettingsBlock title="Текущее состояние системы" subtitle="Живая телеметрия ресурсов">
+        <SettingsBlock title="Состояние системы">
           <SettingsRow
             id="system.diag.status"
             label="Текущее состояние"
@@ -152,13 +58,92 @@
         </SettingsBlock>
       </SettingsGroup>
 
+      <details
+        :open="isAdvancedOpen"
+        data-testid="advanced-diagnostics-disclosure"
+        class="group rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden"
+        @toggle="isAdvancedOpen = ($event.target as HTMLDetailsElement).open"
+      >
+        <summary class="flex items-center justify-between gap-2 px-3.5 py-3 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none min-h-[40px]">
+          <span class="flex items-center gap-2 flex-wrap min-w-0">
+            <span>Отдельные проверки (для разработчиков)</span>
+            <span class="text-[var(--arc-text-machine)]">· {{ centerBadgeText }}</span>
+          </span>
+          <span class="transition-transform duration-200 group-open:rotate-180 shrink-0">▼</span>
+        </summary>
+
+        <div class="pt-2 border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]">
+          <DiagnosticScenarioSelector
+            :scenarios="DIAGNOSTIC_SCENARIOS"
+            :activeScenario="activeScenario"
+            :disabled="isScenarioSelectorDisabled"
+            @select="handleSelectScenario"
+          />
+
+          <div
+            v-if="activeScenarioConfig"
+            class="mx-4 mb-1 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] px-3.5 py-2.5 flex flex-col gap-1"
+          >
+            <div class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
+              {{ activeScenarioConfig.description }}
+            </div>
+            <div class="text-xs font-mono text-[var(--arc-text-muted)]">
+              {{ activeScenarioConfig.durationHint }} · {{ activeScenarioConfig.limitationsNote }}
+            </div>
+          </div>
+
+          <div
+            id="diag-panel-bottleneck-isolation"
+            role="tabpanel"
+            aria-labelledby="diag-tab-bottleneck-isolation"
+            v-show="activeScenario === 'bottleneck-isolation'"
+          >
+            <MaliBottleneckIsolationCard />
+          </div>
+
+          <div
+            id="diag-panel-gpu-environment"
+            role="tabpanel"
+            aria-labelledby="diag-tab-gpu-environment"
+            v-show="activeScenario === 'gpu-environment'"
+          >
+            <UnifiedGpuDiagnosticsCard />
+          </div>
+
+          <div
+            id="diag-panel-render-benchmark"
+            role="tabpanel"
+            aria-labelledby="diag-tab-render-benchmark"
+            v-show="activeScenario === 'render-benchmark'"
+          >
+            <DiagnosticsRenderBenchmarkGroup
+              :isDiagLocked="isDiagLocked"
+              :benchmarkTab="benchmarkTab"
+              :activeStage="activeStage"
+              :isSweepRunning="isSweepRunning"
+              :sweepCurrentStage="sweepCurrentStage"
+              :sweepCurrentPreset="sweepCurrentPreset"
+              :sweepProgressPercent="sweepProgressPercent"
+              :sweepRemainingSec="sweepRemainingSec"
+              :report="report"
+              :lastRunOutcome="lastRunOutcome"
+              :lastRunError="lastRunError"
+              :lastRunCoverage="lastRunCoverage"
+              :setDiagnosticStage="setDiagnosticStage"
+              :runDiagnosticSweep="runDiagnosticSweep"
+              :runPresetBenchmark="runPresetBenchmark"
+              @update:benchmarkTab="benchmarkTab = $event"
+            />
+          </div>
+        </div>
+      </details>
+
       <SettingsGroup
-        indexLabel="03"
+        indexLabel="02"
         title="Инженерный экспорт и отладочные логи"
-        description="Выгрузка диагностических слепков, системных журналов и консольной телеметрии FPS"
         :badgeText="store.logFpsToConsole ? 'FPS Лог Вкл' : 'Штатный режим'"
       >
-        <SettingsBlock title="Журнал и Отчёт об ошибках" subtitle="Инженерный экспорт">
+        <SettingsBlock title="Журнал и отчёт об ошибках">
           <SettingsRow id="system.diag.copy_report" label="Выгрузка диагностического отчёта" description="Формирует технический отчёт о конфигурации, статусах моделей и ошибках для разработчиков." data-search="выгрузка диагностического отчета report copy diagnostics логи ошибки техподдержка">
             <button type="button" @click="handleCopyReport" class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 flex items-center gap-1.5 cursor-pointer">
               <FileText class="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -213,7 +198,6 @@ import {
 } from './diagnostic-center.config';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
-import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
@@ -298,13 +282,6 @@ const headerStatus = computed(() => {
   if (hasLiveMetrics.value) return { label: 'ТЕЛЕМЕТРИЯ АКТИВНА', tone: 'ok' as const };
   return { label: 'ОЖИДАНИЕ ЗАМЕРА', tone: 'off' as const };
 });
-
-const summaryItems = computed<SummaryStripItem[]>(() => [
-  { label: 'Сценарий центра', value: activeScenarioConfig.value.shortTitle, tone: isDiagLocked.value ? 'warn' : 'default', detail: isDiagLocked.value ? 'Тест активен' : 'Готов к запуску' },
-  { label: 'Нагрузка CPU', value: cpuPercent.value !== null ? `${cpuPercent.value}%` : '—', tone: cpuPercent.value === null ? 'off' : cpuPercent.value < 80 ? 'ok' : 'warn', detail: hasLiveMetrics.value ? 'Вычислительный контур' : 'Ожидание замера' },
-  { label: 'Память RAM', value: ramPercent.value !== null ? `${ramPercent.value}%` : '—', tone: ramPercent.value === null ? 'off' : ramPercent.value < 85 ? 'ok' : 'warn', detail: `RSS: ${processRssText.value}` },
-  { label: 'Логирование FPS', value: store.logFpsToConsole ? 'Включено' : 'Отключено', tone: store.logFpsToConsole ? 'accent' : 'off', detail: 'Консоль DevTools' },
-]);
 
 const dbStatus = ref<DbEngineStatusInfo | null>(null);
 const dbDiagPres = computed(() => buildDbStoragePresentation(dbStatus.value, Boolean(dbStatus.value?.engine)));
