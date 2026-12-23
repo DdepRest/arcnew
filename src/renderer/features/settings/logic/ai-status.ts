@@ -245,7 +245,7 @@ export function getFallbackContourStatus(ctx: Pick<
 
 export function computeAiSectionStatuses(
   ctx: AiStatusSnapshot
-): Record<'section-router' | 'section-providers' | 'section-local' | 'section-models', SubsystemStatusSummary> {
+): Record<'section-routing' | 'section-providers' | 'section-local-ai' | 'section-models', SubsystemStatusSummary> {
   // 1. Router
   const fallback = getFallbackContourStatus(ctx);
   const routerStatus: SubsystemStatusSummary = ctx.forcedOfflineMode && !ctx.useLocalLLM
@@ -298,9 +298,9 @@ export function computeAiSectionStatuses(
   }
 
   return {
-    'section-router': routerStatus,
+    'section-routing': routerStatus,
     'section-providers': providersStatus,
-    'section-local': localStatus,
+    'section-local-ai': localStatus,
     'section-models': modelsStatus
   };
 }

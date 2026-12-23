@@ -174,7 +174,7 @@ const startCalibration = async () => {
 </script>
 
 <template>
-  <section id="section-audio" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-voice-audio" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Голос · Подсистема 03"

@@ -11,12 +11,14 @@
 
 <script setup lang="ts">
 import { ArrowRight } from 'lucide-vue-next';
-import { useSettingsNav, type SettingsTab } from '../../composables/useSettingsNav';
+import { useSettingsNav, resolveTabAndSection, type SettingsTab } from '../../composables/useSettingsNav';
 
 const props = defineProps<{
   label?: string;
   tab?: SettingsTab;
   sectionId?: string;
+  targetId?: string;
+  query?: string;
 }>();
 
 const emit = defineEmits<{
@@ -27,8 +29,9 @@ const { navigateToSection } = useSettingsNav();
 
 function handleClick() {
   emit('click');
-  if (props.tab && props.sectionId) {
-    navigateToSection(props.tab, props.sectionId);
+  if (props.tab || props.sectionId) {
+    const resolved = resolveTabAndSection(props.tab, props.sectionId);
+    navigateToSection(resolved.tab, resolved.sectionId, props.query, props.targetId);
   }
 }
 </script>

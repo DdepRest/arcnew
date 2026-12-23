@@ -1,11 +1,12 @@
 <template>
   <div 
     class="flex w-full h-full min-h-0 overflow-hidden bg-transparent select-none"
-    :class="{ 'arc-settings-compact': isCompactMode && !searchQuery && !store.pendingHighlightId }"
+    :class="{ 'arc-settings-compact': isCompactMode && !searchQuery.trim() && !store.pendingHighlightId && !store.pendingHighlightQuery }"
   >
     <!-- Left Navigation Rail (Desktop: 240px, Mobile: Full width when mobileView === 'menu') -->
     <SettingsMenu 
       v-if="!isMobile || mobileView === 'menu'" 
+      :is-mobile="isMobile"
       @navigate-to-section="onSearchNavigate"
       class="h-full shrink-0" 
     />
@@ -45,10 +46,9 @@
       <!-- General Tab Content -->
       <div 
         v-if="activeTab === 'core'" 
-        role="tabpanel"
+        role="region"
         id="panel-core"
-        :aria-labelledby="isTablistRendered ? 'tab-core' : undefined"
-        :aria-label="!isTablistRendered ? currentActiveCategoryLabel : undefined"
+        :aria-label="currentActiveCategoryLabel"
         class="flex-1 min-h-0 h-full overflow-hidden flex flex-col"
       >
         <GeneralSettingsSection class="w-full h-full min-h-0 text-[var(--arc-text-primary)]" />
@@ -57,10 +57,9 @@
       <!-- Hub Tab Content -->
       <div 
         v-else-if="activeTab === 'voice'" 
-        role="tabpanel"
+        role="region"
         id="panel-voice"
-        :aria-labelledby="isTablistRendered ? 'tab-voice' : undefined"
-        :aria-label="!isTablistRendered ? currentActiveCategoryLabel : undefined"
+        :aria-label="currentActiveCategoryLabel"
         class="flex-1 min-h-0 h-full overflow-hidden flex flex-col"
       >
         <VoiceSettings class="w-full h-full min-h-0 text-[var(--arc-text-primary)]" />
@@ -69,10 +68,9 @@
       <!-- AI Logic Tab Content -->
       <div 
         v-else-if="activeTab === 'intelligence'" 
-        role="tabpanel"
+        role="region"
         id="panel-intelligence"
-        :aria-labelledby="isTablistRendered ? 'tab-intelligence' : undefined"
-        :aria-label="!isTablistRendered ? currentActiveCategoryLabel : undefined"
+        :aria-label="currentActiveCategoryLabel"
         class="flex-1 min-h-0 h-full overflow-hidden flex flex-col"
       >
         <AiSettings class="w-full h-full min-h-0 text-[var(--arc-text-primary)]" />
@@ -81,10 +79,9 @@
       <!-- Resources Tab Content -->
       <div 
         v-else-if="activeTab === 'system'" 
-        role="tabpanel"
+        role="region"
         id="panel-system"
-        :aria-labelledby="isTablistRendered ? 'tab-system' : undefined"
-        :aria-label="!isTablistRendered ? currentActiveCategoryLabel : undefined"
+        :aria-label="currentActiveCategoryLabel"
         class="flex-1 min-h-0 h-full overflow-hidden flex flex-col"
       >
         <PerformanceSettings class="w-full h-full min-h-0 text-[var(--arc-text-primary)]" />
@@ -93,10 +90,9 @@
       <!-- Updates History Tab Content -->
       <div 
         v-else-if="activeTab === 'updates'" 
-        role="tabpanel"
+        role="region"
         id="panel-updates"
-        :aria-labelledby="isTablistRendered ? 'tab-updates' : undefined"
-        :aria-label="!isTablistRendered ? currentActiveCategoryLabel : undefined"
+        :aria-label="currentActiveCategoryLabel"
         class="flex-1 min-h-0 h-full overflow-hidden flex flex-col"
       >
         <UpdatesHistorySection class="w-full h-full min-h-0 text-[var(--arc-text-primary)]" />
@@ -138,16 +134,14 @@ const {
   saveTabSection,
   consumeSkipTabScrollRestore,
   isProgrammaticScroll, 
-  setProgrammaticScroll 
+  setProgrammaticScroll,
+  navigateToSection,
+  resolveTabAndSection
 } = useSettingsNav();
 const { isCompactMode } = useSettingsVisibility();
 
 const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false);
 const mobileView = ref<'menu' | 'content'>('menu');
-
-const isTablistRendered = computed(
-  () => (!isMobile.value || mobileView.value === 'menu') && !searchQuery.value.trim()
-);
 
 const currentActiveCategoryLabel = computed(() => {
   const cat = SETTINGS_MENU.find((c) => c.id === activeTab.value);
@@ -248,12 +242,6 @@ function onSearchNavigate() {
   }
 }
 
-watch(activeSection, () => {
-  if (isMobile.value) {
-    mobileView.value = 'content';
-  }
-});
-
 const currentActiveSectionLabel = computed(() => {
   for (const cat of SETTINGS_MENU) {
     const sec = cat.sections.find(s => s.id === activeSection.value);
@@ -275,12 +263,17 @@ const activeConflicts = computed<ActiveConflict[]>(() => {
   };
   return evaluateConflicts(ctx, {
     enableLocalAI: () => { store.useLocalLLM = true; },
-    openProviderCard: () => { activeTab.value = 'intelligence'; activeSection.value = 'section-providers'; },
+    openProviderCard: () => {
+      navigateToSection('intelligence', 'section-providers');
+      if (isMobile.value) {
+        mobileView.value = 'content';
+      }
+    },
     enableMicrophone: () => { store.voiceVolume = 1.0; }
   });
 });
 
-const firstSectionOf = (tab: string) => SETTINGS_MENU.find((c) => c.id === tab)?.sections[0]?.id ?? null;
+const firstSectionOf = (tab: string) => SETTINGS_MENU.find((c) => c.id === tab)?.sections[0]?.id ?? 'section-quick';
 
 watch(activeTab, async (tab, oldTab) => {
   if (oldTab && oldTab !== tab && !isSplitNavigationTab(oldTab) && currentScrollContainer) {
@@ -295,7 +288,8 @@ watch(activeTab, async (tab, oldTab) => {
     activeTab.value = 'core';
     return;
   }
-  if (!cat.sections.some((s) => s.id === activeSection.value)) {
+  const resolved = resolveTabAndSection(tab, activeSection.value);
+  if (resolved.tab !== tab || !cat.sections.some((s) => s.id === activeSection.value)) {
     activeSection.value = firstSectionOf(tab);
   }
   const skipRestore = consumeSkipTabScrollRestore();
@@ -315,8 +309,8 @@ watch(activeTab, async (tab, oldTab) => {
 </script>
 
 <style scoped>
-:deep(.arc-settings-compact [data-frequency="setup-once"]:not(.search-highlight)),
-:deep(.arc-settings-compact [data-frequency="debug-only"]:not(.search-highlight)) {
+.arc-settings-compact :deep([data-frequency="setup-once"]:not([data-compact-visibility="always"]):not(details[open] *):not(.search-highlight)),
+.arc-settings-compact :deep([data-frequency="debug-only"]:not([data-compact-visibility="always"]):not(details[open] *):not(.search-highlight)) {
   display: none !important;
 }
 </style>

@@ -11,19 +11,24 @@ import {
 } from '../config/settings-menu.registry';
 import {
   TAB_STORAGE_KEY, SECTION_STORAGE_KEY, SIDEBAR_COLLAPSED_KEY,
-  getSettingsStorage, isSplitNavigationTab, categoryLabel, sectionLabel,
-  buildFilteredSettingsMenu, resolveTabAndSection, getSectionFromMenu,
-  scrollElementIntoContainer, pollSettingsSectionDom, detectVisibleSectionOnScroll
+  LEGACY_SECTION_MIGRATIONS, getSettingsStorage, isSplitNavigationTab,
+  categoryLabel, sectionLabel, buildFilteredSettingsMenu,
+  resolveTabAndSection, resolvePersistedNavState, resolveSectionId,
+  getSectionFromMenu, scrollElementIntoContainer, pollSettingsSectionDom,
+  detectVisibleSectionOnScroll
 } from './settings-nav.helper';
 
 export {
   SETTINGS_MENU, type SettingsTab, type SettingsSectionDef,
-  type SettingsCategoryDef, type FilteredCategoryDef, isSplitNavigationTab
+  type SettingsCategoryDef, type FilteredCategoryDef,
+  LEGACY_SECTION_MIGRATIONS, isSplitNavigationTab,
+  resolveTabAndSection, resolvePersistedNavState, resolveSectionId
 };
 
 // Module-level reactive state
 const activeTab = ref<SettingsTab>('core');
-const activeSection = ref<string | null>(null);
+const activeSection = ref<string | null>('section-quick');
+const expandedCategory = ref<SettingsTab | null>('core');
 const searchQuery = ref('');
 const isSidebarCollapsed = ref<boolean>(false);
 const isProgrammaticScroll = ref<boolean>(false);
@@ -32,33 +37,35 @@ const tabScrollPositions = ref<Partial<Record<SettingsTab, number>>>({});
 const tabLastSections = ref<Partial<Record<SettingsTab, string>>>({});
 const skipNextTabScrollRestore = ref<boolean>(false);
 
-// Initialize persisted values
-try {
-  const storage = getSettingsStorage();
-  const savedTab = storage?.getItem(TAB_STORAGE_KEY) as SettingsTab | null;
-  if (savedTab && SETTINGS_MENU.some(c => c.id === savedTab)) {
-    activeTab.value = savedTab;
+function persistNavState(tab: SettingsTab, sectionId: string | null) {
+  try {
+    const storage = getSettingsStorage();
+    if (!storage) return;
+    // Always write TAB first, then SECTION synchronously to keep interrupted-write recovery deterministic
+    storage.setItem(TAB_STORAGE_KEY, tab);
+    if (sectionId) {
+      storage.setItem(SECTION_STORAGE_KEY, sectionId);
+    }
+  } catch (e) {
+    console.warn('Failed to save navigation state:', e);
   }
-} catch (e) {
-  console.warn('Failed to load saved tab:', e);
 }
 
+// Initialize persisted values atomically in memory via pure resolver
 try {
   const storage = getSettingsStorage();
-  const savedSection = storage?.getItem(SECTION_STORAGE_KEY);
-  if (savedSection) {
-    const cat = SETTINGS_MENU.find(c => c.id === activeTab.value);
-    if (cat && cat.sections.some(s => s.id === savedSection)) {
-      activeSection.value = savedSection;
-    } else {
-      activeSection.value = cat?.sections[0]?.id || null;
-    }
-  } else {
-    const cat = SETTINGS_MENU.find(c => c.id === activeTab.value);
-    activeSection.value = cat?.sections[0]?.id || null;
+  const savedTab = storage?.getItem(TAB_STORAGE_KEY) ?? null;
+  const savedSection = storage?.getItem(SECTION_STORAGE_KEY) ?? null;
+  const hydrated = resolvePersistedNavState(savedTab, savedSection);
+  activeTab.value = hydrated.tab;
+  activeSection.value = hydrated.sectionId;
+  expandedCategory.value = hydrated.tab;
+  tabLastSections.value[hydrated.tab] = hydrated.sectionId;
+  if (hydrated.needsPersist) {
+    persistNavState(hydrated.tab, hydrated.sectionId);
   }
 } catch (e) {
-  console.warn('Failed to load saved section:', e);
+  console.warn('Failed to load saved navigation state:', e);
 }
 
 try {
@@ -71,23 +78,9 @@ try {
   console.warn('Failed to load sidebar collapsed state:', e);
 }
 
-// Watch and persist changes
-watch(activeTab, (newTab) => {
-  try {
-    getSettingsStorage()?.setItem(TAB_STORAGE_KEY, newTab);
-  } catch (e) {
-    console.warn('Failed to save tab state:', e);
-  }
-});
-
-watch(activeSection, (newSection) => {
-  try {
-    if (newSection) {
-      getSettingsStorage()?.setItem(SECTION_STORAGE_KEY, newSection);
-    }
-  } catch (e) {
-    console.warn('Failed to save section state:', e);
-  }
+// Watch and persist changes in deterministic order (TAB -> SECTION)
+watch([activeTab, activeSection], ([newTab, newSection]) => {
+  persistNavState(newTab, newSection);
 });
 
 watch(isSidebarCollapsed, (newCollapsed) => {
@@ -152,6 +145,14 @@ export function useSettingsNav() {
 
   function toggleSidebar() {
     isSidebarCollapsed.value = !isSidebarCollapsed.value;
+  }
+
+  function setExpandedCategory(tab: SettingsTab | null) {
+    expandedCategory.value = tab;
+  }
+
+  function toggleExpandedCategory(tab: SettingsTab) {
+    expandedCategory.value = expandedCategory.value === tab ? null : tab;
   }
 
   let activeHighlightTimer: any = null;
@@ -233,7 +234,9 @@ export function useSettingsNav() {
     }
     activeTab.value = resolved.tab;
     activeSection.value = resolved.sectionId;
+    expandedCategory.value = resolved.tab;
     saveTabSection(resolved.tab, resolved.sectionId);
+    persistNavState(resolved.tab, resolved.sectionId);
     const query = customQuery || searchQuery.value;
 
     try {
@@ -247,7 +250,10 @@ export function useSettingsNav() {
 
   function selectTab(tab: SettingsTab) {
     const validCat = SETTINGS_MENU.find(c => c.id === tab) || SETTINGS_MENU[0];
-    if (activeTab.value === validCat.id && activeSection.value) return;
+    if (activeTab.value === validCat.id && activeSection.value) {
+      expandedCategory.value = validCat.id;
+      return;
+    }
 
     if (!isSplitNavigationTab(activeTab.value)) {
       if (typeof document !== 'undefined') {
@@ -263,13 +269,14 @@ export function useSettingsNav() {
 
     skipNextTabScrollRestore.value = false;
     setProgrammaticScroll(true);
-    activeTab.value = validCat.id;
     const rememberedSec = getTabSection(validCat.id);
-    const firstSec = validCat.sections[0]?.id ?? null;
-    activeSection.value =
-      rememberedSec && validCat.sections.some(s => s.id === rememberedSec)
-        ? rememberedSec
-        : firstSec;
+    const firstSec = validCat.sections[0]?.id ?? 'section-quick';
+    const resolved = resolveTabAndSection(validCat.id, rememberedSec || firstSec);
+    activeTab.value = resolved.tab;
+    activeSection.value = resolved.sectionId;
+    expandedCategory.value = resolved.tab;
+    saveTabSection(resolved.tab, resolved.sectionId);
+    persistNavState(resolved.tab, resolved.sectionId);
   }
 
   function handleViewScroll(tab: SettingsTab, evt: Event) {
@@ -359,6 +366,9 @@ export function useSettingsNav() {
     SETTINGS_MENU,
     activeTab,
     activeSection,
+    expandedCategory,
+    setExpandedCategory,
+    toggleExpandedCategory,
     sectionScrollPositions,
     tabScrollPositions,
     tabLastSections,

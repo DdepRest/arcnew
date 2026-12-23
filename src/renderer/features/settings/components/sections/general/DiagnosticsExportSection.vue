@@ -1,5 +1,24 @@
 <template>
-  <section id="section-diagnostics-export" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <div v-if="embedded" class="border-t border-[var(--arc-divider)]">
+    <SettingsRow
+      id="general.diagnostics.export"
+      label="Экспорт полного отчёта (JSON)"
+      description="Формирует обезличенный отчёт (ОС, GPU, БД, конфигурация) через системный диалог с уведомлением о результате."
+      data-search="диагностика экспорт отчет json system:export-diagnostics логи general.diagnostics.export"
+    >
+      <button
+        type="button"
+        :disabled="isExporting"
+        @click="runExportDiagnostics"
+        class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+      >
+        <Download class="w-3.5 h-3.5 text-[var(--accent)]" />
+        <span>{{ isExporting ? 'Экспорт...' : 'Скачать отчёт JSON' }}</span>
+      </button>
+    </SettingsRow>
+  </div>
+
+  <section v-else id="section-diagnostics-export" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
     <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
@@ -62,6 +81,12 @@ import SettingsRow from '../../primitives/SettingsRow.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import CrossLink from '../../primitives/CrossLink.vue';
 import { useUIStore } from '../../../../../stores/ui.store';
+
+withDefaults(defineProps<{
+  embedded?: boolean;
+}>(), {
+  embedded: false
+});
 
 const uiStore = useUIStore();
 const isExporting = ref(false);

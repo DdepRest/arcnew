@@ -255,7 +255,7 @@ onMounted(loadProviders);
 
         <div class="flex items-center gap-2 flex-wrap shrink-0">
           <PresetCatalogComp @select-preset="addProvider" />
-          <button id="providers.gemini_key" type="button" data-setting-id="providers.gemini_key" data-search="ключ google gemini api key облако провайдеры" @click="showGeminiModal = true" class="px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-mono text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Настройка Google Gemini API ключа">
+          <button id="providers.gemini_key" type="button" data-setting-id="providers.gemini_key" data-compact-visibility="always" data-search="ключ google gemini api key облако провайдеры" @click="showGeminiModal = true" class="px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-mono text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Настройка Google Gemini API ключа">
             <Sparkles class="w-3.5 h-3.5" :class="hasGeminiKey ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'" />
             <span>GEMINI КЛЮЧ</span>
             <span class="w-1.5 h-1.5 rounded-full" :class="hasGeminiKey ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'"></span>
@@ -350,8 +350,8 @@ onMounted(loadProviders);
       <div class="px-4 py-3 rounded-[14px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] flex flex-wrap items-center justify-between gap-3">
         <span class="text-xs font-mono text-[var(--arc-text-hint)]">Связанные разделы:</span>
         <div class="flex flex-wrap items-center gap-4">
-          <CrossLink label="Маршрутизация и потоковый вывод" tab="intelligence" sectionId="section-router" />
-          <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local" />
+          <CrossLink label="Маршрутизация и потоковый вывод" tab="intelligence" sectionId="section-routing" />
+          <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local-ai" />
         </div>
       </div>
     </SettingsGroup>

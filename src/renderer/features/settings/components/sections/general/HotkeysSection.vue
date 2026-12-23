@@ -1,5 +1,5 @@
 <template>
-  <section id="section-shortcuts" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-hotkeys" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
     <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"

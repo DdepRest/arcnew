@@ -29,6 +29,7 @@
       "docSection": "1.1 Секция quick",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["автозапуск", "autostart", "startup", "windows", "система", "boot"]
     },
     {
@@ -57,6 +58,7 @@
       "docSection": "1.1 Секция quick",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["фон", "background", "трей", "работа в фоне", "tray", "фоновый"]
     },
     {
@@ -337,6 +339,7 @@
       "docSection": "1.6 Секция integrations",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["провайдер веб-поиска", "search provider", "duckduckgo", "tavily", "serper"]
     },
     {
@@ -435,6 +438,7 @@
       "docSection": "2.2 Секция providers",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["gemini", "ключ", "api key", "облако", "провайдеры", "openai", "deepseek"]
     },
     {
@@ -915,6 +919,7 @@
       "docSection": "4.4 Секция storage",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["сбросить параметры", "заводские настройки", "reset", "очистка"]
     },
     {
@@ -929,6 +934,7 @@
       "docSection": "4.2 Секция safety",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["подтверждение", "опасные действия", "деструктивные", "безопасность", "confirm"]
     },
     {
@@ -941,6 +947,7 @@
       "docSection": "4.2 Секция safety",
       "duplicates": [],
       "frequency": "setup-once",
+      "compactVisibility": "always",
       "synonyms": ["терминал", "shell", "команды", "cli", "скрипты"]
     },
     {

@@ -1,5 +1,5 @@
 <template>
-  <div id="system.storage.reset" data-setting-id="system.storage.reset" class="flex flex-col gap-4">
+  <div id="system.storage.reset" data-setting-id="system.storage.reset" data-compact-visibility="always" class="flex flex-col gap-4">
     <!-- Action 1: UI Settings & Operational Caches Reset (No Restart) -->
     <SettingsBlock
       id="system.storage.reset.ui"

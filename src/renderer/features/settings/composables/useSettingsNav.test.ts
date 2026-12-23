@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { useSettingsNav, SETTINGS_MENU } from './useSettingsNav';
+import {
+  useSettingsNav,
+  SETTINGS_MENU,
+  LEGACY_SECTION_MIGRATIONS,
+  resolveTabAndSection,
+  resolvePersistedNavState
+} from './useSettingsNav';
 import {
   getQuantCompatibility,
   useModelHubSession,
@@ -60,10 +66,11 @@ describe('useSettingsNav Infrastructure & Intelligence Telemetry Tests', () => {
   });
 
   it('should select tab and set activeSection to first section of that category', () => {
-    const { activeTab, activeSection, selectTab } = useSettingsNav();
+    const { activeTab, activeSection, expandedCategory, selectTab } = useSettingsNav();
     selectTab('intelligence');
     expect(activeTab.value).toBe('intelligence');
-    expect(activeSection.value).toBe('section-router');
+    expect(activeSection.value).toBe('section-routing');
+    expect(expandedCategory.value).toBe('intelligence');
   });
 
   it('should navigate to specific section across tabs', async () => {
@@ -110,64 +117,143 @@ describe('useSettingsNav Infrastructure & Intelligence Telemetry Tests', () => {
     expect(activeSection.value).toBe('section-stt');
   });
 
-  it('should enable split navigation exclusively for intelligence category in Stage 2-4', () => {
+  it('should enable split navigation for all five settings categories', () => {
     const { isSplitNavigationTab } = useSettingsNav();
+    expect(isSplitNavigationTab('core')).toBe(true);
     expect(isSplitNavigationTab('intelligence')).toBe(true);
-    expect(isSplitNavigationTab('core')).toBe(false);
-    expect(isSplitNavigationTab('voice')).toBe(false);
-    expect(isSplitNavigationTab('system')).toBe(false);
-    expect(isSplitNavigationTab('updates')).toBe(false);
+    expect(isSplitNavigationTab('voice')).toBe(true);
+    expect(isSplitNavigationTab('system')).toBe(true);
+    expect(isSplitNavigationTab('updates')).toBe(true);
+  });
+
+  it('resolves all 7 legacy section aliases, cross-category moves, and interrupted writes', () => {
+    expect(Object.keys(LEGACY_SECTION_MIGRATIONS)).toHaveLength(7);
+
+    // 5 same-category renames
+    expect(resolveTabAndSection('core', 'section-general')).toEqual({ tab: 'core', sectionId: 'section-quick', isLegacyAlias: true });
+    expect(resolveTabAndSection('core', 'section-shortcuts')).toEqual({ tab: 'core', sectionId: 'section-hotkeys', isLegacyAlias: true });
+    expect(resolveTabAndSection('intelligence', 'section-router')).toEqual({ tab: 'intelligence', sectionId: 'section-routing', isLegacyAlias: true });
+    expect(resolveTabAndSection('intelligence', 'section-local')).toEqual({ tab: 'intelligence', sectionId: 'section-local-ai', isLegacyAlias: true });
+    expect(resolveTabAndSection('voice', 'section-audio')).toEqual({ tab: 'voice', sectionId: 'section-voice-audio', isLegacyAlias: true });
+
+    // 2 cross-category moves
+    expect(resolveTabAndSection('core', 'section-diagnostics-export')).toEqual({ tab: 'system', sectionId: 'section-diagnostics', isLegacyAlias: true });
+    expect(resolveTabAndSection('core', 'section-app-updates')).toEqual({ tab: 'updates', sectionId: 'section-updates-latest', isLegacyAlias: true });
+
+    // Interrupted write: section already migrated to canonical, tab stayed stale
+    expect(resolvePersistedNavState('core', 'section-diagnostics')).toEqual({
+      tab: 'system',
+      sectionId: 'section-diagnostics',
+      needsPersist: true
+    });
+    expect(resolvePersistedNavState('core', 'section-updates-latest')).toEqual({
+      tab: 'updates',
+      sectionId: 'section-updates-latest',
+      needsPersist: true
+    });
+
+    // Missing or corrupted tab with valid/legacy section
+    expect(resolvePersistedNavState('invalid-tab', 'section-tts')).toEqual({
+      tab: 'voice',
+      sectionId: 'section-tts',
+      needsPersist: true
+    });
+    expect(resolvePersistedNavState(null, 'section-router')).toEqual({
+      tab: 'intelligence',
+      sectionId: 'section-routing',
+      needsPersist: true
+    });
+
+    // Unknown section falls back to valid tab first section or core/section-quick
+    expect(resolvePersistedNavState('voice', 'section-does-not-exist')).toEqual({
+      tab: 'voice',
+      sectionId: 'section-stt',
+      needsPersist: true
+    });
+    expect(resolvePersistedNavState('bad-tab', 'section-does-not-exist')).toEqual({
+      tab: 'core',
+      sectionId: 'section-quick',
+      needsPersist: true
+    });
+
+    // Idempotent hydration: canonical matching pair requires no rewrite
+    expect(resolvePersistedNavState('system', 'section-diagnostics')).toEqual({
+      tab: 'system',
+      sectionId: 'section-diagnostics',
+      needsPersist: false
+    });
+  });
+
+  it('keeps expandedCategory independent when toggled and syncs it on programmatic navigation', async () => {
+    const {
+      activeTab,
+      activeSection,
+      expandedCategory,
+      toggleExpandedCategory,
+      navigateToSection
+    } = useSettingsNav();
+
+    await navigateToSection('core', 'section-quick');
+    expect(expandedCategory.value).toBe('core');
+
+    toggleExpandedCategory('system');
+    expect(expandedCategory.value).toBe('system');
+    expect(activeTab.value).toBe('core');
+    expect(activeSection.value).toBe('section-quick');
+
+    toggleExpandedCategory('system');
+    expect(expandedCategory.value).toBeNull();
+
+    await navigateToSection('core', 'section-diagnostics-export');
+    expect(activeTab.value).toBe('system');
+    expect(activeSection.value).toBe('section-diagnostics');
+    expect(expandedCategory.value).toBe('system');
   });
 
   it('should persist and retrieve per-section scroll positions independently', () => {
     const { saveSectionScroll, getSectionScroll } = useSettingsNav();
-    expect(getSectionScroll('section-router')).toBe(0);
-    saveSectionScroll('section-router', 240);
+    expect(getSectionScroll('section-routing')).toBe(0);
+    saveSectionScroll('section-routing', 240);
     saveSectionScroll('section-providers', 512);
-    saveSectionScroll('section-local', -20);
-    expect(getSectionScroll('section-router')).toBe(240);
+    saveSectionScroll('section-local-ai', -20);
+    expect(getSectionScroll('section-routing')).toBe(240);
     expect(getSectionScroll('section-providers')).toBe(512);
-    expect(getSectionScroll('section-local')).toBe(0);
+    expect(getSectionScroll('section-local-ai')).toBe(0);
   });
 
-  it('persists and restores non-split tab scroll positions and last active section across tab switches', async () => {
+  it('remembers last active section across category switches and canonicalizes deep links', async () => {
     const {
       activeTab,
       activeSection,
       selectTab,
       navigateToSection,
-      saveTabScroll,
-      getTabScroll,
       saveTabSection,
       getTabSection,
-      consumeSkipTabScrollRestore
+      saveSectionScroll,
+      getSectionScroll
     } = useSettingsNav();
 
     selectTab('core');
-    saveTabScroll('system', 680);
+    saveSectionScroll('section-storage', 680);
     saveTabSection('system', 'section-storage');
-    saveTabScroll('voice', 190);
+    saveSectionScroll('section-tts', 190);
     saveTabSection('voice', 'section-tts');
 
     selectTab('voice');
     expect(activeTab.value).toBe('voice');
     expect(activeSection.value).toBe('section-tts');
-    expect(getTabScroll('voice')).toBe(190);
-    expect(consumeSkipTabScrollRestore()).toBe(false);
+    expect(getSectionScroll('section-tts')).toBe(190);
 
     selectTab('system');
     expect(activeTab.value).toBe('system');
     expect(activeSection.value).toBe('section-storage');
-    expect(getTabScroll('system')).toBe(680);
+    expect(getSectionScroll('section-storage')).toBe(680);
     expect(getTabSection('system')).toBe('section-storage');
-    expect(consumeSkipTabScrollRestore()).toBe(false);
 
-    // Explicit deep-link navigation (search / CrossLink) skips saved scroll restoration
+    // Deep link with legacy alias resolves canonically
     await navigateToSection('voice', 'section-audio');
     expect(activeTab.value).toBe('voice');
-    expect(activeSection.value).toBe('section-audio');
-    expect(consumeSkipTabScrollRestore()).toBe(true);
-    expect(consumeSkipTabScrollRestore()).toBe(false);
+    expect(activeSection.value).toBe('section-voice-audio');
   });
 
   it('should return UNKNOWN memory compatibility when RAM/VRAM is not detected', () => {
@@ -350,10 +436,10 @@ describe('useSettingsNav Infrastructure & Intelligence Telemetry Tests', () => {
       hasActiveDownload: false
     });
 
-    expect(statuses['section-router'].tone).toBe('warn');
-    expect(statuses['section-router'].label).toContain('НЕ ПРОВЕРЕН');
-    expect(statuses['section-local'].tone).toBe('warn');
-    expect(statuses['section-local'].label).toBe('СЕРВЕР ОНЛАЙН');
+    expect(statuses['section-routing'].tone).toBe('warn');
+    expect(statuses['section-routing'].label).toContain('НЕ ПРОВЕРЕН');
+    expect(statuses['section-local-ai'].tone).toBe('warn');
+    expect(statuses['section-local-ai'].label).toBe('СЕРВЕР ОНЛАЙН');
     expect(statuses['section-providers'].tone).toBe('warn');
     expect(statuses['section-models'].tone).toBe('off');
 
@@ -377,9 +463,9 @@ describe('useSettingsNav Infrastructure & Intelligence Telemetry Tests', () => {
     const hub = useModelHubSession();
     const { aiSectionStatuses } = useSettingsNav();
     expect(aiSectionStatuses.value).not.toBeNull();
-    expect(aiSectionStatuses.value?.['section-router']).toBeDefined();
+    expect(aiSectionStatuses.value?.['section-routing']).toBeDefined();
     expect(aiSectionStatuses.value?.['section-providers']).toBeDefined();
-    expect(aiSectionStatuses.value?.['section-local']).toBeDefined();
+    expect(aiSectionStatuses.value?.['section-local-ai']).toBeDefined();
     expect(aiSectionStatuses.value?.['section-models']).toBeDefined();
 
     // When verifyingIds has an entry and no download is active -> ПРОВЕРКА SHA-256

@@ -1,7 +1,8 @@
 <template>
   <div
+    ref="scrollContainer"
     class="settings-scroll-container flex-1 min-h-0 h-full overflow-y-auto arc-scroll bg-transparent text-[var(--arc-text-primary)] px-3 sm:px-6 md:pl-10 md:pr-8 lg:pl-12 lg:pr-10 pt-5 sm:pt-7 pb-24 select-none"
-    @scroll="(e) => handleViewScroll('updates', e)"
+    @scroll="onScroll"
   >
     <div class="max-w-[1120px] w-full mx-auto flex flex-col gap-7 pb-12">
       <SettingsSectionHeader
@@ -29,15 +30,6 @@
               <span>{{ isEn ? 'QA Tests' : 'Физ-тесты' }}</span>
             </a>
 
-            <button
-              type="button"
-              @click="checkForUpdates"
-              :disabled="isChecking"
-              class="flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] transition cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="isChecking ? 'animate-spin' : ''" />
-              <span>{{ isChecking ? (isEn ? 'Checking...' : 'Проверка...') : (isEn ? 'Check Updates' : 'Проверить обновления') }}</span>
-            </button>
 
             <button
               type="button"
@@ -56,8 +48,8 @@
         </template>
       </SettingsSectionHeader>
 
-      <!-- Group 01: Current Build Status -->
-      <section id="section-updates-latest" class="scroll-mt-14">
+      <!-- Page 1: Current Build Status -->
+      <section v-if="currentSectionId === 'section-updates-latest'" id="section-updates-latest" class="scroll-mt-14 flex flex-col gap-6">
         <SettingsGroup
           indexLabel="01"
           :title="isEn ? 'Active Core Build Telemetry' : 'Паспорт активной сборки ядра'"
@@ -79,11 +71,13 @@
               <span>TTS: Silero v5.6</span>
             </div>
           </div>
+
+          <AppUpdatesSection embedded />
         </SettingsGroup>
       </section>
 
-      <!-- Group 02: Filter & Timeline -->
-      <section id="section-updates-timeline" class="scroll-mt-14">
+      <!-- Page 2: Filter & Timeline -->
+      <section v-else-if="currentSectionId === 'section-updates-timeline'" id="section-updates-timeline" class="scroll-mt-14">
         <SettingsGroup
           indexLabel="02"
           :title="isEn ? 'Release Architecture Log' : 'Хронология релизов и изменений'"
@@ -228,12 +222,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { useSettingsStore } from '../stores/settings.store';
-import { useSettingsNav } from '../composables/useSettingsNav';
+import { useSettingsNav, resolveTabAndSection } from '../composables/useSettingsNav';
 import SettingsSectionHeader from './SettingsSectionHeader.vue';
 import SettingsGroup from './primitives/SettingsGroup.vue';
 import SettingsSummaryStrip from './primitives/SettingsSummaryStrip.vue';
+import AppUpdatesSection from './sections/general/AppUpdatesSection.vue';
 import { ARC_RELEASES, CURRENT_ARC_VERSION, CURRENT_ARC_BUILD } from '../config/releases.registry';
 import {
   UPDATE_FILTER_OPTIONS,
@@ -243,11 +238,42 @@ import {
   type UpdatesFilterId,
   type UpdateCheckState
 } from '../logic/updates-status';
-import { RefreshCw, Copy, Check, Search, X, ChevronDown, ClipboardList, Sparkles } from 'lucide-vue-next';
+import { Copy, Check, Search, X, ChevronDown, ClipboardList, Sparkles } from 'lucide-vue-next';
+
+const VALID_SECTIONS = ['section-updates-latest', 'section-updates-timeline'] as const;
 
 const store = useSettingsStore();
-const { handleViewScroll } = useSettingsNav();
+const scrollContainer = ref<HTMLElement | null>(null);
+const { activeSection, saveSectionScroll, getSectionScroll } = useSettingsNav();
 const isEn = computed(() => store.language === 'EN');
+
+const currentSectionId = computed(() => {
+  const resolved = resolveTabAndSection('updates', activeSection.value);
+  if (resolved.tab === 'updates' && (VALID_SECTIONS as readonly string[]).includes(resolved.sectionId)) {
+    return resolved.sectionId;
+  }
+  return 'section-updates-latest';
+});
+
+function onScroll(e: Event) {
+  const el = e.currentTarget as HTMLElement | null;
+  if (!el) return;
+  saveSectionScroll(currentSectionId.value, el.scrollTop);
+}
+
+watch(currentSectionId, async (newSec) => {
+  await nextTick();
+  if (!scrollContainer.value) return;
+  if (!store.pendingHighlightId && !store.pendingHighlightQuery) {
+    scrollContainer.value.scrollTop = getSectionScroll(newSec);
+  }
+});
+
+onMounted(() => {
+  if (scrollContainer.value && !store.pendingHighlightId && !store.pendingHighlightQuery) {
+    scrollContainer.value.scrollTop = getSectionScroll(currentSectionId.value);
+  }
+});
 
 const activeFilter = ref<UpdatesFilterId>('all');
 const filterQuery = ref('');

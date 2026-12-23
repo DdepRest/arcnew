@@ -35,7 +35,7 @@ export const SETTINGS_MENU: SettingsCategoryDef[] = [
     icon: SlidersHorizontal,
     sections: [
       {
-        id: 'section-general',
+        id: 'section-quick',
         labelRu: 'Быстрые настройки',
         labelEn: 'Quick Settings',
         keywords: ['general', 'quick', 'core', 'language', 'volume', 'auto', 'start', 'быстрые', 'параметры', 'настройки', 'язык', 'громкость', 'автозапуск', 'тема', 'эко']
@@ -59,7 +59,7 @@ export const SETTINGS_MENU: SettingsCategoryDef[] = [
         keywords: ['navigation', 'tabs', 'widgets', 'panels', 'dock', 'float', 'hud', 'навигация', 'вкладки', 'виджеты', 'панели', 'док', 'плавающие', 'сброс', 'пресеты']
       },
       {
-        id: 'section-shortcuts',
+        id: 'section-hotkeys',
         labelRu: 'Горячие клавиши',
         labelEn: 'Shortcuts',
         keywords: ['shortcuts', 'hotkeys', 'keys', 'клавиши', 'горячие', 'шорткаты', 'space', 'ctrl', 'esc']
@@ -79,7 +79,7 @@ export const SETTINGS_MENU: SettingsCategoryDef[] = [
     icon: BrainCircuit,
     sections: [
       {
-        id: 'section-router',
+        id: 'section-routing',
         labelRu: 'Маршрутизация моделей',
         labelEn: 'Model Routing',
         keywords: ['router', 'routing', 'semantic', 'rules', 'smart', 'exclusive', 'маршрутизация', 'умный', 'маршрут', 'эксклюзивный']
@@ -91,7 +91,7 @@ export const SETTINGS_MENU: SettingsCategoryDef[] = [
         keywords: ['providers', 'cloud', 'api', 'key', 'openai', 'gemini', 'anthropic', 'deepseek', 'провайдеры', 'облако', 'ключ']
       },
       {
-        id: 'section-local',
+        id: 'section-local-ai',
         labelRu: 'Локальный ИИ',
         labelEn: 'Local AI',
         keywords: ['local', 'model', 'ollama', 'gguf', 'offline', 'локальный', 'модель', 'ии', 'офлайн', 'чеклист']
@@ -123,7 +123,7 @@ export const SETTINGS_MENU: SettingsCategoryDef[] = [
         keywords: ['tts', 'speech', 'synthesis', 'voice', 'silero', 'edge', 'sapi', 'синтез', 'голос', 'диктор', 'кэш']
       },
       {
-        id: 'section-audio',
+        id: 'section-voice-audio',
         labelRu: 'Микрофон и активация',
         labelEn: 'Microphone & Activation',
         keywords: ['voice', 'audio', 'microphone', 'vad', 'sensitivity', 'wake', 'word', 'арк', 'стоп', 'голос', 'аудио', 'микрофон', 'чувствительность', 'активация']

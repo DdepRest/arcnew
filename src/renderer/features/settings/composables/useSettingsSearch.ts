@@ -1,6 +1,16 @@
 import { ref } from 'vue';
 import settingsRegistry from '../../../../../docs/ui-inventory/settings-registry.json';
-import type { SettingsTab } from './useSettingsNav';
+import type { SettingsTab } from '../config/settings-menu.registry';
+import { resolveTabAndSection } from './settings-nav.helper';
+
+export const SEARCH_ID_ALIASES: Record<string, string> = {
+  'general.diagnostics.export': 'system.diag.export_json',
+  'general.app.updates': 'updates.app.check'
+};
+
+export function resolveSearchIdAlias(id: string): string {
+  return SEARCH_ID_ALIASES[id] ?? id;
+}
 
 export interface RegistrySettingItem {
   id: string;
@@ -45,7 +55,7 @@ export function getSectionMapping(docSec?: string, itemPath?: string): {
   const path = itemPath || '';
 
   if (sec.includes('1.1 Секция quick') || path.startsWith('settings/general/quick')) {
-    return { tab: 'core', sectionId: 'section-general', catRu: 'Общие', catEn: 'General', secRu: 'Быстрые настройки', secEn: 'Quick Settings' };
+    return { tab: 'core', sectionId: 'section-quick', catRu: 'Общие', catEn: 'General', secRu: 'Быстрые настройки', secEn: 'Quick Settings' };
   }
   if (sec.includes('1.2 Секция appearance') || path.startsWith('settings/general/appearance')) {
     return { tab: 'core', sectionId: 'section-appearance', catRu: 'Общие', catEn: 'General', secRu: 'Внешний вид', secEn: 'Appearance' };
@@ -57,19 +67,19 @@ export function getSectionMapping(docSec?: string, itemPath?: string): {
     return { tab: 'core', sectionId: 'section-navigation', catRu: 'Общие', catEn: 'General', secRu: 'Навигация', secEn: 'Navigation' };
   }
   if (sec.includes('1.4 Секция shortcuts') || path.startsWith('settings/general/shortcuts')) {
-    return { tab: 'core', sectionId: 'section-shortcuts', catRu: 'Общие', catEn: 'General', secRu: 'Горячие клавиши', secEn: 'Shortcuts' };
+    return { tab: 'core', sectionId: 'section-hotkeys', catRu: 'Общие', catEn: 'General', secRu: 'Горячие клавиши', secEn: 'Shortcuts' };
   }
   if (sec.includes('1.6 Секция integrations') || path.startsWith('settings/general/integrations')) {
     return { tab: 'core', sectionId: 'section-integrations', catRu: 'Общие', catEn: 'General', secRu: 'Интеграции', secEn: 'Integrations' };
   }
   if (sec.includes('2.1 Секция routing') || path.startsWith('settings/intelligence/routing')) {
-    return { tab: 'intelligence', sectionId: 'section-router', catRu: 'Интеллект', catEn: 'Intelligence', secRu: 'Маршрутизация моделей', secEn: 'Model Routing' };
+    return { tab: 'intelligence', sectionId: 'section-routing', catRu: 'Интеллект', catEn: 'Intelligence', secRu: 'Маршрутизация моделей', secEn: 'Model Routing' };
   }
   if (sec.includes('2.2 Секция providers') || path.startsWith('settings/intelligence/providers')) {
     return { tab: 'intelligence', sectionId: 'section-providers', catRu: 'Интеллект', catEn: 'Intelligence', secRu: 'Облачные провайдеры', secEn: 'Cloud Providers' };
   }
   if (sec.includes('2.3 Секция localAI') || path.startsWith('settings/intelligence/localAI')) {
-    return { tab: 'intelligence', sectionId: 'section-local', catRu: 'Интеллект', catEn: 'Intelligence', secRu: 'Локальный ИИ', secEn: 'Local AI' };
+    return { tab: 'intelligence', sectionId: 'section-local-ai', catRu: 'Интеллект', catEn: 'Intelligence', secRu: 'Локальный ИИ', secEn: 'Local AI' };
   }
   if (sec.includes('2.4 Секция models') || path.startsWith('settings/intelligence/models')) {
     return { tab: 'intelligence', sectionId: 'section-models', catRu: 'Интеллект', catEn: 'Intelligence', secRu: 'Модели и загрузки', secEn: 'Models & Downloads' };
@@ -81,7 +91,7 @@ export function getSectionMapping(docSec?: string, itemPath?: string): {
     return { tab: 'voice', sectionId: 'section-tts', catRu: 'Голос', catEn: 'Voice', secRu: 'Синтез речи', secEn: 'Speech Synthesis' };
   }
   if (sec.includes('3.3 Секция hotwords') || path.startsWith('settings/voice/audio')) {
-    return { tab: 'voice', sectionId: 'section-audio', catRu: 'Голос', catEn: 'Voice', secRu: 'Микрофон и активация', secEn: 'Microphone & Activation' };
+    return { tab: 'voice', sectionId: 'section-voice-audio', catRu: 'Голос', catEn: 'Voice', secRu: 'Микрофон и активация', secEn: 'Microphone & Activation' };
   }
   if (sec.includes('4.1 Секция system') || path.startsWith('settings/system/perf')) {
     return { tab: 'system', sectionId: 'section-performance', catRu: 'Система', catEn: 'System', secRu: 'Производительность', secEn: 'Performance' };
@@ -104,11 +114,11 @@ export function getSectionIdFromDocSection(docSec?: string): string | null {
 
 // Explicit fallback entries synchronized 1:1 with real DOM IDs (synonyms only in searchData)
 const quickEntries: DetailedSearchResult[] = [
-  { id: 'quick.autospeak', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-general', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Авто-озвучка ответов', description: 'Автоматически озвучивать входящие текстовые сообщения ИИ в диалоге', searchData: 'auto speak voice tts озвучивание диалог speech' },
+  { id: 'quick.autospeak', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-quick', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Авто-озвучка ответов', description: 'Автоматически озвучивать входящие текстовые сообщения ИИ в диалоге', searchData: 'auto speak voice tts озвучивание диалог speech' },
   { id: 'tts.volume', categoryTab: 'voice', categoryLabelRu: 'Голос', categoryLabelEn: 'Voice', sectionId: 'section-tts', sectionLabelRu: 'Синтез речи', sectionLabelEn: 'Speech Synthesis', settingLabel: 'Громкость синтеза речи', description: 'Уровень громкости озвучивания ответов диктором Silero TTS', searchData: 'volume voice tts sound звук speech' },
-  { id: 'quick.autostart', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-general', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Автозапуск A.R.C.', description: 'Запускать среду A.R.C. при входе в систему Windows (HKCU\\Run)', searchData: 'autostart startup windows boot' },
-  { id: 'quick.ecomode', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-general', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Эко-режим', description: 'Снижение частоты кадров реактора до 30 FPS для экономии ресурсов GPU', searchData: 'eco energy saving battery' },
-  { id: 'quick.background', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-general', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Работа в фоне', description: 'Поддержание голосового канала и горячих клавиш при сворачивании в системный трей', searchData: 'background tray фоновый' },
+  { id: 'quick.autostart', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-quick', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Автозапуск A.R.C.', description: 'Запускать среду A.R.C. при входе в систему Windows (HKCU\\Run)', searchData: 'autostart startup windows boot' },
+  { id: 'quick.ecomode', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-quick', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Эко-режим', description: 'Снижение частоты кадров реактора до 30 FPS для экономии ресурсов GPU', searchData: 'eco energy saving battery' },
+  { id: 'quick.background', categoryTab: 'core', categoryLabelRu: 'Общие', categoryLabelEn: 'General', sectionId: 'section-quick', sectionLabelRu: 'Быстрые настройки', sectionLabelEn: 'Quick Settings', settingLabel: 'Работа в фоне', description: 'Поддержание голосового канала и горячих клавиш при сворачивании в системный трей', searchData: 'background tray фоновый' },
   { id: 'system.gfx.preset', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-graphics', sectionLabelRu: 'Графика и 3D-Ядро', sectionLabelEn: 'Graphics & 3D Core', settingLabel: 'Профиль графического движка (Eco / Balanced / Cinematic)', description: 'Три постоянных профиля качества (Eco, Balanced, Cinematic) и временный демонстрационный режим Showcase', searchData: 'пресеты шаблон качества графики eco balanced cinematic showcase экономичный сбалансированный кинематографичный демонстрация preset' },
   { id: 'system.gfx.msaa', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-graphics', sectionLabelRu: 'Графика и 3D-Ядро', sectionLabelEn: 'Graphics & 3D Core', settingLabel: 'Аппаратное сглаживание (WebGL2 MSAA)', description: 'Мультисэмплинг геометрических граней колец и центрального треугольника (Выкл, 2x, 4x)', searchData: 'msaa сглаживание антиалиасинг мультисэмплинг 2x 4x грани лесенки' },
   { id: 'system.gfx.fxaa', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-graphics', sectionLabelRu: 'Графика и 3D-Ядро', sectionLabelEn: 'Graphics & 3D Core', settingLabel: 'Экранное пост-сглаживание (FXAA ShaderPass)', description: 'Проход сглаживания высококонтрастных контуров и бликов после OutputPass', searchData: 'fxaa пост сглаживание шейдер блики контуры' },
@@ -119,7 +129,9 @@ const quickEntries: DetailedSearchResult[] = [
   { id: 'system.storage.trash', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-storage', sectionLabelRu: 'Данные и хранилище', sectionLabelEn: 'Data & Storage', settingLabel: 'Автоматическая очистка корзины диалогов', description: 'Срок хранения удалённых в корзину диалогов (7, 30, 90 дней или вручную)', searchData: 'корзина диалогов автоочистка срок хранения удаление trash retention' },
   { id: 'system.storage.reset.ui', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-storage', sectionLabelRu: 'Данные и хранилище', sectionLabelEn: 'Data & Storage', settingLabel: 'Сброс параметров интерфейса и кэшей', description: 'Сброс настроек UI и кэшей LLM/TTS без удаления БД, Secret Vault, логов и моделей', searchData: 'сброс параметров настроек интерфейса кэш ui reset defaults' },
   { id: 'system.storage.reset.data', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-storage', sectionLabelRu: 'Данные и хранилище', sectionLabelEn: 'Data & Storage', settingLabel: 'Сброс данных и конфигурации приложения (Вариант A)', description: 'Удаление БД, конфигов, макросов и кэша с перезапуском; Secret Vault, логи и бэкапы сохраняются', searchData: 'сброс данных системы база конфиги перезапуск vault логи reset system data' },
-  { id: 'tts.allow_cloud_fallback', categoryTab: 'voice', categoryLabelRu: 'Голос', categoryLabelEn: 'Voice', sectionId: 'section-tts', sectionLabelRu: 'Синтез речи', sectionLabelEn: 'Speech Synthesis', settingLabel: 'Облачный резерв синтеза речи (Edge TTS)', description: 'Явное согласие на отправку текста речи во внешний сервис Microsoft Edge TTS при недоступности Silero', searchData: 'edge tts cloud fallback облачный резерв согласие приватность офлайн' }
+  { id: 'tts.allow_cloud_fallback', categoryTab: 'voice', categoryLabelRu: 'Голос', categoryLabelEn: 'Voice', sectionId: 'section-tts', sectionLabelRu: 'Синтез речи', sectionLabelEn: 'Speech Synthesis', settingLabel: 'Облачный резерв синтеза речи (Edge TTS)', description: 'Явное согласие на отправку текста речи во внешний сервис Microsoft Edge TTS при недоступности Silero', searchData: 'edge tts cloud fallback облачный резерв согласие приватность офлайн' },
+  { id: 'system.diag.export_json', categoryTab: 'system', categoryLabelRu: 'Система', categoryLabelEn: 'System', sectionId: 'section-diagnostics', sectionLabelRu: 'Диагностика', sectionLabelEn: 'Diagnostics', settingLabel: 'Экспорт диагностического пакета', description: 'Сохранение диагностического отчёта (JSON/ZIP) со статусом подсистем и логами', searchData: 'экспорт диагностики json zip отчет логи general.diagnostics.export diagnostics export' },
+  { id: 'updates.app.check', categoryTab: 'updates', categoryLabelRu: 'Обновления', categoryLabelEn: 'Updates', sectionId: 'section-updates-latest', sectionLabelRu: 'Текущая сборка', sectionLabelEn: 'Current Build', settingLabel: 'Проверить обновления', description: 'Проверка наличия новой сборки A.R.C. и просмотр журнала изменений', searchData: 'проверить обновления версия сборка релиз general.app.updates updates check' }
 ];
 
 export const isIndexReady = ref(false);
@@ -134,18 +146,21 @@ function compileIndex() {
   for (const item of items) {
     const mapping = getSectionMapping(item.docSection, item.path);
     if (mapping) {
-      if (!index.some(r => r.id === item.id || (r.sectionId === mapping.sectionId && r.settingLabel === item.label))) {
+      const canonical = resolveTabAndSection(mapping.tab, mapping.sectionId);
+      const canonicalId = resolveSearchIdAlias(item.id);
+      if (!index.some(r => r.id === canonicalId || (r.sectionId === canonical.sectionId && r.settingLabel === item.label))) {
+        const aliasTerms = canonicalId !== item.id ? ` ${item.id}` : '';
         index.push({
-          id: item.id,
-          categoryTab: mapping.tab,
+          id: canonicalId,
+          categoryTab: canonical.tab,
           categoryLabelRu: mapping.catRu,
           categoryLabelEn: mapping.catEn,
-          sectionId: mapping.sectionId,
+          sectionId: canonical.sectionId,
           sectionLabelRu: mapping.secRu,
           sectionLabelEn: mapping.secEn,
           settingLabel: item.label,
           description: item.description,
-          searchData: (item.synonyms || []).join(' ').toLowerCase(),
+          searchData: `${(item.synonyms || []).join(' ')}${aliasTerms}`.toLowerCase(),
           storeKey: item.storeKey,
           synonyms: item.synonyms
         });
@@ -154,8 +169,18 @@ function compileIndex() {
   }
 
   for (const qItem of quickEntries) {
-    if (!index.some(r => r.id === qItem.id)) {
-      index.push(qItem);
+    const canonical = resolveTabAndSection(qItem.categoryTab, qItem.sectionId);
+    const existing = index.find(r => r.id === qItem.id);
+    if (!existing) {
+      index.push({
+        ...qItem,
+        categoryTab: canonical.tab,
+        sectionId: canonical.sectionId
+      });
+    } else if (qItem.searchData) {
+      // Merge extra alias keywords so legacy IDs like general.diagnostics.export always match
+      const merged = `${existing.searchData} ${qItem.searchData}`.trim();
+      existing.searchData = Array.from(new Set(merged.split(/\s+/))).join(' ');
     }
   }
 

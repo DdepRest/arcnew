@@ -6,13 +6,13 @@
   >
     <div class="max-w-[1120px] w-full mx-auto flex flex-col gap-8">
       <!-- Page 1: Model Routing & Orchestration -->
-      <RoutingSection v-if="currentSectionId === 'section-router'" />
+      <RoutingSection v-if="currentSectionId === 'section-routing'" />
 
       <!-- Page 2: Cloud Providers & Gateways -->
       <ProvidersSection v-else-if="currentSectionId === 'section-providers'" />
 
       <!-- Page 3: Local AI Runtimes -->
-      <LocalAISection v-else-if="currentSectionId === 'section-local'" />
+      <LocalAISection v-else-if="currentSectionId === 'section-local-ai'" />
 
       <!-- Page 4: Models & Downloads Hub -->
       <ModelManagerSection v-else-if="currentSectionId === 'section-models'" />
@@ -22,7 +22,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
-import { useSettingsNav } from '../composables/useSettingsNav';
+import { useSettingsNav, resolveTabAndSection } from '../composables/useSettingsNav';
 import { useSettingsStore } from '../stores/settings.store';
 
 import RoutingSection from './sections/RoutingSection.vue';
@@ -30,17 +30,18 @@ import ProvidersSection from './sections/ProvidersSection.vue';
 import LocalAISection from './sections/LocalAISection.vue';
 import ModelManagerSection from './sections/ModelManagerSection.vue';
 
-const VALID_SECTIONS = ['section-router', 'section-providers', 'section-local', 'section-models'] as const;
+const VALID_SECTIONS = ['section-routing', 'section-providers', 'section-local-ai', 'section-models'] as const;
 
 const scrollContainer = ref<HTMLElement | null>(null);
 const settingsStore = useSettingsStore();
 const { activeSection, saveSectionScroll, getSectionScroll } = useSettingsNav();
 
 const currentSectionId = computed(() => {
-  if (activeSection.value && (VALID_SECTIONS as readonly string[]).includes(activeSection.value)) {
-    return activeSection.value;
+  const resolved = resolveTabAndSection('intelligence', activeSection.value);
+  if (resolved.tab === 'intelligence' && (VALID_SECTIONS as readonly string[]).includes(resolved.sectionId)) {
+    return resolved.sectionId;
   }
-  return 'section-router';
+  return 'section-routing';
 });
 
 function onScroll(e: Event) {
@@ -58,10 +59,13 @@ watch(currentSectionId, async (newSec) => {
 });
 
 onMounted(() => {
-  if (!activeSection.value || !(VALID_SECTIONS as readonly string[]).includes(activeSection.value)) {
-    activeSection.value = 'section-router';
+  const resolved = resolveTabAndSection('intelligence', activeSection.value);
+  if (resolved.tab !== 'intelligence' || !(VALID_SECTIONS as readonly string[]).includes(resolved.sectionId)) {
+    activeSection.value = 'section-routing';
+  } else if (resolved.isLegacyAlias) {
+    activeSection.value = resolved.sectionId;
   }
-  if (scrollContainer.value && !settingsStore.pendingHighlightId) {
+  if (scrollContainer.value && !settingsStore.pendingHighlightId && !settingsStore.pendingHighlightQuery) {
     scrollContainer.value.scrollTop = getSectionScroll(currentSectionId.value);
   }
 });

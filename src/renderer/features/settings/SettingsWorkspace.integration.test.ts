@@ -8,7 +8,8 @@ import { renderToString } from 'vue/server-renderer';
 import { parse as parseSfc, compileTemplate } from '@vue/compiler-sfc';
 import * as ts from 'typescript';
 import { createPinia, setActivePinia } from 'pinia';
-import { useSettingsNav, type SettingsTab } from './composables/useSettingsNav';
+import { useSettingsNav, resolveTabAndSection, type SettingsTab } from './composables/useSettingsNav';
+import { searchSettingsInRegistry } from './composables/useSettingsSearch';
 import {
   useModelHubSession,
   resetModelHubSessionForTests,
@@ -94,7 +95,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     const nav = useSettingsNav();
     nav.clearSearch();
     nav.activeTab.value = 'intelligence';
-    nav.activeSection.value = 'section-router';
+    nav.activeSection.value = 'section-routing';
     nav.sectionScrollPositions.value = {};
   });
 
@@ -201,7 +202,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       components: {
         RoutingSection: defineComponent({
           setup() {
-            return () => h('section', { id: 'section-router' }, 'Routing Workspace');
+            return () => h('section', { id: 'section-routing' }, 'Routing Workspace');
           }
         }),
         ProvidersSection: defineComponent({
@@ -211,24 +212,25 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
         }),
         LocalAISection: defineComponent({
           setup() {
-            return () => h('section', { id: 'section-local' }, 'Local AI Workspace');
+            return () => h('section', { id: 'section-local-ai' }, 'Local AI Workspace');
           }
         }),
         ModelManagerSection: ModelManagerHarness
       },
       setup() {
         const VALID_SECTIONS = [
-          'section-router',
+          'section-routing',
           'section-providers',
-          'section-local',
+          'section-local-ai',
           'section-models'
         ] as const;
-        const currentSectionId = computed(() =>
-          nav.activeSection.value &&
-          (VALID_SECTIONS as readonly string[]).includes(nav.activeSection.value)
-            ? nav.activeSection.value
-            : 'section-router'
-        );
+        const currentSectionId = computed(() => {
+          const resolved = resolveTabAndSection('intelligence', nav.activeSection.value);
+          return resolved.tab === 'intelligence' &&
+            (VALID_SECTIONS as readonly string[]).includes(resolved.sectionId)
+            ? resolved.sectionId
+            : 'section-routing';
+        });
         return {
           scrollContainer: ref(null),
           currentSectionId,
@@ -244,22 +246,22 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       return await renderToString(app);
     };
 
-    nav.activeSection.value = 'section-router';
+    nav.activeSection.value = 'section-routing';
     const routerHtml = await renderAiWorkspace();
-    expect(routerHtml).toContain('id="section-router"');
+    expect(routerHtml).toContain('id="section-routing"');
     expect(routerHtml).not.toContain('id="section-providers"');
-    expect(routerHtml).not.toContain('id="section-local"');
+    expect(routerHtml).not.toContain('id="section-local-ai"');
     expect(routerHtml).not.toContain('id="section-models"');
 
     nav.activeSection.value = 'section-providers';
     const providersHtml = await renderAiWorkspace();
     expect(providersHtml).toContain('id="section-providers"');
-    expect(providersHtml).not.toContain('id="section-router"');
-    expect(providersHtml).not.toContain('id="section-local"');
+    expect(providersHtml).not.toContain('id="section-routing"');
+    expect(providersHtml).not.toContain('id="section-local-ai"');
 
-    nav.activeSection.value = 'section-local';
+    nav.activeSection.value = 'section-local-ai';
     const localHtml = await renderAiWorkspace();
-    expect(localHtml).toContain('id="section-local"');
+    expect(localHtml).toContain('id="section-local-ai"');
     expect(localHtml).not.toContain('id="section-providers"');
     expect(localHtml).not.toContain('id="section-models"');
 
@@ -268,13 +270,13 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     expect(modelsHtml).toContain('id="section-models"');
     expect(modelsHtml).toContain('Установлено ОЗУ');
     expect(modelsHtml).toContain('Поиск модели или вендора...');
-    expect(modelsHtml).not.toContain('id="section-router"');
+    expect(modelsHtml).not.toContain('id="section-routing"');
   });
 
   it('persists and restores scrollTop independently per Intelligence subsection page', async () => {
     const nav = useSettingsNav();
     nav.activeTab.value = 'intelligence';
-    nav.activeSection.value = 'section-router';
+    nav.activeSection.value = 'section-routing';
 
     const mockContainer: any = {
       scrollTop: 345,
@@ -287,7 +289,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     };
 
     const mockSectionEl: any = {
-      id: 'section-router',
+      id: 'section-routing',
       closest: (sel: string) => (sel === '.settings-scroll-container' ? mockContainer : null),
       querySelector: () => null,
       querySelectorAll: () => [],
@@ -304,9 +306,9 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       querySelectorAll: () => []
     });
 
-    // User scrolls on section-router to 345px
+    // User scrolls on section-routing to 345px
     nav.handleViewScroll('intelligence', { currentTarget: mockContainer } as unknown as Event);
-    expect(nav.getSectionScroll('section-router')).toBe(345);
+    expect(nav.getSectionScroll('section-routing')).toBe(345);
 
     // Navigate to section-providers (starts at 0px) and scroll to 610px
     await nav.navigateToSection('intelligence', 'section-providers');
@@ -315,8 +317,8 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     nav.handleViewScroll('intelligence', { currentTarget: mockContainer } as unknown as Event);
     expect(nav.getSectionScroll('section-providers')).toBe(610);
 
-    // Navigate back to section-router -> scrollTop is restored to 345px
-    await nav.navigateToSection('intelligence', 'section-router');
+    // Navigate back to section-routing -> scrollTop is restored to 345px
+    await nav.navigateToSection('intelligence', 'section-routing');
     expect(mockContainer.scrollTop).toBe(345);
   });
 
@@ -363,7 +365,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       vi.advanceTimersByTime(60);
 
       expect(nav.activeTab.value).toBe('intelligence');
-      expect(nav.activeSection.value).toBe('section-router');
+      expect(nav.activeSection.value).toBe('section-routing');
       expect(highlightedRow.classList.add).toHaveBeenCalledWith('search-highlight');
 
       // Highlight cleans up after 2000ms
@@ -507,8 +509,8 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     const ggufQuantId = 'qwen1.5-0.5b-chat-q4_k_m.gguf';
     const downloadPromise = hub.downloadQuant('llm-gguf', ggufQuantId);
 
-    // User switches away from section-models to section-router and section-providers (unmounting ModelManagerSection & LocalAISection)
-    nav.activeSection.value = 'section-router';
+    // User switches away from section-models to section-routing and section-providers (unmounting ModelManagerSection & LocalAISection)
+    nav.activeSection.value = 'section-routing';
     await nextTick();
     nav.activeSection.value = 'section-providers';
     await nextTick();
@@ -555,7 +557,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     expect(hub.downloadActionError.value).toBe('Сетевой сбой при скачивании весов');
   });
 
-  it('maintains valid ARIA tablist/tab/tabpanel attributes across desktop, active search, and mobile content modes via real SettingsPanel.vue & SettingsMenu.vue templates (P1.7)', async () => {
+  it('maintains valid disclosure ARIA navigation and region landmarks across desktop, active search, and mobile modes via real SettingsPanel.vue & SettingsMenu.vue templates', async () => {
     const nav = useSettingsNav();
     const store = useSettingsStore();
     const { isCompactMode, toggleCompactMode } = useSettingsVisibility();
@@ -564,6 +566,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     const settingsPanelRender = compileSfcTemplate('./components/SettingsPanel.vue');
 
     const SettingsMenuHarness = defineComponent({
+      props: { isMobile: { type: Boolean, default: false } },
       components: {
         Sliders: StubIcon,
         Search: StubIcon,
@@ -583,14 +586,15 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
           SETTINGS_MENU: nav.SETTINGS_MENU.map((c) => ({ ...c, icon: StubIcon })),
           activeTab: nav.activeTab,
           activeSection: nav.activeSection,
+          expandedCategory: nav.expandedCategory,
           aiSectionStatuses: nav.aiSectionStatuses,
           categoryLabel: nav.categoryLabel,
           sectionLabel: nav.sectionLabel,
           clearSearch: nav.clearSearch,
           handleSearchEnter: () => {},
           selectSearchResult: () => {},
-          handleCategoryClick: (id: SettingsTab) => nav.selectTab(id),
-          onTabKeydown: () => {},
+          handleCategoryClick: (id: SettingsTab) => nav.toggleExpandedCategory(id),
+          onCategoryKeydown: () => {},
           handleSectionClick: (tab: SettingsTab, secId: string) => nav.navigateToSection(tab, secId),
           isSectionActive: (tab: SettingsTab, secId: string) =>
             nav.activeTab.value === tab && nav.activeSection.value === secId,
@@ -617,18 +621,12 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
         setup() {
           const isMobile = ref(isMobileVal);
           const mobileView = ref<'menu' | 'content'>(initialMobileView);
-          const isTablistRendered = computed(
-            () => (!isMobile.value || mobileView.value === 'menu') && !nav.searchQuery.value.trim()
-          );
           const currentActiveCategoryLabel = computed(() => {
             const cat = nav.SETTINGS_MENU.find((c) => c.id === nav.activeTab.value);
             if (!cat) return store.language === 'EN' ? 'Settings' : 'Настройки';
             return store.language === 'EN' ? cat.labelEn : cat.labelRu;
           });
           const currentActiveSectionLabel = computed(() => 'Маршрутизация моделей');
-          watch(nav.activeSection, () => {
-            if (isMobile.value) mobileView.value = 'content';
-          });
           return {
             store,
             activeTab: nav.activeTab,
@@ -637,7 +635,6 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
             isCompactMode,
             isMobile,
             mobileView,
-            isTablistRendered,
             currentActiveCategoryLabel,
             currentActiveSectionLabel,
             activeConflicts: computed(() => []),
@@ -651,42 +648,132 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     };
 
     nav.activeTab.value = 'intelligence';
-    nav.activeSection.value = 'section-router';
+    nav.activeSection.value = 'section-routing';
+    nav.setExpandedCategory('intelligence');
     nav.searchQuery.value = '';
 
-    // 1. Desktop mode with no search query -> tablist is rendered, tabpanel uses aria-labelledby="tab-intelligence"
+    // 1. Desktop disclosure pattern: no tablist/tab/tabpanel/roving tabindex, always-present submenus, region landmark
     const desktopApp = createSSRApp(createPanelHarness(false, 'menu'));
     desktopApp.use(pinia);
     const desktopHtml = await renderToString(desktopApp);
 
-    expect(desktopHtml).toContain('role="tablist"');
-    expect(desktopHtml).toContain('id="tab-intelligence"');
-    expect(desktopHtml).toContain('aria-selected="true"');
-    expect(desktopHtml).toContain('aria-controls="panel-intelligence"');
-    expect(desktopHtml).toContain('role="tabpanel"');
-    expect(desktopHtml).toContain('aria-labelledby="tab-intelligence"');
+    expect(desktopHtml).not.toContain('role="tablist"');
+    expect(desktopHtml).not.toContain('role="tab"');
+    expect(desktopHtml).not.toContain('aria-selected=');
+    expect(desktopHtml).not.toContain('tabindex="-1"');
+    expect(desktopHtml).not.toContain('role="tabpanel"');
+    expect(desktopHtml).not.toContain('aria-labelledby=');
+    expect(desktopHtml).toContain('aria-label="Настройки"');
+    expect(desktopHtml).toContain('aria-expanded="true"');
+    expect(desktopHtml).toContain('aria-controls="submenu-intelligence"');
+    expect(desktopHtml).toContain('aria-current="page"');
+    expect(desktopHtml).toContain('role="region"');
+    expect(desktopHtml).toContain('aria-label="Интеллект"');
 
-    // 2. Active search mode -> tablist is hidden by search results, so tabpanel must use aria-label instead of dangling aria-labelledby
+    // Every category's aria-controls submenu container exists in DOM via v-show (never dangling)
+    for (const cat of nav.SETTINGS_MENU) {
+      expect(desktopHtml).toContain(`id="submenu-${cat.id}"`);
+    }
+
+    // 2. Active search mode keeps region landmark with aria-label
     nav.searchQuery.value = 'маршрутизация';
     const searchApp = createSSRApp(createPanelHarness(false, 'menu'));
     searchApp.use(pinia);
     const searchHtml = await renderToString(searchApp);
 
     expect(searchHtml).not.toContain('role="tablist"');
-    expect(searchHtml).toContain('role="tabpanel"');
-    expect(searchHtml).not.toContain('aria-labelledby="tab-intelligence"');
+    expect(searchHtml).toContain('role="region"');
     expect(searchHtml).toContain('aria-label="Интеллект"');
 
-    // 3. Mobile content mode (isMobile = true, mobileView = 'content') -> SettingsMenu is unmounted, no dangling aria-labelledby
+    // 3. Mobile content mode preserves region landmark with aria-label
     nav.searchQuery.value = '';
     const mobileContentApp = createSSRApp(createPanelHarness(true, 'content'));
     mobileContentApp.use(pinia);
     const mobileHtml = await renderToString(mobileContentApp);
 
     expect(mobileHtml).not.toContain('role="tablist"');
-    expect(mobileHtml).toContain('role="tabpanel"');
-    expect(mobileHtml).not.toContain('aria-labelledby="tab-intelligence"');
+    expect(mobileHtml).toContain('role="region"');
     expect(mobileHtml).toContain('aria-label="Интеллект"');
+
+    // 4. Mobile 2-tap contract: toggling a category does not change activeTab or activeSection
+    nav.toggleExpandedCategory('system');
+    expect(nav.expandedCategory.value).toBe('system');
+    expect(nav.activeTab.value).toBe('intelligence');
+    expect(nav.activeSection.value).toBe('section-routing');
+  });
+
+  it('resolves legacy search aliases for diagnostics export and app updates to canonical IDs', () => {
+    const exportSearch = searchSettingsInRegistry('general.diagnostics.export');
+    expect(exportSearch.detailedResults.some(r => r.id === 'system.diag.export_json' && r.categoryTab === 'system' && r.sectionId === 'section-diagnostics')).toBe(true);
+
+    const updatesSearch = searchSettingsInRegistry('general.app.updates');
+    expect(updatesSearch.detailedResults.some(r => r.id === 'updates.app.check' && r.categoryTab === 'updates' && r.sectionId === 'section-updates-latest')).toBe(true);
+  });
+
+  it('verifies all 20/20 canonical section IDs exist in real target components routed through real category wrappers', async () => {
+    const nav = useSettingsNav();
+    const expectedIds = nav.SETTINGS_MENU.flatMap(cat =>
+      cat.sections.map(sec => ({ tab: cat.id, sectionId: sec.id }))
+    );
+    expect(expectedIds).toHaveLength(20);
+
+    const wrapperMap: Record<SettingsTab, string> = {
+      core: './components/sections/GeneralSettingsSection.vue',
+      intelligence: './components/AiSettings.vue',
+      voice: './components/VoiceSettings.vue',
+      system: './components/PerformanceSettings.vue',
+      updates: './components/UpdatesHistorySection.vue'
+    };
+
+    const componentMap: Record<string, { file: string; componentName: string }> = {
+      'section-quick': { file: './components/sections/general/QuickCoreSection.vue', componentName: 'QuickCoreSection' },
+      'section-appearance': { file: './components/sections/general/AppearanceSection.vue', componentName: 'AppearanceSection' },
+      'section-navigation': { file: './components/sections/general/TabNavigationSection.vue', componentName: 'TabNavigationSection' },
+      'section-widgets': { file: './components/sections/general/WidgetControlsSection.vue', componentName: 'WidgetControlsSection' },
+      'section-hotkeys': { file: './components/sections/general/HotkeysSection.vue', componentName: 'HotkeysSection' },
+      'section-integrations': { file: './components/sections/general/VkIntegrationsSection.vue', componentName: 'VkIntegrationsSection' },
+      'section-routing': { file: './components/sections/RoutingSection.vue', componentName: 'RoutingSection' },
+      'section-providers': { file: './components/sections/ProvidersSection.vue', componentName: 'ProvidersSection' },
+      'section-local-ai': { file: './components/sections/LocalAISection.vue', componentName: 'LocalAISection' },
+      'section-models': { file: './components/sections/ModelManagerSection.vue', componentName: 'ModelManagerSection' },
+      'section-stt': { file: './components/sections/STTSection.vue', componentName: 'STTSection' },
+      'section-tts': { file: './components/sections/TTSSection.vue', componentName: 'TTSSection' },
+      'section-voice-audio': { file: './components/sections/voice/VoiceAudioSection.vue', componentName: 'VoiceAudioSection' },
+      'section-graphics': { file: './components/sections/system/GraphicsReactorSection.vue', componentName: 'GraphicsReactorSection' },
+      'section-performance': { file: './components/sections/system/PerformanceOptionsSection.vue', componentName: 'PerformanceOptionsSection' },
+      'section-diagnostics': { file: './components/sections/system/DiagnosticsSection.vue', componentName: 'DiagnosticsSection' },
+      'section-safety': { file: './components/sections/system/SafetySecuritySection.vue', componentName: 'SafetySecuritySection' },
+      'section-storage': { file: './components/sections/system/StorageDataSection.vue', componentName: 'StorageDataSection' },
+      'section-updates-latest': { file: './components/UpdatesHistorySection.vue', componentName: 'UpdatesHistorySection' },
+      'section-updates-timeline': { file: './components/UpdatesHistorySection.vue', componentName: 'UpdatesHistorySection' }
+    };
+
+    const renderedWrapperTemplates = new Map<SettingsTab, ReturnType<typeof compileSfcTemplate>>();
+    for (const [tab, rel] of Object.entries(wrapperMap) as [SettingsTab, string][]) {
+      renderedWrapperTemplates.set(tab, compileSfcTemplate(rel));
+    }
+
+    for (const { tab, sectionId } of expectedIds) {
+      const target = componentMap[sectionId];
+      expect(target).toBeDefined();
+      const targetSrc = fs.readFileSync(path.resolve(__dirname, target.file), 'utf8');
+      expect(targetSrc).toContain(`id="${sectionId}"`);
+
+      const wrapperSrc = fs.readFileSync(path.resolve(__dirname, wrapperMap[tab]), 'utf8');
+      expect(wrapperSrc).toContain(`currentSectionId === '${sectionId}'`);
+      if (tab !== 'updates') {
+        expect(wrapperSrc).toContain(target.componentName);
+      }
+    }
+
+    // Confirm embedded legacy components do not leak duplicate legacy section IDs into active shells
+    const diagSrc = fs.readFileSync(path.resolve(__dirname, './components/sections/system/DiagnosticsSection.vue'), 'utf8');
+    expect(diagSrc).toContain('<DiagnosticsExportSection embedded');
+    expect(diagSrc).not.toContain('id="section-diagnostics-export"');
+
+    const updatesSrc = fs.readFileSync(path.resolve(__dirname, './components/UpdatesHistorySection.vue'), 'utf8');
+    expect(updatesSrc).toContain('<AppUpdatesSection embedded');
+    expect(updatesSrc).not.toContain('id="section-app-updates"');
   });
 
   it('integrates renderer useAiConfigStore with real main-process ProviderManager and SecretVaultService (P2.11)', async () => {

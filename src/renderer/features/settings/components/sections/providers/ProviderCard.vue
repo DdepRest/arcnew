@@ -314,7 +314,7 @@ const saveButtonLabel = computed(() => {
         </div>
 
         <!-- Authorization & API Key Well -->
-        <div class="flex flex-col gap-2.5 p-4 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)]">
+        <div data-compact-visibility="always" class="flex flex-col gap-2.5 p-4 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)]">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">

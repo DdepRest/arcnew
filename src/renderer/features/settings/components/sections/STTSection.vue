@@ -129,7 +129,7 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
             <span class="text-xs font-mono text-[var(--arc-text-machine)]">
               Аппаратный выбор микрофона, калибровка шума и активация по голосу:
             </span>
-            <CrossLink tab="voice" sectionId="section-audio" label="Порог VAD, шумоподавление и слова активации — в разделе Микрофон и активация" />
+            <CrossLink tab="voice" sectionId="section-voice-audio" label="Порог VAD, шумоподавление и слова активации — в разделе Микрофон и активация" />
           </div>
         </SettingsBlock>
       </SettingsGroup>

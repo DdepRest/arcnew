@@ -157,12 +157,9 @@
             </button>
           </SettingsRow>
 
-          <SettingsRow id="system.diag.export_json" label="Экспорт полного отчёта (JSON)" description="Сохранить файл системной диагностики (ОС, GPU, БД, планировщик) через системный диалог." data-search="экспорт диагностики json диагностический отчет system:export-diagnostics">
-            <button type="button" :disabled="isExportingDiag" @click="handleExportDiagnostics" class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
-              <Download class="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>{{ isExportingDiag ? 'Экспорт...' : 'Скачать отчёт JSON' }}</span>
-            </button>
-          </SettingsRow>
+          <div id="system.diag.export_json" data-setting-id="system.diag.export_json">
+            <DiagnosticsExportSection embedded />
+          </div>
 
           <SettingsRow id="system.diag.fps_log" label="Логирование FPS в консоль разработчика" description="Выводить замеры производительности в DevTools раз в 5 секунд." data-search="логирование fps в консоль разработчика devtools fps log console замеры">
             <ArcToggle v-model="store.logFpsToConsole" />
@@ -187,6 +184,7 @@ import DiagnosticScenarioSelector from './DiagnosticScenarioSelector.vue';
 import UnifiedGpuDiagnosticsCard from './UnifiedGpuDiagnosticsCard.vue';
 import MaliBottleneckIsolationCard from './MaliBottleneckIsolationCard.vue';
 import DiagnosticsRenderBenchmarkGroup from './DiagnosticsRenderBenchmarkGroup.vue';
+import DiagnosticsExportSection from '../general/DiagnosticsExportSection.vue';
 import {
   DIAGNOSTIC_SCENARIOS,
   isUserDiagnosticScenarioLocked,
@@ -201,7 +199,7 @@ import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
-import { Activity, FileText, Download } from 'lucide-vue-next';
+import { Activity, FileText } from 'lucide-vue-next';
 import { buildDbStoragePresentation, type DbEngineStatusInfo } from './storage-db-presentation';
 import { formatBuildIdentity, getRuntimeBuildMetadata, UNKNOWN_BUILD_COMMIT } from '../../../../../../shared/config/build-metadata';
 
@@ -313,14 +311,5 @@ function handleCopyReport() {
   copyTestResults();
   isCopied.value = true;
   setTimeout(() => { isCopied.value = false; }, 2000);
-}
-
-const isExportingDiag = ref(false);
-async function handleExportDiagnostics() {
-  if (isExportingDiag.value || !window.api || typeof (window.api as any).exportDiagnostics !== 'function') return;
-  isExportingDiag.value = true;
-  try { await (window.api as any).exportDiagnostics(); }
-  catch (err) { console.warn('Diagnostics export error:', err); }
-  finally { isExportingDiag.value = false; }
 }
 </script>

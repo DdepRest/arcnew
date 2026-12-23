@@ -1,5 +1,5 @@
 <template>
-  <section id="section-general" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-quick" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
     <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
@@ -96,7 +96,7 @@
           </div>
           <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] transition-colors">
             <Brain class="w-4 h-4 text-[var(--accent)] shrink-0" />
-            <CrossLink tab="intelligence" sectionId="section-router" label="Маршрутизация и приоритеты ИИ" class="flex-1 justify-between text-xs" />
+            <CrossLink tab="intelligence" sectionId="section-routing" label="Маршрутизация и приоритеты ИИ" class="flex-1 justify-between text-xs" />
           </div>
           <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] transition-colors">
             <Gauge class="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -104,7 +104,7 @@
           </div>
           <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] transition-colors">
             <Volume2 class="w-4 h-4 text-[var(--accent)] shrink-0" />
-            <CrossLink tab="voice" sectionId="section-audio" label="Микрофон, VAD и слова активации" class="flex-1 justify-between text-xs" />
+            <CrossLink tab="voice" sectionId="section-voice-audio" label="Микрофон, VAD и слова активации" class="flex-1 justify-between text-xs" />
           </div>
           <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] transition-colors">
             <Zap class="w-4 h-4 text-[var(--accent)] shrink-0" />

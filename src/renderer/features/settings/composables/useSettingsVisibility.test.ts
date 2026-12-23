@@ -24,22 +24,47 @@ describe('useSettingsVisibility', () => {
     vi.clearAllMocks();
   });
 
-  it('should initialize with compact mode enabled by default', () => {
+  it('should initialize with compact mode enabled by default and honor compactVisibility=always', () => {
     const { isCompactMode, visibleControlsCount, totalControlsCount } = useSettingsVisibility();
     expect(totalControlsCount.value).toBe(settingsRegistry.settings.length);
     expect(isCompactMode.value).toBe(true);
     const expectedVisible = settingsRegistry.settings.filter(
-      (s: any) => s.frequency !== 'setup-once' && s.frequency !== 'debug-only'
+      (s: any) =>
+        s.compactVisibility === 'always' ||
+        (s.frequency !== 'setup-once' && s.frequency !== 'debug-only')
     ).length;
     expect(visibleControlsCount.value).toBe(expectedVisible);
   });
 
-  it('should hide setup-once and debug-only controls when in compact mode', () => {
+  it('should keep all 7 critical compactVisibility=always controls visible in compact mode without changing frequency', () => {
+    const { setCompactMode, isControlVisible } = useSettingsVisibility();
+    setCompactMode(true);
+
+    const alwaysIds = [
+      'quick.autostart',
+      'quick.background',
+      'integrations.web_search.provider',
+      'providers.gemini_key',
+      'system.storage.reset',
+      'system.safety.confirm_destructive',
+      'system.safety.shell'
+    ];
+
+    for (const id of alwaysIds) {
+      const entry = settingsRegistry.settings.find((s: any) => s.id === id) as any;
+      expect(entry).toBeDefined();
+      expect(entry.frequency).toBe('setup-once');
+      expect(entry.compactVisibility).toBe('always');
+      expect(isControlVisible(id)).toBe(true);
+    }
+  });
+
+  it('should hide non-always setup-once and debug-only controls when in compact mode', () => {
     const { isCompactMode, setCompactMode, isControlVisible } = useSettingsVisibility();
     setCompactMode(true);
     expect(isCompactMode.value).toBe(true);
 
-    // setup-once control
+    // setup-once control with default by-frequency visibility
     expect(isControlVisible('settings.stt.auto_clear_cache')).toBe(false);
     expect(isControlVisible('voiceAutoClearCache')).toBe(false);
 
@@ -55,5 +80,25 @@ describe('useSettingsVisibility', () => {
 
     expect(isControlVisible('settings.stt.auto_clear_cache')).toBe(true);
     expect(isControlVisible('voiceAutoClearCache')).toBe(true);
+  });
+
+  it('should not add global arc-settings-compact class to document.documentElement', () => {
+    const addSpy = vi.fn();
+    const removeSpy = vi.fn();
+    const prevDoc = (global as any).document;
+    Object.defineProperty(global, 'document', {
+      value: { documentElement: { classList: { add: addSpy, remove: removeSpy } } },
+      configurable: true,
+      writable: true
+    });
+    try {
+      const { setCompactMode } = useSettingsVisibility();
+      setCompactMode(true);
+      setCompactMode(false);
+      expect(addSpy).not.toHaveBeenCalledWith('arc-settings-compact');
+      expect(removeSpy).not.toHaveBeenCalledWith('arc-settings-compact');
+    } finally {
+      Object.defineProperty(global, 'document', { value: prevDoc, configurable: true, writable: true });
+    }
   });
 });

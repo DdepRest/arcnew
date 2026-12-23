@@ -109,7 +109,7 @@
       <CrossLink
         label="Маршрутизация и оркестрация ИИ"
         tab="intelligence"
-        sectionId="section-router"
+        sectionId="section-routing"
       />
       <CrossLink
         label="Синтез речи (Silero TTS)"

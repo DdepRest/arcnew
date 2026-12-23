@@ -30,17 +30,12 @@ try {
   console.warn('Failed to load compact mode setting:', e);
 }
 
-// Watch and persist
+export type CompactVisibility = 'always' | 'by-frequency';
+
+// Watch and persist (SettingsPanel.vue is the single owner of .arc-settings-compact)
 watch(isCompactMode, (val) => {
   try {
     getStorage()?.setItem(COMPACT_STORAGE_KEY, String(val));
-    if (typeof document !== 'undefined' && document.documentElement) {
-      if (val) {
-        document.documentElement.classList.add('arc-settings-compact');
-      } else {
-        document.documentElement.classList.remove('arc-settings-compact');
-      }
-    }
   } catch (e) {
     console.warn('Failed to save compact mode setting:', e);
   }
@@ -49,17 +44,35 @@ watch(isCompactMode, (val) => {
 // Build lookup maps for fast access
 const frequencyById = new Map<string, string>();
 const frequencyByStoreKey = new Map<string, string>();
+const compactVisibilityById = new Map<string, CompactVisibility>();
+const compactVisibilityByStoreKey = new Map<string, CompactVisibility>();
+
+function normalizeCompactVisibility(val: unknown): CompactVisibility {
+  return val === 'always' ? 'always' : 'by-frequency';
+}
 
 if (settingsRegistry && Array.isArray((settingsRegistry as any).settings)) {
   for (const item of (settingsRegistry as any).settings) {
-    if (item.id) frequencyById.set(item.id, item.frequency);
-    if (item.storeKey) frequencyByStoreKey.set(item.storeKey, item.frequency);
+    const cv = normalizeCompactVisibility(item.compactVisibility);
+    if (item.id) {
+      frequencyById.set(item.id, item.frequency);
+      compactVisibilityById.set(item.id, cv);
+    }
+    if (item.storeKey) {
+      frequencyByStoreKey.set(item.storeKey, item.frequency);
+      // Preserve 'always' if any setting sharing a storeKey is marked always
+      if (cv === 'always' || !compactVisibilityByStoreKey.has(item.storeKey)) {
+        compactVisibilityByStoreKey.set(item.storeKey, cv);
+      }
+    }
   }
 }
 
 export function useSettingsVisibility() {
   function isControlVisible(idOrKey: string): boolean {
     if (!isCompactMode.value) return true;
+    const cv = compactVisibilityById.get(idOrKey) || compactVisibilityByStoreKey.get(idOrKey);
+    if (cv === 'always') return true;
     const freq = frequencyById.get(idOrKey) || frequencyByStoreKey.get(idOrKey);
     if (!freq) return true;
     return freq !== 'setup-once' && freq !== 'debug-only';
@@ -76,8 +89,9 @@ export function useSettingsVisibility() {
   const visibleControlsCount = computed(() => {
     if (!settingsRegistry || !Array.isArray((settingsRegistry as any).settings)) return 88;
     if (!isCompactMode.value) return (settingsRegistry as any).settings.length;
-    return (settingsRegistry as any).settings.filter((s: any) => 
-      s.frequency !== 'setup-once' && s.frequency !== 'debug-only'
+    return (settingsRegistry as any).settings.filter((s: any) =>
+      s.compactVisibility === 'always' ||
+      (s.frequency !== 'setup-once' && s.frequency !== 'debug-only')
     ).length;
   });
 
@@ -94,6 +108,8 @@ export function useSettingsVisibility() {
     visibleControlsCount,
     totalControlsCount,
     frequencyById,
-    frequencyByStoreKey
+    frequencyByStoreKey,
+    compactVisibilityById,
+    compactVisibilityByStoreKey
   };
 }

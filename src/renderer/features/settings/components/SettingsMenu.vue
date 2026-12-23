@@ -91,25 +91,21 @@
       </button>
     </div>
 
-    <!-- Mode B: Hierarchical Navigation Tree -->
+    <!-- Mode B: Hierarchical Navigation Tree (Disclosure Pattern) -->
     <nav 
       v-else 
-      role="tablist"
-      aria-orientation="vertical"
       aria-label="Настройки"
       class="flex-1 min-h-0 overflow-y-auto arc-scroll px-2.5 py-2.5 flex flex-col gap-1.5"
     >
-      <div v-for="(cat, catIdx) in SETTINGS_MENU" :key="cat.id" class="flex flex-col" role="presentation">
-        <!-- Category Header Tab -->
+      <div v-for="(cat, catIdx) in SETTINGS_MENU" :key="cat.id" class="flex flex-col">
+        <!-- Category Header Disclosure Button -->
         <button
           type="button"
-          role="tab"
-          :id="`tab-${cat.id}`"
-          :aria-selected="cat.id === activeTab"
-          :aria-controls="`panel-${cat.id}`"
-          :tabindex="cat.id === activeTab ? 0 : -1"
+          :id="`category-toggle-${cat.id}`"
+          :aria-expanded="cat.id === expandedCategory"
+          :aria-controls="`submenu-${cat.id}`"
           @click="handleCategoryClick(cat.id)"
-          @keydown="onTabKeydown(catIdx, $event)"
+          @keydown="onCategoryKeydown(catIdx, $event)"
           class="flex items-center justify-between w-full min-h-[40px] px-3 py-2 rounded-[10px] text-xs font-sans font-medium transition text-left cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] group"
           :class="cat.id === activeTab
             ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)]' 
@@ -133,14 +129,14 @@
             </span>
             <ChevronDown 
               class="w-3.5 h-3.5 text-[var(--arc-text-muted)] transition-transform duration-200"
-              :class="cat.id === activeTab ? 'rotate-180 text-[var(--accent)]' : 'opacity-60'"
+              :class="cat.id === expandedCategory ? 'rotate-180 text-[var(--accent)]' : 'opacity-60'"
             />
           </div>
         </button>
 
-        <!-- Submenu Sections List (Accordion: only for active category) -->
+        <!-- Submenu Sections List (Always mounted via v-show so aria-controls never dangles) -->
         <div 
-          v-if="cat.id === activeTab"
+          v-show="cat.id === expandedCategory"
           :id="`submenu-${cat.id}`"
           role="group"
           :aria-label="categoryLabel(cat, store.language === 'EN')"
@@ -216,6 +212,12 @@ import { isIndexReady, type DetailedSearchResult } from '../composables/useSetti
 import { useUIStore } from '../../../stores/ui.store';
 import type { StatusTone } from '../logic/ai-status';
 
+const props = withDefaults(defineProps<{
+  isMobile?: boolean;
+}>(), {
+  isMobile: false
+});
+
 const emit = defineEmits<{
   (e: 'navigate-to-section'): void;
 }>();
@@ -233,13 +235,14 @@ const searchInputRef = ref<HTMLInputElement | null>(null);
 const {
   activeTab,
   activeSection,
+  expandedCategory,
+  toggleExpandedCategory,
   searchQuery,
   SETTINGS_MENU,
   detailedSearchResults,
   aiSectionStatuses,
   categoryLabel,
   sectionLabel,
-  selectTab,
   navigateToSection,
   jumpToFirstResult,
   clearSearch
@@ -267,19 +270,11 @@ function handleSearchEnter() {
 }
 
 function handleCategoryClick(tab: SettingsTab) {
-  if (activeTab.value !== tab) {
-    selectTab(tab);
-    emit('navigate-to-section');
-  } else {
-    const cat = SETTINGS_MENU.find(c => c.id === tab);
-    if (cat?.sections?.[0]) {
-      navigateToSection(tab, cat.sections[0].id);
-      emit('navigate-to-section');
-    }
-  }
+  // Disclosure behavior: only toggle expandedCategory without switching active page or mobileView
+  toggleExpandedCategory(tab);
 }
 
-async function onTabKeydown(idx: number, e: KeyboardEvent) {
+async function onCategoryKeydown(idx: number, e: KeyboardEvent) {
   const len = SETTINGS_MENU.length;
   let nextIdx = -1;
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextIdx = (idx + 1) % len;
@@ -291,9 +286,8 @@ async function onTabKeydown(idx: number, e: KeyboardEvent) {
   e.preventDefault();
   const targetCat = SETTINGS_MENU[nextIdx];
   if (!targetCat) return;
-  handleCategoryClick(targetCat.id);
   await nextTick();
-  document.getElementById(`tab-${targetCat.id}`)?.focus();
+  document.getElementById(`category-toggle-${targetCat.id}`)?.focus();
 }
 
 function handleSectionClick(tab: SettingsTab, sectionId: string) {

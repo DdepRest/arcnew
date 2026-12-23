@@ -9,8 +9,9 @@
     ]"
     :style="{ fontFamily: 'var(--font-ui)' }"
     :data-search="computedSearchData"
-    :data-setting-id="id || computedId"
-    :data-frequency="frequency"
+    :data-setting-id="rowId"
+    :data-frequency="effectiveFrequency"
+    :data-compact-visibility="effectiveCompactVisibility"
   >
     <!-- Label, hint, help tooltip and crosslink column -->
     <div :class="layout === 'stacked' ? 'w-full min-w-0' : 'flex-1 min-w-0 max-w-[68ch] sm:pr-2'">
@@ -62,6 +63,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch, nextTick } from 'vue';
 import { useSettingsStore } from '../../stores/settings.store';
+import { useSettingsVisibility, type CompactVisibility } from '../../composables/useSettingsVisibility';
 
 const props = withDefaults(defineProps<{
   id?: string;
@@ -73,6 +75,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   searchKeywords?: string;
   frequency?: 'core' | 'standard' | 'advanced' | 'setup-once' | 'debug-only';
+  compactVisibility?: CompactVisibility;
   layout?: 'row' | 'stacked';
 }>(), {
   layout: 'row'
@@ -80,10 +83,17 @@ const props = withDefaults(defineProps<{
 
 const rowRef = ref<HTMLElement | null>(null);
 const settingsStore = useSettingsStore();
+const { frequencyById, compactVisibilityById } = useSettingsVisibility();
 
 const computedId = computed(() => {
   return props.id || props.label.toLowerCase().replace(/[^a-zа-я0-9]/gi, '-');
 });
+
+const rowId = computed(() => props.id || computedId.value);
+const effectiveFrequency = computed(() => props.frequency ?? frequencyById.get(rowId.value));
+const effectiveCompactVisibility = computed<CompactVisibility>(
+  () => props.compactVisibility ?? compactVisibilityById.get(rowId.value) ?? 'by-frequency'
+);
 
 const computedSearchData = computed(() => {
   return `${props.searchKeywords || ''} ${props.label} ${props.description || ''} ${props.tech || ''} ${props.termTitle || ''} ${props.termTip || ''}`.toLowerCase();

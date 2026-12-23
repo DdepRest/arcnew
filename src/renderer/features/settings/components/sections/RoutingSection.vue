@@ -81,7 +81,7 @@ const localRuntimeLabel = computed(() => {
 </script>
 
 <template>
-  <section id="section-router" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]" :style="{ fontFamily: 'var(--font-ui)' }">
+  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]" :style="{ fontFamily: 'var(--font-ui)' }">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Интеллект · Подсистема 01"
@@ -195,14 +195,14 @@ const localRuntimeLabel = computed(() => {
             <ShieldAlert class="w-4 h-4 shrink-0" />
             <span>Офлайн-режим включён, но локальный ИИ деактивирован. Включите локальный контур для работы диалогов.</span>
           </div>
-          <CrossLink label="Открыть Локальный ИИ" tab="intelligence" sectionId="section-local" />
+          <CrossLink label="Открыть Локальный ИИ" tab="intelligence" sectionId="section-local-ai" />
         </div>
 
         <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
           <span class="text-xs font-mono text-[var(--arc-text-machine)] tracking-wide">Связанные разделы:</span>
           <div class="flex flex-wrap items-center gap-4">
             <CrossLink label="Облачные провайдеры" tab="intelligence" sectionId="section-providers" />
-            <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local" />
+            <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local-ai" />
             <CrossLink label="Кэширование и хранилище" tab="system" sectionId="section-storage" />
           </div>
         </div>

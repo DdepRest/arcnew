@@ -102,7 +102,7 @@ const engineReadinessDisplay = computed(() => {
 </script>
 
 <template>
-  <section id="section-local" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]">
+  <section id="section-local-ai" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]">
     <!-- Уровень 1: Workspace Header + Сводка локального контура -->
     <SettingsSectionHeader 
       variant="workspace"
@@ -199,7 +199,7 @@ const engineReadinessDisplay = computed(() => {
           <CrossLink 
             label="Приоритеты и офлайн-режим" 
             tab="intelligence" 
-            sectionId="section-router" 
+            sectionId="section-routing" 
           />
         </div>
       </SettingsBlock>

@@ -24,8 +24,24 @@ export function getSettingsStorage(): Storage | null {
   return null;
 }
 
+export const LEGACY_SECTION_MIGRATIONS: Record<string, { tab: SettingsTab; sectionId: string }> = {
+  'section-general': { tab: 'core', sectionId: 'section-quick' },
+  'section-shortcuts': { tab: 'core', sectionId: 'section-hotkeys' },
+  'section-router': { tab: 'intelligence', sectionId: 'section-routing' },
+  'section-local': { tab: 'intelligence', sectionId: 'section-local-ai' },
+  'section-audio': { tab: 'voice', sectionId: 'section-voice-audio' },
+  'section-diagnostics-export': { tab: 'system', sectionId: 'section-diagnostics' },
+  'section-app-updates': { tab: 'updates', sectionId: 'section-updates-latest' }
+};
+
 export function isSplitNavigationTab(tab: SettingsTab): boolean {
-  return tab === 'intelligence';
+  return (
+    tab === 'core' ||
+    tab === 'intelligence' ||
+    tab === 'voice' ||
+    tab === 'system' ||
+    tab === 'updates'
+  );
 }
 
 export function categoryLabel(cat: SettingsCategoryDef, isEn: boolean) {
@@ -67,18 +83,45 @@ export function buildFilteredSettingsMenu(
 }
 
 export function resolveTabAndSection(
-  tab: SettingsTab,
-  sectionId: string
-): { tab: SettingsTab; sectionId: string } {
-  for (const cat of SETTINGS_MENU) {
-    if (cat.sections.some(s => s.id === sectionId)) {
-      return { tab: cat.id, sectionId };
+  tab: SettingsTab | string | null | undefined,
+  sectionId: string | null | undefined
+): { tab: SettingsTab; sectionId: string; isLegacyAlias: boolean } {
+  const normalizedSection = typeof sectionId === 'string' ? sectionId.trim() : '';
+
+  if (normalizedSection) {
+    // 1. Canonical global lookup across all categories (protects against interrupted writes where tab is stale)
+    for (const cat of SETTINGS_MENU) {
+      if (cat.sections.some(s => s.id === normalizedSection)) {
+        return { tab: cat.id, sectionId: normalizedSection, isLegacyAlias: false };
+      }
+    }
+
+    // 2. Legacy alias lookup (handles renames and cross-category moves)
+    const legacyTarget = LEGACY_SECTION_MIGRATIONS[normalizedSection];
+    if (legacyTarget) {
+      return { tab: legacyTarget.tab, sectionId: legacyTarget.sectionId, isLegacyAlias: true };
     }
   }
+
+  // 3. Fall back to first section of valid tab, or core/section-quick
   const validCat = SETTINGS_MENU.find(c => c.id === tab) || SETTINGS_MENU[0];
   return {
     tab: validCat.id,
-    sectionId: validCat.sections[0]?.id || 'section-general'
+    sectionId: validCat.sections[0]?.id || 'section-quick',
+    isLegacyAlias: false
+  };
+}
+
+export function resolvePersistedNavState(
+  savedTab: string | null | undefined,
+  savedSection: string | null | undefined
+): { tab: SettingsTab; sectionId: string; needsPersist: boolean } {
+  const resolved = resolveTabAndSection(savedTab, savedSection);
+  const needsPersist = savedTab !== resolved.tab || savedSection !== resolved.sectionId;
+  return {
+    tab: resolved.tab,
+    sectionId: resolved.sectionId,
+    needsPersist
   };
 }
 

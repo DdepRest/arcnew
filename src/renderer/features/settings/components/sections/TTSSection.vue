@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue';
 import { useUIStore } from '../../../../stores/ui.store';
 import { useTtsSection } from '../../composables/useTtsSection';
 import ArcToggle from '../../../../components/ui/ArcToggle.vue';
@@ -31,6 +32,37 @@ const {
   onSampleRateChange,
   restartServer
 } = useTtsSection();
+
+const TTS_ADVANCED_TARGETS = [
+  'tts.provider',
+  'tts.allow_cloud_fallback',
+  'tts.pitch',
+  'tts.sample_rate',
+  'tts.dsp',
+  'edge tts',
+  'cloud fallback',
+  'облачный резерв',
+  'провайдер синтеза',
+  'частота дискретизации',
+  'sample rate',
+  'тон голоса',
+  'pitch',
+  'webaudio dsp'
+];
+
+const isTtsAdvancedOpen = ref(false);
+
+watch(
+  [() => settingsStore.pendingHighlightId, () => settingsStore.pendingHighlightQuery],
+  ([targetId, query]) => {
+    const haystack = `${targetId || ''} ${query || ''}`.toLowerCase();
+    if (!haystack.trim()) return;
+    if (TTS_ADVANCED_TARGETS.some(token => haystack.includes(token))) {
+      isTtsAdvancedOpen.value = true;
+    }
+  },
+  { flush: 'sync', immediate: true }
+);
 
 const stopVoice = () => {
   window.dispatchEvent(new CustomEvent('arc:stop-audio'));
@@ -65,45 +97,6 @@ const stopVoice = () => {
         <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow
-              id="tts.provider"
-              data-setting-id="tts.provider"
-              label="TTS-движок"
-              description="Выбор базового движка синтеза речи (Auto / Silero / Edge / Native SAPI)."
-              data-search="провайдер синтеза речи tts provider auto silero edge native sapi движок"
-            >
-              <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <span class="px-2.5 py-1.5 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-mono text-[var(--arc-text-muted)]">
-                  Подтверждён: <strong class="text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
-                </span>
-                <div class="w-60 shrink-0">
-                  <ArcSelect
-                    :model-value="settingsStore.ttsProvider"
-                    :options="providerOptions"
-                    @update:model-value="onProviderValueChange"
-                  />
-                </div>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              id="tts.allow_cloud_fallback"
-              data-setting-id="tts.allow_cloud_fallback"
-              label="Разрешить облачный резерв (Edge TTS)"
-              description="При недоступности локального Silero разрешить отправку текста озвучки во внешний сервис Microsoft Edge TTS. По умолчанию отключено (используется только локальный SAPI)."
-              :tech="settingsStore.forcedOfflineMode
-                ? 'Заблокировано: включён принудительный офлайн-режим (используется только локальный контур)'
-                : settingsStore.allowCloudTtsFallback || settingsStore.ttsProvider === 'edge'
-                ? 'Внимание: текст озвучки передаётся стороннему облачному провайдеру Microsoft Edge TTS'
-                : undefined"
-              data-search="облачный резерв cloud tts fallback edge согласие приватность офлайн"
-            >
-              <ArcToggle
-                v-model="settingsStore.allowCloudTtsFallback"
-                :disabled="settingsStore.forcedOfflineMode"
-              />
-            </SettingsRow>
-
-            <SettingsRow
               id="tts.preset"
               label="Голос диктора (Silero TTS)"
               description="Выберите тембр голоса и прослушайте контрольную фразу."
@@ -137,38 +130,97 @@ const stopVoice = () => {
               <div id="tts.speed" data-setting-id="tts.speed" class="pt-3 border-t border-[var(--arc-divider)]" data-search="скорость речи tts speed темп">
                 <ArcSlider v-model="settingsStore.ttsSpeed" :min="0.5" :max="2.0" :step="0.05" unit="x" label="Скорость речи" :show-value="true" />
               </div>
-              <div id="tts.pitch" data-setting-id="tts.pitch" class="pt-3 border-t border-[var(--arc-divider)]" data-search="тон голоса tts pitch высота">
-                <ArcSlider v-model="settingsStore.ttsPitch" :min="-20" :max="20" :step="1" unit="%" label="Тон голоса (Pitch)" :show-value="true" />
-              </div>
             </div>
 
-            <SettingsRow
-              id="tts.sample_rate"
-              label="Частота дискретизации (Качество звука)"
-              description="Более высокая частота обеспечивает чистый студийный тембр."
-              data-search="качество звука частота дискретизации sample rate 48000"
+            <details
+              :open="isTtsAdvancedOpen"
+              data-testid="tts-advanced-disclosure"
+              class="group bg-[var(--arc-well)]"
+              @toggle="isTtsAdvancedOpen = ($event.target as HTMLDetailsElement).open"
             >
-              <div class="w-36 shrink-0">
-                <ArcSelect
-                  :model-value="settingsStore.ttsSampleRate"
-                  :options="[
-                    { label: '8000 Гц', value: 8000 },
-                    { label: '24000 Гц', value: 24000 },
-                    { label: '48000 Гц', value: 48000 }
-                  ]"
-                  @update:model-value="onSampleRateChange"
-                />
-              </div>
-            </SettingsRow>
+              <summary class="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none min-h-[40px]">
+                <span class="flex items-center gap-2 flex-wrap min-w-0">
+                  <span>Расширенные параметры синтеза</span>
+                  <span class="text-[var(--arc-text-machine)]">· {{ ttsStatus.activeEngineLabel }} · {{ settingsStore.ttsSampleRate }} Гц</span>
+                </span>
+                <span class="transition-transform duration-200 group-open:rotate-180 shrink-0">▼</span>
+              </summary>
 
-            <SettingsRow
-              id="tts.dsp"
-              label="Аналоговый тембр (WebAudio DSP)"
-              description="Дополнительная частотная фильтрация аудиопотока в браузере."
-              data-search="эффект робота webaudio dsp фильтрация"
-            >
-              <ArcToggle v-model="settingsStore.voiceDspEnabled" />
-            </SettingsRow>
+              <div class="flex flex-col divide-y divide-[var(--arc-divider)] border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]">
+                <SettingsRow
+                  id="tts.provider"
+                  data-setting-id="tts.provider"
+                  label="TTS-движок"
+                  description="Выбор базового движка синтеза речи (Auto / Silero / Edge / Native SAPI)."
+                  data-search="провайдер синтеза речи tts provider auto silero edge native sapi движок"
+                >
+                  <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <span class="px-2.5 py-1.5 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-mono text-[var(--arc-text-muted)]">
+                      Подтверждён: <strong class="text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
+                    </span>
+                    <div class="w-60 shrink-0">
+                      <ArcSelect
+                        :model-value="settingsStore.ttsProvider"
+                        :options="providerOptions"
+                        @update:model-value="onProviderValueChange"
+                      />
+                    </div>
+                  </div>
+                </SettingsRow>
+
+                <SettingsRow
+                  id="tts.allow_cloud_fallback"
+                  data-setting-id="tts.allow_cloud_fallback"
+                  label="Разрешить облачный резерв (Edge TTS)"
+                  description="При недоступности локального Silero разрешить отправку текста озвучки во внешний сервис Microsoft Edge TTS. По умолчанию отключено (используется только локальный SAPI)."
+                  :tech="settingsStore.forcedOfflineMode
+                    ? 'Заблокировано: включён принудительный офлайн-режим (используется только локальный контур)'
+                    : settingsStore.allowCloudTtsFallback || settingsStore.ttsProvider === 'edge'
+                    ? 'Внимание: текст озвучки передаётся стороннему облачному провайдеру Microsoft Edge TTS'
+                    : undefined"
+                  data-search="облачный резерв cloud tts fallback edge согласие приватность офлайн"
+                >
+                  <ArcToggle
+                    v-model="settingsStore.allowCloudTtsFallback"
+                    :disabled="settingsStore.forcedOfflineMode"
+                  />
+                </SettingsRow>
+
+                <div class="p-4 sm:p-5 bg-[var(--arc-well)]">
+                  <div id="tts.pitch" data-setting-id="tts.pitch" data-search="тон голоса tts pitch высота">
+                    <ArcSlider v-model="settingsStore.ttsPitch" :min="-20" :max="20" :step="1" unit="%" label="Тон голоса (Pitch)" :show-value="true" />
+                  </div>
+                </div>
+
+                <SettingsRow
+                  id="tts.sample_rate"
+                  label="Частота дискретизации (Качество звука)"
+                  description="Более высокая частота обеспечивает чистый студийный тембр."
+                  data-search="качество звука частота дискретизации sample rate 48000"
+                >
+                  <div class="w-36 shrink-0">
+                    <ArcSelect
+                      :model-value="settingsStore.ttsSampleRate"
+                      :options="[
+                        { label: '8000 Гц', value: 8000 },
+                        { label: '24000 Гц', value: 24000 },
+                        { label: '48000 Гц', value: 48000 }
+                      ]"
+                      @update:model-value="onSampleRateChange"
+                    />
+                  </div>
+                </SettingsRow>
+
+                <SettingsRow
+                  id="tts.dsp"
+                  label="Аналоговый тембр (WebAudio DSP)"
+                  description="Дополнительная частотная фильтрация аудиопотока в браузере."
+                  data-search="эффект робота webaudio dsp фильтрация"
+                >
+                  <ArcToggle v-model="settingsStore.voiceDspEnabled" />
+                </SettingsRow>
+              </div>
+            </details>
 
             <div class="px-5 py-3.5 flex flex-col gap-3 bg-[var(--arc-well)]">
               <div v-if="uiStore.reactorState === 'speaking'" class="flex items-center justify-between gap-3 p-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
@@ -282,7 +334,7 @@ const stopVoice = () => {
 
           <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
             <CrossLink tab="system" sectionId="section-storage" label="Кэш синтеза и автоочистка (Хранилище)" />
-            <CrossLink tab="voice" sectionId="section-audio" label="Калибровка микрофона и авто-озвучка" />
+            <CrossLink tab="voice" sectionId="section-voice-audio" label="Калибровка микрофона и авто-озвучка" />
           </div>
         </SettingsBlock>
       </SettingsGroup>

@@ -194,7 +194,7 @@
           <CrossLink
             label="Рантаймы (Локальный ИИ)"
             tab="intelligence"
-            sectionId="section-local"
+            sectionId="section-local-ai"
           />
         </div>
       </div>
