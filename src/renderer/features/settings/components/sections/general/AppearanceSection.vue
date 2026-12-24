@@ -34,7 +34,7 @@
                 :key="theme.id"
                 type="button"
                 @click="store.reactorColorTheme = theme.id"
-                class="group inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 rounded-[var(--radius-control,8px)] border transition-colors cursor-pointer select-none text-left font-sans outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                class="group inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-3 py-1.5 rounded-[var(--radius-control,8px)] border transition-colors cursor-pointer select-none text-left font-sans outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="store.reactorColorTheme === theme.id
                   ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)]'
                   : 'bg-transparent border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"

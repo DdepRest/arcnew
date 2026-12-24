@@ -25,7 +25,7 @@
             :key="`${item.key}-${s}`"
             type="button"
             @click="$emit('select', item.key, s)"
-            class="min-h-[36px] min-w-[36px] px-2.5 py-1 text-xs font-mono font-semibold rounded-[6px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            class="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] px-2.5 py-1 text-xs font-mono font-semibold rounded-[6px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             :class="sizes[item.key] === s
               ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]'
               : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"

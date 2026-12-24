@@ -30,7 +30,7 @@
               <button
                 type="button"
                 @click="store.tabBarPosition = 'top'"
-                class="min-h-[36px] px-3.5 py-1.5 rounded-[7px] text-xs font-sans font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[7px] text-xs font-sans font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="store.tabBarPosition === 'top' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
               >
                 Сверху
@@ -38,7 +38,7 @@
               <button
                 type="button"
                 @click="store.tabBarPosition = 'bottom'"
-                class="min-h-[36px] px-3.5 py-1.5 rounded-[7px] text-xs font-sans font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[7px] text-xs font-sans font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="store.tabBarPosition === 'bottom' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
               >
                 Снизу
@@ -61,7 +61,7 @@
             <button
               type="button"
               @click="isManagingTabs = !isManagingTabs"
-              class="min-h-[40px] px-4 py-1.5 text-xs font-sans font-medium rounded-[var(--radius-control,8px)] transition-colors border cursor-pointer shrink-0 flex items-center gap-1.5 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              class="min-h-[44px] sm:min-h-[40px] px-4 py-1.5 text-xs font-sans font-medium rounded-[var(--radius-control,8px)] transition-colors border cursor-pointer shrink-0 flex items-center gap-1.5 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
               :class="isManagingTabs
                 ? 'bg-[var(--arc-selected)] text-[var(--accent)] border-[rgba(var(--accent-rgb),0.45)]'
                 : 'bg-transparent border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"

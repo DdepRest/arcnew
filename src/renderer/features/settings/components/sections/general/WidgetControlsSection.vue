@@ -33,7 +33,7 @@
                 :key="key"
                 type="button"
                 @click="applyPreset(key)"
-                class="min-h-[40px] px-3.5 py-1.5 rounded-[var(--radius-control,8px)] border text-left transition-colors cursor-pointer select-none outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                class="min-h-[44px] sm:min-h-[40px] px-3.5 py-1.5 rounded-[var(--radius-control,8px)] border text-left transition-colors cursor-pointer select-none outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="store.widgetPreset === key
                   ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)]'
                   : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
@@ -64,7 +64,7 @@
             <button
               type="button"
               @click="resetPositions"
-              class="flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[var(--radius-control,8px)] bg-transparent hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-colors font-sans text-xs font-medium text-[var(--arc-text-primary)] shrink-0 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              class="flex items-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-3.5 py-1.5 rounded-[var(--radius-control,8px)] bg-transparent hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-colors font-sans text-xs font-medium text-[var(--arc-text-primary)] shrink-0 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="{ 'animate-spin': isResetting }" />
               <span>Сбросить</span>
@@ -142,7 +142,7 @@
                 v-model="store.vkAudioUrl"
                 type="text"
                 placeholder="https://vk.ru/audios..."
-                class="w-full min-h-[40px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[var(--radius-control,8px)] px-3 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors placeholder:text-[var(--arc-text-muted)]"
+                class="w-full min-h-[44px] sm:min-h-[40px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[var(--radius-control,8px)] px-3 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors placeholder:text-[var(--arc-text-muted)]"
               />
             </div>
           </SettingsRow>

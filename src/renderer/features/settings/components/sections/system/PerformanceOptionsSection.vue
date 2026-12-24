@@ -32,7 +32,7 @@
                 :key="fps"
                 type="button"
                 @click="store.targetFps = fps"
-                class="min-h-[36px] px-3 py-1 rounded-[7px] text-xs transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                class="min-h-[44px] sm:min-h-[36px] px-3 py-1 rounded-[7px] text-xs transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="[
                   fps === 'auto' ? 'font-sans' : 'font-mono tabular-nums',
                   store.targetFps === fps
@@ -60,7 +60,7 @@
                   :key="q"
                   type="button"
                   @click="store.applyGraphicsPreset(q)"
-                  class="min-h-[36px] px-2.5 py-1 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                  class="min-h-[44px] sm:min-h-[36px] px-2.5 py-1 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                   :class="store.graphicsPreset === q
                     ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold'
                     : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
