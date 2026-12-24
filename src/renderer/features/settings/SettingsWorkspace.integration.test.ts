@@ -28,6 +28,7 @@ import { useSettingsVisibility } from './composables/useSettingsVisibility';
 import { MODEL_REGISTRY, type ModelType } from './components/sections/model-hub.registry';
 import { ProviderManager } from '../../../main/services/llm/providers/provider-manager';
 import { SecretVaultService } from '../../../main/services/security/secret-vault.service';
+import { getSectionMaxWidthClass } from './config/settings-layout.registry';
 
 function compileSfcTemplate(relativeVuePath: string) {
   const fullPath = path.resolve(__dirname, relativeVuePath);
@@ -758,7 +759,9 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       './composables/useSettingsNav': () => import('./composables/useSettingsNav'),
       './stores/settings.store': () => import('./stores/settings.store'),
       './config/releases.registry': () => import('./config/releases.registry'),
+      './config/settings-layout.registry': () => import('./config/settings-layout.registry'),
       './logic/updates-status': () => import('./logic/updates-status'),
+      '../../assets/styles/theme-palettes.tokens': () => import('../../assets/styles/theme-palettes.tokens'),
       '../../components/widgets/presets': () => import('../../components/widgets/presets'),
       '../../services/hotkeys.service': () => import('../../services/hotkeys.service'),
       '../../stores/aiConfig': () => import('../../stores/aiConfig'),
@@ -973,6 +976,11 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
         expect(renderedHtmlIds.has('updates.app.check')).toBe(true);
         expect(renderedHtmlIds.has('section-app-updates')).toBe(false);
       }
+
+      // P2 wrappers apply canonical max-width class from settings-layout.registry
+      if (tab === 'core' || tab === 'system') {
+        expect(html).toContain(getSectionMaxWidthClass(sectionId));
+      }
     }
   });
 
@@ -1117,17 +1125,6 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
               ]);
           }
         }),
-        SettingsSummaryStrip: defineComponent({
-          props: ['items'],
-          setup(props) {
-            return () =>
-              h(
-                'div',
-                { 'data-summary': 'true' },
-                (props.items || []).map((it: any) => h('span', `${it.label}:${it.value}`))
-              );
-          }
-        }),
         SettingsGroup: defineComponent({
           setup(_, { slots }) {
             return () => h('div', slots.default ? slots.default() : []);
@@ -1169,9 +1166,6 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
           hotkeys: mockHotkeys,
           conflictReport: report,
           headerStatus: { label: 'НАЙДЕНО 1 КОНФЛ.', tone: 'warn' },
-          summaryItems: [
-            { label: 'Конфликты клавиш', value: '1 обнаружено', tone: 'warn' }
-          ],
           getHotkeysByCategory: (cat: string) => mockHotkeys.filter((m) => m.category === cat),
           hasCommandConflict: (id: string) => Boolean(report.conflictsByCommandId[id]?.length),
           isComboConflicting: (id: string, combo: string) => {

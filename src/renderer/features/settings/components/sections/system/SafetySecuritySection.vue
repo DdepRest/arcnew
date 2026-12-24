@@ -5,21 +5,21 @@
       categoryLabel="Система"
       title="Безопасность"
       description="Защита файлов, системных команд и сохранность секретных ключей."
-      :statusLabel="store.requireConfirm ? 'ПОДТВЕРЖДЕНИЕ ВКЛ' : 'БЕЗ ЗАПРОСА'"
+      :statusLabel="store.requireConfirm ? 'Подтверждение вкл.' : 'Без запроса'"
       :statusTone="store.requireConfirm ? 'accent' : 'warn'"
       blockCountText="1 группа"
       :compactOnMobile="true"
       :icon="Shield"
     />
 
-    <div class="flex flex-col gap-7">
-      <SettingsGroup
-        indexLabel="01"
-        title="Подтверждение опасных действий"
-        description="Контроль операций с файлами, системными командами и хранилищем ключей."
-        :badgeText="store.requireConfirm ? 'Строгий режим' : 'Без запроса'"
-      >
-        <SettingsBlock title="Политики защиты" subtitle="Контроль перед выполнением">
+    <SettingsGroup
+      indexLabel="01"
+      title="Подтверждение опасных действий"
+      description="Контроль операций с файлами, системными командами и хранилищем ключей."
+      :badgeText="store.requireConfirm ? 'Строгий режим' : 'Без запроса'"
+    >
+      <SettingsBlock variant="plain">
+        <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="system.safety.confirm_destructive"
             label="Запрашивать подтверждение перед удалением"
@@ -47,15 +47,15 @@
           >
             <StatusBadge :status="vaultBadgeStatus" :label="vaultBadgeLabel" />
           </SettingsRow>
+        </div>
+      </SettingsBlock>
+    </SettingsGroup>
 
-          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-            <span class="text-xs text-[var(--arc-text-hint)]">
-              Резервное копирование базы данных (без ключей):
-            </span>
-            <CrossLink tab="system" sectionId="section-storage" label="Открыть «Данные и хранилище»" />
-          </div>
-        </SettingsBlock>
-      </SettingsGroup>
+    <div class="pt-4 border-t border-[var(--arc-divider)] flex flex-wrap items-center gap-x-5 gap-y-2">
+      <span class="text-xs font-sans text-[var(--arc-text-hint)]">
+        Резервное копирование базы данных (без ключей):
+      </span>
+      <CrossLink tab="system" sectionId="section-storage" label="Открыть «Данные и хранилище»" />
     </div>
   </section>
 </template>

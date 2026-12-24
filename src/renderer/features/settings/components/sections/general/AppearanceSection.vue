@@ -1,34 +1,30 @@
 <template>
-  <section id="section-appearance" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-appearance" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
       title="Внешний вид"
-      description="Цветовая тема интерфейса, яркость свечения 3D-ядра и скорость его анимации."
+      description="Цветовая тема интерфейса, яркость свечения 3D-ядра и скорость анимации."
       :statusLabel="activeTheme.displayName"
       statusTone="accent"
       blockCountText="2 группы"
       :compactOnMobile="true"
       :icon="Palette"
-    >
-      <template #summary>
-        <SettingsSummaryStrip :items="summaryItems" />
-      </template>
-    </SettingsSectionHeader>
+    />
 
     <SettingsGroup
       indexLabel="01"
       title="Цвет и свечение"
-      description="Выбор акцента интерфейса и яркости подсветки 3D-ядра."
+      description="Основной акцент интерфейса и яркость подсветки 3D-ядра."
       :badgeText="activeTheme.displayName"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="appearance.theme"
             data-setting-id="appearance.theme"
             label="Цветовая тема"
-            description="Основной цвет акцента кнопок, выделения и подсветки ядра."
+            description="Цвет акцента кнопок, выделения и подсветки ядра."
             data-search="цветовая тема color theme акцент accent реактор"
             layout="stacked"
           >
@@ -38,17 +34,18 @@
                 :key="theme.id"
                 type="button"
                 @click="store.reactorColorTheme = theme.id"
-                class="group inline-flex items-center gap-2 px-3 py-1.5 rounded-[8px] border transition cursor-pointer select-none text-left"
+                class="group inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 rounded-[var(--radius-control,8px)] border transition-colors cursor-pointer select-none text-left font-sans outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="store.reactorColorTheme === theme.id
-                  ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)] shadow-sm'
-                  : 'bg-[var(--arc-block)] border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
+                  ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)]'
+                  : 'bg-transparent border-[var(--arc-hairline)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
                 :title="`${theme.displayName} (${theme.name})`"
+                :aria-pressed="store.reactorColorTheme === theme.id ? 'true' : 'false'"
               >
                 <span
                   class="w-2.5 h-2.5 rounded-full shrink-0"
-                  :style="{ backgroundColor: theme.color, boxShadow: `0 0 8px ${theme.color}` }"
+                  :style="{ backgroundColor: theme.color }"
                 />
-                <span class="text-xs font-mono" :class="store.reactorColorTheme === theme.id ? 'font-semibold text-[var(--arc-text-primary)]' : 'font-normal'">
+                <span class="text-xs font-sans" :class="store.reactorColorTheme === theme.id ? 'font-semibold text-[var(--arc-text-primary)]' : 'font-normal'">
                   {{ theme.displayName }}
                 </span>
               </button>
@@ -81,9 +78,9 @@
       indexLabel="02"
       title="Анимация и реакция на звук"
       description="Темп движения колец ядра и отклик свечения на голос."
-      :badgeText="`${store.reactorSpeed}x · ${store.isAudioReactive ? 'Отклик ВКЛ' : 'Статично'}`"
+      :badgeText="`${store.reactorSpeed}x · ${store.isAudioReactive ? 'Отклик вкл.' : 'Статично'}`"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="appearance.speed"
@@ -114,28 +111,26 @@
             <ArcToggle v-model="store.isAudioReactive" class="shrink-0" />
           </SettingsRow>
         </div>
-
-        <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-          <span class="text-xs font-mono text-[var(--arc-text-machine)] tracking-wide">Связанные разделы:</span>
-          <div class="flex flex-wrap items-center gap-4">
-            <CrossLink tab="system" sectionId="section-graphics" label="Качество и эффекты 3D-ядра" />
-            <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" />
-          </div>
-        </div>
       </SettingsBlock>
     </SettingsGroup>
+
+    <div class="pt-4 border-t border-[var(--arc-divider)] flex flex-wrap items-center gap-x-5 gap-y-2">
+      <span class="text-xs font-sans text-[var(--arc-text-hint)]">Связанные разделы:</span>
+      <CrossLink tab="system" sectionId="section-graphics" label="Качество и эффекты 3D-ядра" />
+      <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" />
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
+import { THEME_PALETTES } from '../../../../../assets/styles/theme-palettes.tokens';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import ArcSlider from '../../../../../components/ui/ArcSlider.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
-import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import CrossLink from '../../primitives/CrossLink.vue';
 import { Palette } from 'lucide-vue-next';
@@ -150,45 +145,14 @@ const reactorPowerPercent = computed({
 });
 
 const themes = [
-  { id: 'gold', displayName: 'Янтарный', name: 'PHOTON_AMBER', color: '#f59e0b' },
-  { id: 'blue', displayName: 'Бирюзовый', name: 'PLASMA_CYAN', color: '#00d4ff' },
-  { id: 'red', displayName: 'Красный', name: 'CRITICAL_RED', color: 'var(--status-err)' },
-  { id: 'purple', displayName: 'Фиолетовый', name: 'SINGULARITY_PURPLE', color: '#a855f7' },
-  { id: 'green', displayName: 'Изумрудный', name: 'HYPER_EMERALD', color: '#34d399' },
+  { id: 'gold', displayName: 'Янтарный', name: 'PHOTON_AMBER', color: THEME_PALETTES.gold.color },
+  { id: 'blue', displayName: 'Бирюзовый', name: 'PLASMA_CYAN', color: THEME_PALETTES.blue.color },
+  { id: 'red', displayName: 'Красный', name: 'CRITICAL_RED', color: THEME_PALETTES.red.color },
+  { id: 'purple', displayName: 'Фиолетовый', name: 'SINGULARITY_PURPLE', color: THEME_PALETTES.purple.color },
+  { id: 'green', displayName: 'Изумрудный', name: 'HYPER_EMERALD', color: THEME_PALETTES.green.color }
 ] as const;
 
 const activeTheme = computed(() => {
   return themes.find(t => t.id === store.reactorColorTheme) || themes[2];
 });
-
-const summaryItems = computed<SummaryStripItem[]>(() => [
-  {
-    label: 'Тема',
-    value: activeTheme.value.displayName,
-    valueKind: 'prose',
-    detail: 'Акцент интерфейса',
-    tone: 'accent'
-  },
-  {
-    label: 'Свечение',
-    value: `${reactorPowerPercent.value}%`,
-    valueKind: 'metric',
-    detail: 'Яркость 3D-ядра',
-    tone: reactorPowerPercent.value > 0 ? 'default' : 'off'
-  },
-  {
-    label: 'Скорость',
-    value: `${store.reactorSpeed}x`,
-    valueKind: 'metric',
-    detail: 'Вращение колец',
-    tone: 'default'
-  },
-  {
-    label: 'Звуковой отклик',
-    value: store.isAudioReactive ? 'Включён' : 'Отключён',
-    valueKind: 'prose',
-    detail: store.isAudioReactive ? 'Пульсация в такт' : 'Статичное свечение',
-    tone: store.isAudioReactive ? 'accent' : 'off'
-  }
-]);
 </script>

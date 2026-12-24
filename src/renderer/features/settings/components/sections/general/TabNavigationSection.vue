@@ -1,12 +1,12 @@
 <template>
-  <section id="section-navigation" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-navigation" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
       :icon="LayoutGrid"
       title="Навигация"
       description="Расположение панели вкладок и выбор разделов для быстрого доступа."
-      :statusLabel="`ЗАКРЕПЛЕНО: ${store.pinnedTabs.length}`"
+      :statusLabel="`Закреплено: ${store.pinnedTabs.length}`"
       statusTone="accent"
       blockCountText="2 группы"
       :compactOnMobile="true"
@@ -18,7 +18,7 @@
       description="Где показывать главные вкладки и какие разделы закрепить на виду."
       :badgeText="store.tabBarPosition === 'top' ? 'Сверху' : 'Снизу'"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="navigation.position"
@@ -26,25 +26,22 @@
             description="Показывать строку вкладок сверху окна или в нижней панели."
             data-search="расположение панелей позиция position tabs вкладки top bottom"
           >
-            <div
-              class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)] shrink-0"
-              :style="{ boxShadow: 'var(--arc-well-shadow)' }"
-            >
+            <div class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
               <button
                 type="button"
                 @click="store.tabBarPosition = 'top'"
-                class="px-3.5 py-1 rounded-[7px] text-xs font-mono font-semibold transition cursor-pointer"
-                :class="store.tabBarPosition === 'top' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] shadow-sm' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
+                class="min-h-[36px] px-3.5 py-1.5 rounded-[7px] text-xs font-sans font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                :class="store.tabBarPosition === 'top' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
               >
-                СВЕРХУ
+                Сверху
               </button>
               <button
                 type="button"
                 @click="store.tabBarPosition = 'bottom'"
-                class="px-3.5 py-1 rounded-[7px] text-xs font-mono font-semibold transition cursor-pointer"
-                :class="store.tabBarPosition === 'bottom' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] shadow-sm' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
+                class="min-h-[36px] px-3.5 py-1.5 rounded-[7px] text-xs font-sans font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                :class="store.tabBarPosition === 'bottom' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
               >
-                СНИЗУ
+                Снизу
               </button>
             </div>
           </SettingsRow>
@@ -56,7 +53,7 @@
             data-search="закрепленные вкладки pinned tabs быстрый доступ"
           >
             <template #badge>
-              <span class="text-xs font-mono text-[var(--arc-text-muted)] ml-1 tabular-nums">
+              <span class="text-xs font-mono text-[var(--arc-text-machine)] ml-1 tabular-nums">
                 ({{ store.pinnedTabs.length }}/{{ allTabs.length }})
               </span>
             </template>
@@ -64,10 +61,10 @@
             <button
               type="button"
               @click="isManagingTabs = !isManagingTabs"
-              class="px-4 py-1.5 text-xs font-mono font-medium rounded-[10px] transition border cursor-pointer shrink-0 flex items-center gap-1.5"
+              class="min-h-[40px] px-4 py-1.5 text-xs font-sans font-medium rounded-[var(--radius-control,8px)] transition-colors border cursor-pointer shrink-0 flex items-center gap-1.5 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
               :class="isManagingTabs
-                ? 'bg-[var(--arc-selected)] text-[var(--accent)] border-[rgba(var(--accent-rgb),0.45)] shadow-sm'
-                : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
+                ? 'bg-[var(--arc-selected)] text-[var(--accent)] border-[rgba(var(--accent-rgb),0.45)]'
+                : 'bg-transparent border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
             >
               <Star class="w-3.5 h-3.5" :class="isManagingTabs ? 'fill-[var(--accent)] text-[var(--accent)]' : ''" />
               <span>{{ isManagingTabs ? 'Готово' : 'Настроить список' }}</span>
@@ -81,40 +78,41 @@
       indexLabel="02"
       :title="isManagingTabs ? 'Выбор вкладок для панели' : 'Закреплённые вкладки'"
       description="Разделы, доступные в один клик."
-      :badgeText="`${store.pinnedTabs.length} активно`"
+      :badgeText="`${store.pinnedTabs.length} / ${allTabs.length}`"
     >
-      <SettingsBlock>
-        <div v-if="!isManagingTabs" class="p-3.5 sm:p-4 flex flex-wrap items-center gap-2">
+      <SettingsBlock variant="plain">
+        <div v-if="!isManagingTabs" class="px-3.5 sm:px-5 py-3 flex flex-wrap items-center gap-2">
           <div
             v-for="tab in store.pinnedTabs"
             :key="tab"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] shrink-0 text-xs font-medium font-mono"
+            class="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-control,8px)] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] shrink-0 text-xs font-sans font-medium"
           >
             <Star class="w-3 h-3 text-[var(--accent)] fill-[var(--accent)] shrink-0" />
             <span>{{ getTabLabel(tab) }}</span>
           </div>
         </div>
 
-        <div v-else class="p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+        <div v-else class="px-3.5 sm:px-5 py-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
           <button
             v-for="tab in allTabs"
             :key="tab"
             type="button"
             @click="toggleTabPin(tab)"
-            class="flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] border transition cursor-pointer select-none text-left"
+            class="flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-[var(--radius-control,8px)] border transition-colors cursor-pointer select-none text-left outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             :class="isTabPinned(tab)
-              ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)] font-medium shadow-sm'
-              : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
+              ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)] font-medium'
+              : 'bg-transparent border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
+            :aria-pressed="isTabPinned(tab) ? 'true' : 'false'"
           >
             <div class="flex items-center gap-2 truncate">
               <Star
                 class="w-3.5 h-3.5 shrink-0"
                 :class="isTabPinned(tab) ? 'fill-[var(--accent)] text-[var(--accent)]' : 'text-[var(--arc-text-muted)]'"
               />
-              <span class="text-xs truncate font-mono">{{ getTabLabel(tab) }}</span>
+              <span class="text-xs font-sans truncate">{{ getTabLabel(tab) }}</span>
             </div>
-            <span class="text-xs font-mono font-bold" :class="isTabPinned(tab) ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)]'">
-              {{ isTabPinned(tab) ? 'ВКЛ' : 'ВЫКЛ' }}
+            <span class="text-xs font-sans font-medium shrink-0" :class="isTabPinned(tab) ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'">
+              {{ isTabPinned(tab) ? 'Включено' : 'Выключено' }}
             </span>
           </button>
         </div>

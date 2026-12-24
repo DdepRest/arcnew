@@ -1,28 +1,24 @@
 <template>
-  <section id="section-widgets" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-widgets" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
       :icon="Layout"
       title="Панели и виджеты"
       description="Готовые раскладки экрана, закрепление, приглушение и выбор отображаемых панелей."
-      :statusLabel="`ВКЛЮЧЕНО: ${enabledWidgetsCount}/5`"
+      :statusLabel="`Включено: ${enabledWidgetsCount} из 5`"
       :statusTone="enabledWidgetsCount > 0 ? 'accent' : 'off'"
       blockCountText="3 группы"
       :compactOnMobile="true"
-    >
-      <template #summary>
-        <SettingsSummaryStrip :items="summaryItems" />
-      </template>
-    </SettingsSectionHeader>
+    />
 
     <SettingsGroup
       indexLabel="01"
       title="Раскладка экрана"
-      description="Быстрый выбор набора панелей и защита от случайного сдвига."
+      description="Выбор набора панелей и защита от случайного сдвига."
       :badgeText="WIDGET_PRESETS[store.widgetPreset]?.label || 'Свой'"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="widgets.presets"
@@ -31,18 +27,19 @@
             data-search="пресеты раскладка виджетов minimal standard full custom"
             layout="stacked"
           >
-            <div class="flex flex-wrap items-center gap-2 w-full">
+            <div class="inline-flex flex-wrap items-center gap-1.5 w-full">
               <button
                 v-for="(p, key) in WIDGET_PRESETS"
                 :key="key"
                 type="button"
                 @click="applyPreset(key)"
-                class="px-3.5 py-1.5 rounded-[9px] border text-left transition cursor-pointer select-none"
+                class="min-h-[40px] px-3.5 py-1.5 rounded-[var(--radius-control,8px)] border text-left transition-colors cursor-pointer select-none outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="store.widgetPreset === key
-                  ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)] shadow-sm'
-                  : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
+                  ? 'bg-[var(--arc-selected)] border-[var(--accent)] text-[var(--arc-text-primary)]'
+                  : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
+                :aria-pressed="store.widgetPreset === key ? 'true' : 'false'"
               >
-                <span class="text-xs font-mono font-bold uppercase" :class="store.widgetPreset === key ? 'text-[var(--accent)]' : 'text-[var(--arc-text-primary)]'">
+                <span class="text-xs font-sans font-semibold" :class="store.widgetPreset === key ? 'text-[var(--accent)]' : 'text-[var(--arc-text-primary)]'">
                   {{ p.label }}
                 </span>
               </button>
@@ -67,10 +64,10 @@
             <button
               type="button"
               @click="resetPositions"
-              class="flex items-center gap-1.5 px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-all duration-200 font-mono text-xs font-semibold text-[var(--arc-text-primary)] shrink-0 cursor-pointer"
+              class="flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[var(--radius-control,8px)] bg-transparent hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-colors font-sans text-xs font-medium text-[var(--arc-text-primary)] shrink-0 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="{ 'animate-spin': isResetting }" />
-              <span>СБРОС</span>
+              <span>Сбросить</span>
             </button>
           </SettingsRow>
         </div>
@@ -80,10 +77,10 @@
     <SettingsGroup
       indexLabel="02"
       title="Фоновое приглушение"
-      description="Снижать яркость неактивных панелей, чтобы не отвлекать от центрального экрана."
-      :badgeText="store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выкл'"
+      description="Снижать яркость неактивных панелей, чтобы не отвлекать от центра экрана."
+      :badgeText="store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выкл.'"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="widgets.dim"
@@ -119,10 +116,10 @@
     <SettingsGroup
       indexLabel="03"
       title="Какие панели показывать"
-      description="Включение отдельных виджетов и их ссылка на VK Музыку."
-      :badgeText="`${enabledWidgetsCount} из 5 активно`"
+      description="Включение отдельных виджетов и адрес VK Музыки."
+      :badgeText="`${enabledWidgetsCount} / 5`"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="widgets.module.music"
@@ -145,7 +142,7 @@
                 v-model="store.vkAudioUrl"
                 type="text"
                 placeholder="https://vk.ru/audios..."
-                class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[8px] px-3 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition placeholder:text-[var(--arc-text-muted)]"
+                class="w-full min-h-[40px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[var(--radius-control,8px)] px-3 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors placeholder:text-[var(--arc-text-muted)]"
               />
             </div>
           </SettingsRow>
@@ -163,7 +160,7 @@
           <SettingsRow
             id="widgets.module.hud"
             label="Системный монитор"
-            description="Показывает нагрузку CPU, память и активные потоки."
+            description="Нагрузка CPU, память и активные потоки."
             data-search="технический hud телеметрия cpu ram"
           >
             <ArcToggle v-model="store.showTechnicalHUD" @update:model-value="onCustomChange" class="shrink-0" />
@@ -198,7 +195,9 @@
         </div>
       </SettingsBlock>
 
-      <WidgetDimensionsBlock :sizes="store.widgetSizes" @select="setWidgetSize" />
+      <div class="border-t border-[var(--arc-divider)] pt-1">
+        <WidgetDimensionsBlock :sizes="store.widgetSizes" @select="setWidgetSize" />
+      </div>
     </SettingsGroup>
   </section>
 </template>
@@ -211,7 +210,6 @@ import ArcSlider from '../../../../../components/ui/ArcSlider.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
-import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import WidgetDimensionsBlock from './WidgetDimensionsBlock.vue';
 import { Layout, RefreshCw } from 'lucide-vue-next';
@@ -229,37 +227,6 @@ const enabledWidgetsCount = computed(() => {
     store.showFpsOverlay
   ].filter(Boolean).length;
 });
-
-const summaryItems = computed<SummaryStripItem[]>(() => [
-  {
-    label: 'Профиль',
-    value: WIDGET_PRESETS[store.widgetPreset]?.label || 'Свой',
-    valueKind: 'prose',
-    detail: 'Набор панелей',
-    tone: 'accent'
-  },
-  {
-    label: 'Активные панели',
-    value: `${enabledWidgetsCount.value} из 5`,
-    valueKind: 'metric',
-    detail: 'На главном экране',
-    tone: enabledWidgetsCount.value > 0 ? 'default' : 'off'
-  },
-  {
-    label: 'Положение',
-    value: store.widgetsLocked ? 'Закреплены' : 'Свободно',
-    valueKind: 'prose',
-    detail: 'Защита от сдвига',
-    tone: store.widgetsLocked ? 'accent' : 'default'
-  },
-  {
-    label: 'Приглушение',
-    value: store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выключено',
-    valueKind: store.widgetsDim ? 'metric' : 'prose',
-    detail: 'Яркость в фоне',
-    tone: store.widgetsDim ? 'default' : 'off'
-  }
-]);
 
 const applyPreset = (key: WidgetPresetKey) => {
   const p = WIDGET_PRESETS[key];
