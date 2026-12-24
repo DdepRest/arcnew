@@ -108,7 +108,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
-import { useSettingsNav } from '../composables/useSettingsNav';
+import { useSettingsNav, resolveTabAndSection } from '../composables/useSettingsNav';
 import { useSettingsVisibility } from '../composables/useSettingsVisibility';
 import { useSettingsStore } from '../stores/settings.store';
 import { evaluateConflicts, type ActiveConflict } from '../logic/conflict-rules';
@@ -135,8 +135,7 @@ const {
   consumeSkipTabScrollRestore,
   isProgrammaticScroll, 
   setProgrammaticScroll,
-  navigateToSection,
-  resolveTabAndSection
+  navigateToSection
 } = useSettingsNav();
 const { isCompactMode } = useSettingsVisibility();
 
