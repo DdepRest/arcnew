@@ -907,7 +907,7 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     const cardIdx = sectionSrc.indexOf('<FullDiagnosticsCard');
     const telemetryIdx = sectionSrc.indexOf('id="system.diag.status"');
     const disclosureIdx = sectionSrc.indexOf('data-testid="advanced-diagnostics-disclosure"');
-    const disclosureCloseIdx = sectionSrc.indexOf('</details>', disclosureIdx);
+    const disclosureCloseIdx = sectionSrc.indexOf('</SettingsDisclosure>', disclosureIdx);
     const exportIdx = sectionSrc.indexOf('id="system.diag.export_json"');
 
     expect(headerIdx).toBeGreaterThan(-1);
@@ -917,6 +917,8 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     expect(disclosureCloseIdx).toBeGreaterThan(disclosureIdx);
     expect(exportIdx).toBeGreaterThan(disclosureCloseIdx);
     expect(cardIdx).toBeLessThan(disclosureIdx);
-    expect(sectionSrc).toContain('const isAdvancedOpen = ref(false);');
+    const disclosureOpenTagStart = sectionSrc.lastIndexOf('<SettingsDisclosure', disclosureIdx);
+    const disclosureOpenTag = sectionSrc.slice(disclosureOpenTagStart, sectionSrc.indexOf('>', disclosureIdx) + 1);
+    expect(disclosureOpenTag).not.toMatch(/\bdefault-?open\b/i);
   });
 });

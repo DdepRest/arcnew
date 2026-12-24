@@ -7,6 +7,7 @@ import { computeSttSubsystemStatus } from '../../logic/voice-status';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import SettingsBlock from '../primitives/SettingsBlock.vue';
+import SettingsDisclosure from '../primitives/SettingsDisclosure.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../primitives/SettingsSummaryStrip.vue';
 import CrossLink from '../primitives/CrossLink.vue';
 import SttEngineSelector from './stt/SttEngineSelector.vue';
@@ -49,27 +50,27 @@ const sttStatus = computed(() =>
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
   {
-    label: 'Выбранный движок',
+    label: 'Движок',
     value: sttStatus.value.providerDisplay,
     detail: sttStatus.value.providerDetail,
     tone: settingsStore.sttProvider ? 'accent' : 'off'
   },
   {
-    label: 'Готовность STT',
+    label: 'Готовность',
     value: sttStatus.value.readinessLabel,
     detail: `${settingsStore.sttModel || 'gigaam-ctc'} · ${sttStatus.value.readinessDetail}`,
     tone: sttStatus.value.readinessTone
   },
   {
-    label: 'AI-постобработка',
-    value: settingsStore.aiPreprocessEnabled ? 'Включена' : 'Отключена',
-    detail: 'Пунктуация и автокоррекция',
+    label: 'Постобработка ИИ',
+    value: settingsStore.aiPreprocessEnabled ? 'Включена' : 'Выключена',
+    detail: 'Пунктуация и исправления',
     tone: settingsStore.aiPreprocessEnabled ? 'accent' : 'off'
   },
   {
-    label: 'Словарь автозамен',
+    label: 'Словарь замен',
     value: `${Object.keys(settingsStore.sttCorrections || {}).length} правил`,
-    detail: 'Пользовательские замены',
+    detail: 'Личные исправления',
     tone: 'default'
   }
 ]);
@@ -77,15 +78,15 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
 
 <template>
   <section id="section-stt" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
-    <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Голос · Подсистема 01"
+      categoryLabel="Голос"
       title="Распознавание речи (STT)"
-      description="Нейросетевой конвейер преобразования голоса в текст (Sherpa / GigaAM / Whisper), постобработка и словарь автозамен."
+      description="Преобразование вашего голоса в текст, автоматическая пунктуация и словарь исправлений."
       :statusLabel="sttStatus.headerLabel"
       :statusTone="sttStatus.headerTone"
-      blockCountText="3 функциональные группы"
+      blockCountText="3 группы"
+      :compactOnMobile="true"
       :icon="Mic"
     >
       <template #summary>
@@ -94,56 +95,61 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
     </SettingsSectionHeader>
 
     <div id="section-stt-content" class="flex flex-col gap-8">
-      <!-- Группа 01: Движок и архитектура распознавания -->
       <SettingsGroup
         indexLabel="01"
-        title="Движок и архитектура распознавания"
-        description="Выбор провайдера STT, режима конвейера и активных весов модели."
+        title="Движок распознавания"
+        description="Выбор сервиса и модели, которая переводит речь в текст."
         :badgeText="settingsStore.sttModel || 'gigaam-ctc'"
       >
         <SettingsBlock>
           <SttEngineSelector />
           <div
             v-if="sttStatus.setupState === 'missing' || sttStatus.setupState === 'consent_required'"
-            class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]"
+            class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]"
           >
             <span class="text-xs font-mono text-[var(--status-warn)]">
               {{ sttStatus.readinessDetail }}
             </span>
-            <CrossLink tab="intelligence" sectionId="section-models" label="Установить модели STT в разделе Модели" />
+            <CrossLink tab="intelligence" sectionId="section-models" label="Установить модели STT в разделе «Модели»" />
           </div>
         </SettingsBlock>
       </SettingsGroup>
 
-      <!-- Группа 02: Постобработка речи -->
       <SettingsGroup
         indexLabel="02"
-        title="Постобработка речи"
-        description="Интеллектуальная автокоррекция оговорок и расстановка пунктуации."
-        :badgeText="settingsStore.aiPreprocessEnabled ? 'AI ВКЛ' : 'Прямой текст'"
+        title="Обработка текста"
+        description="Автоматическая расстановка знаков препинания и правка оговорок."
+        :badgeText="settingsStore.aiPreprocessEnabled ? 'ИИ ВКЛ' : 'Без правки'"
       >
         <SettingsBlock>
           <SttProcessing />
 
-          <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-            <span class="text-xs font-mono text-[var(--arc-text-machine)]">
-              Аппаратный выбор микрофона, калибровка шума и активация по голосу:
+          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+            <span class="text-xs text-[var(--arc-text-hint)]">
+              Выбор микрофона, калибровка шума и слова активации:
             </span>
-            <CrossLink tab="voice" sectionId="section-voice-audio" label="Порог VAD, шумоподавление и слова активации — в разделе Микрофон и активация" />
+            <CrossLink tab="voice" sectionId="section-voice-audio" label="Открыть «Микрофон и активация»" />
           </div>
         </SettingsBlock>
       </SettingsGroup>
 
-      <!-- Группа 03: Пользовательский словарь исправлений -->
       <SettingsGroup
         indexLabel="03"
-        title="Пользовательский словарь исправлений"
-        description="Детерминированная замена частых оговорок и специальных терминов."
-        :badgeText="`${Object.keys(settingsStore.sttCorrections || {}).length} пар`"
+        title="Словарь исправлений"
+        description="Замена частых ошибок распознавания и ваших терминов."
+        :badgeText="`${Object.keys(settingsStore.sttCorrections || {}).length} правил`"
       >
-        <div id="stt.corrections" data-setting-id="stt.corrections" data-search="словарь исправлений corrections dictionary автозамена" class="flex flex-col gap-2">
-          <SttCorrectionsManager data-search="словарь исправлений corrections dictionary автозамена" />
-        </div>
+        <SettingsDisclosure
+          id="stt-corrections-disclosure"
+          title="Открыть словарь автозамен"
+          description="Редкие правила замены слов и специальных названий после распознавания."
+          :badgeText="`${Object.keys(settingsStore.sttCorrections || {}).length} пар`"
+          testId="stt-corrections-disclosure"
+        >
+          <div id="stt.corrections" data-setting-id="stt.corrections" data-search="словарь исправлений corrections dictionary автозамена" class="p-3 sm:p-4 flex flex-col gap-2">
+            <SttCorrectionsManager data-search="словарь исправлений corrections dictionary автозамена" />
+          </div>
+        </SettingsDisclosure>
       </SettingsGroup>
     </div>
   </section>

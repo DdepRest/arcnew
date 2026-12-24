@@ -1,14 +1,14 @@
 <template>
   <section id="section-appearance" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
-    <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Общие · Подсистема 02"
+      categoryLabel="Основные"
       title="Внешний вид"
-      description="Спектральный акцент светового ядра, кинетика вращения колец и аудио-реактивность визуальной среды."
-      :statusLabel="activeTheme.name"
+      description="Цветовая тема интерфейса, яркость свечения 3D-ядра и скорость его анимации."
+      :statusLabel="activeTheme.displayName"
       statusTone="accent"
-      blockCountText="2 функциональные группы"
+      blockCountText="2 группы"
+      :compactOnMobile="true"
       :icon="Palette"
     >
       <template #summary>
@@ -16,21 +16,19 @@
       </template>
     </SettingsSectionHeader>
 
-    <!-- Уровень 2: Группа 01 — Цветовой спектр и свечение -->
     <SettingsGroup
       indexLabel="01"
-      title="Цветовой спектр и свечение"
-      description="Выбор спектрального акцента интерфейса и калибровка яркости эмиссии 3D-ядра."
+      title="Цвет и свечение"
+      description="Выбор акцента интерфейса и яркости подсветки 3D-ядра."
       :badgeText="activeTheme.displayName"
     >
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-          <!-- Theme Selector -->
           <SettingsRow
             id="appearance.theme"
             data-setting-id="appearance.theme"
-            label="Цветовая тема реактора"
-            description="Спектральный акцент светового ядра, фокуса интерактивных элементов и HUD."
+            label="Цветовая тема"
+            description="Основной цвет акцента кнопок, выделения и подсветки ядра."
             data-search="цветовая тема color theme акцент accent реактор"
             layout="stacked"
           >
@@ -57,15 +55,14 @@
             </div>
           </SettingsRow>
 
-          <!-- Glow Intensity Slider -->
           <SettingsRow
             id="appearance.glow"
             data-setting-id="appearance.glow"
-            label="Интенсивность свечения"
-            description="Яркость свечения и плотность частиц энергетического ядра."
+            label="Яркость свечения"
+            description="Интенсивность света и плотности частиц в центре ядра."
             data-search="интенсивность свечения power intensity реактор reactor"
           >
-            <div class="w-48 sm:w-60 shrink-0">
+            <div class="w-full sm:w-60 shrink-0">
               <ArcSlider
                 v-model="reactorPowerPercent"
                 :min="0"
@@ -80,24 +77,22 @@
       </SettingsBlock>
     </SettingsGroup>
 
-    <!-- Уровень 2: Группа 02 — Кинетика и аудио-отклик -->
     <SettingsGroup
       indexLabel="02"
-      title="Кинетика и аудио-реактивность"
-      description="Динамика вращения колец реактора и синхронизация свечения с голосовым трактом."
-      :badgeText="`${store.reactorSpeed}x · ${store.isAudioReactive ? 'Аудио ВКЛ' : 'Статика'}`"
+      title="Анимация и реакция на звук"
+      description="Темп движения колец ядра и отклик свечения на голос."
+      :badgeText="`${store.reactorSpeed}x · ${store.isAudioReactive ? 'Отклик ВКЛ' : 'Статично'}`"
     >
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-          <!-- Animation Speed Slider -->
           <SettingsRow
             id="appearance.speed"
             data-setting-id="appearance.speed"
-            label="Скорость анимации реактора"
-            description="Скорость вращения колец и кинетической пульсации."
+            label="Скорость анимации"
+            description="Скорость вращения и пульсации колец 3D-ядра."
             data-search="скорость анимации speed rotation вращение реактор reactor"
           >
-            <div class="w-48 sm:w-60 shrink-0">
+            <div class="w-full sm:w-60 shrink-0">
               <ArcSlider
                 v-model="store.reactorSpeed"
                 :min="0.5"
@@ -109,23 +104,22 @@
             </div>
           </SettingsRow>
 
-          <!-- Audio Reactivity -->
           <SettingsRow
             id="appearance.audio_reactive"
             data-setting-id="appearance.audio_reactive"
-            label="Аудио-реактивность"
-            description="Реакция кольцевого свечения на голос и системный звук."
+            label="Реакция на звук"
+            description="Свечение колец пульсирует в такт голосу и системным звукам."
             data-search="аудио-реактивность audio reactive визуализация voice feedback"
           >
             <ArcToggle v-model="store.isAudioReactive" class="shrink-0" />
           </SettingsRow>
         </div>
 
-        <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+        <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
           <span class="text-xs font-mono text-[var(--arc-text-machine)] tracking-wide">Связанные разделы:</span>
           <div class="flex flex-wrap items-center gap-4">
-            <CrossLink tab="system" sectionId="section-graphics" label="Шейдеры и сглаживание 3D-Ядра" />
-            <CrossLink tab="core" sectionId="section-widgets" label="Приглушение и раскладка виджетов" />
+            <CrossLink tab="system" sectionId="section-graphics" label="Качество и эффекты 3D-ядра" />
+            <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" />
           </div>
         </div>
       </SettingsBlock>
@@ -157,8 +151,8 @@ const reactorPowerPercent = computed({
 
 const themes = [
   { id: 'gold', displayName: 'Янтарный', name: 'PHOTON_AMBER', color: '#f59e0b' },
-  { id: 'blue', displayName: 'Плазменный бирюзовый', name: 'PLASMA_CYAN', color: '#00d4ff' },
-  { id: 'red', displayName: 'Критический красный', name: 'CRITICAL_RED', color: 'var(--status-err)' },
+  { id: 'blue', displayName: 'Бирюзовый', name: 'PLASMA_CYAN', color: '#00d4ff' },
+  { id: 'red', displayName: 'Красный', name: 'CRITICAL_RED', color: 'var(--status-err)' },
   { id: 'purple', displayName: 'Фиолетовый', name: 'SINGULARITY_PURPLE', color: '#a855f7' },
   { id: 'green', displayName: 'Изумрудный', name: 'HYPER_EMERALD', color: '#34d399' },
 ] as const;
@@ -169,27 +163,27 @@ const activeTheme = computed(() => {
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
   {
-    label: 'Спектральный акцент',
+    label: 'Тема',
     value: activeTheme.value.displayName,
-    detail: activeTheme.value.name,
+    detail: 'Акцент интерфейса',
     tone: 'accent'
   },
   {
-    label: 'Мощность свечения',
+    label: 'Свечение',
     value: `${reactorPowerPercent.value}%`,
-    detail: 'Яркость эмиссии ядра',
+    detail: 'Яркость 3D-ядра',
     tone: reactorPowerPercent.value > 0 ? 'default' : 'off'
   },
   {
-    label: 'Кинетика вращения',
+    label: 'Скорость',
     value: `${store.reactorSpeed}x`,
-    detail: 'Скорость колец реактора',
+    detail: 'Вращение колец',
     tone: 'default'
   },
   {
-    label: 'Аудио-реактивность',
-    value: store.isAudioReactive ? 'Активна' : 'Отключена',
-    detail: store.isAudioReactive ? 'Синхронизация с голосом' : 'Статический контур',
+    label: 'Звуковой отклик',
+    value: store.isAudioReactive ? 'Включён' : 'Отключён',
+    detail: store.isAudioReactive ? 'Пульсация в такт' : 'Статичное свечение',
     tone: store.isAudioReactive ? 'accent' : 'off'
   }
 ]);

@@ -11,12 +11,11 @@
     <!-- Block Header (Optional) -->
     <div
       v-if="title || $slots.header || $slots.actions"
-      class="flex items-center justify-between px-5 py-3.5 border-b border-[var(--arc-divider)]"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
+      class="flex items-center justify-between px-3.5 sm:px-5 py-3 border-b border-[var(--arc-divider)]"
     >
       <div class="flex flex-col gap-0.5 min-w-0">
         <div class="flex items-center gap-2.5 flex-wrap">
-          <component :is="icon" v-if="icon" class="w-4 h-4 text-[var(--accent)] shrink-0" />
+          <component :is="icon" v-if="icon" class="w-4 h-4 text-[var(--arc-text-secondary)] shrink-0" />
           <span class="text-[14px] font-semibold text-[var(--arc-text-primary)] tracking-tight leading-[1.35]">
             {{ title }}
           </span>
@@ -35,26 +34,20 @@
       <slot />
     </div>
 
-    <!-- Collapsible Technical Details Slot (Level 3 Recessed Well) -->
-    <div v-if="$slots.details" class="border-t border-[var(--arc-divider)] bg-[var(--arc-well)]" :style="{ boxShadow: 'var(--arc-well-shadow)' }">
-      <details class="group">
-        <summary class="flex items-center justify-between px-5 py-2.5 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none transition-colors">
-          <span class="flex items-center gap-1.5">
-            <span class="text-xs text-[var(--accent)]">⚙</span>
-            <span>{{ detailsLabel || 'Технические детали' }}</span>
-          </span>
-          <span class="text-xs text-[var(--arc-text-muted)] transition-transform duration-200 group-open:rotate-180">▼</span>
-        </summary>
-        <div class="px-5 py-3.5 border-t border-[var(--arc-divider)] bg-[var(--arc-well)] text-xs">
+    <!-- Collapsible Technical Details Slot via unified SettingsDisclosure -->
+    <div v-if="$slots.details" class="border-t border-[var(--arc-divider)] p-2 sm:p-2.5 bg-[var(--arc-well)]">
+      <SettingsDisclosure :title="detailsLabel || 'Технические детали'">
+        <div class="px-3.5 sm:px-5 py-3.5 text-xs">
           <slot name="details" />
         </div>
-      </details>
+      </SettingsDisclosure>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { Component } from 'vue';
+import SettingsDisclosure from './SettingsDisclosure.vue';
 
 defineProps<{
   title?: string;

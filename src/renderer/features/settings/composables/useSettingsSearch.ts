@@ -105,6 +105,9 @@ export function getSectionMapping(docSec?: string, itemPath?: string): {
   if (sec.includes('4.4 Секция storage') || path.startsWith('settings/system/storage')) {
     return { tab: 'system', sectionId: 'section-storage', catRu: 'Система', catEn: 'System', secRu: 'Данные и хранилище', secEn: 'Data & Storage' };
   }
+  if (sec.includes('4.5 Секция graphics') || path.startsWith('settings/system/graphics')) {
+    return { tab: 'system', sectionId: 'section-graphics', catRu: 'Система', catEn: 'System', secRu: 'Графика и 3D-Ядро', secEn: 'Graphics & 3D Core' };
+  }
   return null;
 }
 

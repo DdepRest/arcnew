@@ -7,12 +7,14 @@ import { getFallbackContourStatus, getLocalContourStatus } from '../../logic/ai-
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import SettingsBlock from '../primitives/SettingsBlock.vue';
 import SettingsRow from '../primitives/SettingsRow.vue';
+import SettingsNotice from '../primitives/SettingsNotice.vue';
+import StatusBadge from '../primitives/StatusBadge.vue';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import CrossLink from '../primitives/CrossLink.vue';
 import RoutingTelemetryStrip from './RoutingTelemetryStrip.vue';
 import RoutingThresholdWell from './RoutingThresholdWell.vue';
 import ArcToggle from '../../../../components/ui/ArcToggle.vue';
-import { GitBranch, ShieldAlert } from 'lucide-vue-next';
+import { GitBranch } from 'lucide-vue-next';
 
 const settingsStore = useSettingsStore();
 const aiConfigStore = useAiConfigStore();
@@ -51,14 +53,14 @@ const fallbackStatus = computed(() => getFallbackContourStatus({
 
 const activeRouteSummary = computed(() => {
   if (settingsStore.forcedOfflineMode) {
-    return { mode: 'Строгий офлайн (только локально)', shortStatus: 'ОФЛАЙН КОНТУР', tone: 'warn' as const, detail: 'Все внешние сетевые запросы заблокированы' };
+    return { mode: 'Строгий офлайн (только локально)', shortStatus: 'ТОЛЬКО ЛОКАЛЬНО', tone: 'warn' as const, detail: 'Все внешние сетевые запросы заблокированы' };
   }
   if (settingsStore.useSmartRouting) {
     return {
-      mode: `Семантический роутер (≤ ${settingsStore.smartRoutingThreshold} симв. → локально)`,
-      shortStatus: 'УМНЫЙ МАРШРУТ',
+      mode: `Автовыбор модели (≤ ${settingsStore.smartRoutingThreshold} симв. → локально)`,
+      shortStatus: 'АВТОВЫБОР',
       tone: 'ok' as const,
-      detail: 'Короткие реплики обрабатываются локально, сложные — в облаке'
+      detail: 'Короткие запросы идут локально, сложные — в облако'
     };
   }
   if (settingsStore.useLocalLLM) {
@@ -66,10 +68,10 @@ const activeRouteSummary = computed(() => {
       mode: settingsStore.localLLMPriority === 'primary' ? 'Приоритет: Локальный ИИ → Облако' : 'Приоритет: Облако → Локальный резерв',
       shortStatus: settingsStore.localLLMPriority === 'primary' ? 'ЛОКАЛЬНЫЙ ПРИОРИТЕТ' : 'ОБЛАЧНЫЙ ПРИОРИТЕТ',
       tone: localContourStatus.value.tone === 'ok' ? ('ok' as const) : ('warn' as const),
-      detail: settingsStore.localLLMPriority === 'primary' ? 'Основной контур — локальный процессор/GPU' : 'Локальный движок используется как фолбек'
+      detail: settingsStore.localLLMPriority === 'primary' ? 'Основной движок — ваш ПК' : 'Локальный движок используется как резерв'
     };
   }
-  return { mode: 'Прямой облачный маршрут', shortStatus: 'ТОЛЬКО ОБЛАКО', tone: 'off' as const, detail: 'Локальный контур отключён, запросы идут через API-шлюзы' };
+  return { mode: 'Только облачный маршрут', shortStatus: 'ТОЛЬКО ОБЛАКО', tone: 'off' as const, detail: 'Локальный ИИ выключен, запросы идут через провайдеров' };
 });
 
 const localRuntimeLabel = computed(() => {
@@ -84,12 +86,13 @@ const localRuntimeLabel = computed(() => {
   <section id="section-routing" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]" :style="{ fontFamily: 'var(--font-ui)' }">
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Интеллект · Подсистема 01"
+      categoryLabel="Интеллект"
       title="Маршрутизация моделей"
-      description="Управление распределением диалоговых запросов между локальным контуром и облачными шлюзами, калибровка семантического роутера и политики автономности."
+      description="Как A.R.C. выбирает между локальной моделью на вашем ПК и облачными провайдерами."
       :statusLabel="activeRouteSummary.shortStatus"
       :statusTone="activeRouteSummary.tone"
-      blockCountText="2 функциональные группы"
+      blockCountText="2 группы"
+      :compactOnMobile="true"
       :icon="GitBranch"
     >
       <template #summary>
@@ -105,23 +108,20 @@ const localRuntimeLabel = computed(() => {
 
     <SettingsGroup
       indexLabel="01"
-      title="Логика распределения запросов"
-      description="Правила автоматического выбора между локальной моделью и облачными API по длине и приоритету."
+      title="Выбор модели для ответа"
+      description="Правила автоматического переключения между локальной моделью и облачными API."
       :badgeText="settingsStore.useSmartRouting ? `Порог: ${settingsStore.smartRoutingThreshold} симв.` : 'Ручной приоритет'"
     >
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="router.smartRouting"
-            label="Семантический роутер (Умный маршрут)"
-            description="Автоматическое разделение запросов между быстрой локальной моделью и облачным API по длине и сложности."
+            label="Умный выбор маршрута"
+            description="Автоматически отправлять простые запросы локальной модели, а сложные — в облако."
             data-search="семантический роутер умный маршрут smart routing автовыбор"
           >
             <div class="flex items-center gap-3 shrink-0">
-              <span class="inline-flex items-center gap-1.5 text-xs font-mono font-medium tabular-nums" :class="settingsStore.useSmartRouting ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
-                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="settingsStore.useSmartRouting ? 'bg-[var(--status-ok)]' : 'bg-[var(--arc-text-muted)]'"></span>
-                <span>{{ settingsStore.useSmartRouting ? 'Активен' : 'Отключён' }}</span>
-              </span>
+              <StatusBadge :status="settingsStore.useSmartRouting ? 'ok' : 'off'" :label="settingsStore.useSmartRouting ? 'Включён' : 'Выключен'" />
               <ArcToggle v-model="settingsStore.useSmartRouting" data-setting-id="router.smartRouting" />
             </div>
           </SettingsRow>
@@ -130,12 +130,12 @@ const localRuntimeLabel = computed(() => {
 
           <SettingsRow
             id="localai.priority"
-            label="Базовый приоритет исполнения"
-            description="Определяет, какой контур отвечает первым при отключённом семантическом роутере или равном приоритете."
-            :tech="settingsStore.forcedOfflineMode ? 'Внимание: активен принудительный офлайн-режим (облачный контур заблокирован)' : undefined"
+            label="Основной приоритет"
+            description="Какой вариант использовать первым, если умный выбор выключен."
+            :tech="settingsStore.forcedOfflineMode ? 'Активен принудительный офлайн-режим (облако заблокировано)' : undefined"
             data-search="приоритет локального ии local priority сначала облако сначала локальная"
           >
-            <div class="flex gap-1.5 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0" :style="{ boxShadow: 'var(--arc-well-shadow)' }" data-setting-id="localai.priority">
+            <div class="flex flex-wrap max-w-full gap-1.5 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0" :style="{ boxShadow: 'var(--arc-well-shadow)' }" data-setting-id="localai.priority">
               <button
                 type="button"
                 class="py-1.5 px-3.5 rounded-[7px] text-xs font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
@@ -160,28 +160,25 @@ const localRuntimeLabel = computed(() => {
       </SettingsBlock>
     </SettingsGroup>
 
-    <SettingsGroup indexLabel="02" title="Оркестрация генерации и автономность" description="Потоковый вывод токенов, строгая сетевая изоляция и автоматическая разгрузка видеокарты в фоне.">
+    <SettingsGroup indexLabel="02" title="Ответы и автономность" description="Постепенный вывод текста, работа без интернета и экономия видеокарты в фоне.">
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-          <SettingsRow id="providers.streaming" label="Потоковая генерация ответов (LLM Streaming)" description="Отображать ответ по мере генерации токенов в реальном времени." data-search="потоковая генерация streaming llm tokens">
+          <SettingsRow id="providers.streaming" label="Потоковый вывод ответов" description="Показывать текст ответа по мере генерации, не дожидаясь окончания." termTitle="LLM Streaming" data-search="потоковая генерация streaming llm tokens">
             <div class="flex items-center gap-3 shrink-0">
-              <span class="inline-flex items-center gap-1.5 text-xs font-mono font-medium tabular-nums" :class="settingsStore.llmStreamingEnabled ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
-                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="settingsStore.llmStreamingEnabled ? 'bg-[var(--status-ok)]' : 'bg-[var(--arc-text-muted)]'"></span>
-                <span>{{ settingsStore.llmStreamingEnabled ? 'Вкл' : 'Выкл' }}</span>
-              </span>
+              <StatusBadge :status="settingsStore.llmStreamingEnabled ? 'ok' : 'off'" :label="settingsStore.llmStreamingEnabled ? 'Вкл' : 'Выкл'" />
               <ArcToggle v-model="settingsStore.llmStreamingEnabled" data-setting-id="providers.streaming" />
             </div>
           </SettingsRow>
 
-          <SettingsRow id="localai.forcedOfflineMode" label="Принудительный офлайн-режим" description="Блокировать все сетевые запросы к внешним облачным сервисам ИИ и работать строго локально." data-search="принудительный офлайн forced offline mode без интернета" data-setting-id="localai.forcedOfflineMode">
+          <SettingsRow id="localai.forcedOfflineMode" label="Принудительный офлайн-режим" description="Запретить все запросы к облачным сервисам ИИ и работать только локально." data-search="принудительный офлайн forced offline mode без интернета" data-setting-id="localai.forcedOfflineMode">
             <ArcToggle v-model="settingsStore.forcedOfflineMode" />
           </SettingsRow>
 
           <SettingsRow
             id="localai.cloudLlmInGameMode"
-            label="Облачные API в фоновом режиме"
-            description="При сворачивании окна переключать инференс на облачный шлюз для освобождения видеокарты."
-            :tech="settingsStore.forcedOfflineMode ? 'Недоступно при включённом принудительном офлайн-режиме' : undefined"
+            label="Облачные модели в фоне"
+            description="Когда окно свёрнуто, переходить на облако, чтобы освободить видеокарту."
+            :tech="settingsStore.forcedOfflineMode ? 'Недоступно при включённом офлайн-режиме' : undefined"
             :disabled="settingsStore.forcedOfflineMode"
             data-search="эко режим облако фоновый режим stealth eco cloud"
             data-setting-id="localai.cloudLlmInGameMode"
@@ -190,20 +187,19 @@ const localRuntimeLabel = computed(() => {
           </SettingsRow>
         </div>
 
-        <div v-if="settingsStore.forcedOfflineMode && !settingsStore.useLocalLLM" class="px-5 py-3.5 border-t border-[var(--status-warn)]/30 bg-[var(--arc-well)] flex flex-wrap items-center justify-between gap-3" :style="{ boxShadow: 'var(--arc-well-shadow)' }">
-          <div class="flex items-center gap-2 text-xs text-[var(--status-warn)]">
-            <ShieldAlert class="w-4 h-4 shrink-0" />
-            <span>Офлайн-режим включён, но локальный ИИ деактивирован. Включите локальный контур для работы диалогов.</span>
+        <SettingsNotice v-if="settingsStore.forcedOfflineMode && !settingsStore.useLocalLLM" tone="warn" title="Локальный ИИ отключён">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span>Офлайн-режим включён, но локальная модель выключена. Включите её, чтобы продолжить диалоги.</span>
+            <CrossLink label="Открыть «Локальный ИИ»" tab="intelligence" sectionId="section-local-ai" />
           </div>
-          <CrossLink label="Открыть Локальный ИИ" tab="intelligence" sectionId="section-local-ai" />
-        </div>
+        </SettingsNotice>
 
-        <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+        <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
           <span class="text-xs font-mono text-[var(--arc-text-machine)] tracking-wide">Связанные разделы:</span>
           <div class="flex flex-wrap items-center gap-4">
             <CrossLink label="Облачные провайдеры" tab="intelligence" sectionId="section-providers" />
-            <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local-ai" />
-            <CrossLink label="Кэширование и хранилище" tab="system" sectionId="section-storage" />
+            <CrossLink label="Локальный ИИ" tab="intelligence" sectionId="section-local-ai" />
+            <CrossLink label="Хранилище и кэш" tab="system" sectionId="section-storage" />
           </div>
         </div>
       </SettingsBlock>

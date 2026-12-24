@@ -1,35 +1,33 @@
 <template>
   <section id="section-widgets" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
-    <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Общие · Подсистема 04"
+      categoryLabel="Основные"
       :icon="Layout"
       title="Панели и виджеты"
-      description="Пресеты раскладки, закрепление информационных приборов HUD и индивидуальные габариты виджетов."
+      description="Готовые раскладки экрана, закрепление, приглушение и выбор отображаемых панелей."
       :statusLabel="`ВКЛЮЧЕНО: ${enabledWidgetsCount}/5`"
       :statusTone="enabledWidgetsCount > 0 ? 'accent' : 'off'"
-      blockCountText="3 функциональные группы"
+      blockCountText="3 группы"
+      :compactOnMobile="true"
     >
       <template #summary>
         <SettingsSummaryStrip :items="summaryItems" />
       </template>
     </SettingsSectionHeader>
 
-    <!-- Уровень 2: Группа 01 — Пресеты рабочего пространства -->
     <SettingsGroup
       indexLabel="01"
-      title="Пресеты рабочего пространства"
-      description="Готовые профили расположения приборов и фиксация координат на экране."
+      title="Раскладка экрана"
+      description="Быстрый выбор набора панелей и защита от случайного сдвига."
       :badgeText="WIDGET_PRESETS[store.widgetPreset]?.label || 'Свой'"
     >
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-          <!-- Presets Row (stacked to prevent button row from crushing label) -->
           <SettingsRow
             id="widgets.presets"
-            label="Готовые профили расположения"
-            description="Быстрое переключение между минималистичным, стандартным и полным набором приборов."
+            label="Готовые профили"
+            description="Переключение между минимальным, стандартным и полным набором панелей."
             data-search="пресеты раскладка виджетов minimal standard full custom"
             layout="stacked"
           >
@@ -51,21 +49,19 @@
             </div>
           </SettingsRow>
 
-          <!-- Lock Panels Toggle -->
           <SettingsRow
             id="widgets.lock"
-            label="Закрепить панели на рабочем столе"
-            description="Блокировка перемещения и перетаскивания виджетов для защиты от случайного сдвига."
+            label="Закрепить панели"
+            description="Запретить перетаскивание виджетов, чтобы случайно не сдвинуть их."
             data-search="закрепить панели блокировка lock widgets"
           >
             <ArcToggle v-model="store.widgetsLocked" class="shrink-0" />
           </SettingsRow>
 
-          <!-- Reset Positions -->
           <SettingsRow
             id="widgets.reset_positions"
-            label="Сброс координат виджетов"
-            description="Возвращает все панели и виджеты в исходные точки экрана."
+            label="Вернуть позиции по умолчанию"
+            description="Сбросить координаты всех панелей к исходным значениям."
             data-search="сбросить положение виджетов reset positions"
           >
             <button
@@ -81,11 +77,10 @@
       </SettingsBlock>
     </SettingsGroup>
 
-    <!-- Уровень 2: Группа 02 — Фоновое приглушение -->
     <SettingsGroup
       indexLabel="02"
       title="Фоновое приглушение"
-      description="Автоматическое снижение яркости неактивных приборов для фокуса на 3D-Ядре."
+      description="Снижать яркость неактивных панелей, чтобы не отвлекать от центрального экрана."
       :badgeText="store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выкл'"
     >
       <SettingsBlock>
@@ -93,7 +88,7 @@
           <SettingsRow
             id="widgets.dim"
             label="Приглушать неактивные виджеты"
-            description="Снижать яркость неактивных панелей в фоне; восстановление 100% при наведении курсора."
+            description="Полная яркость возвращается при наведении курсора."
             data-search="приглушать виджеты прозрачность затемнение widgets dim"
           >
             <ArcToggle v-model="store.widgetsDim" class="shrink-0" />
@@ -102,11 +97,11 @@
           <SettingsRow
             v-if="store.widgetsDim"
             id="widgets.dim_opacity"
-            label="Яркость панелей в фоне"
-            description="Уровень фоновой непрозрачности для неактивных виджетов."
+            label="Яркость в фоне"
+            description="Прозрачность панелей, когда вы с ними не работаете."
             data-search="яркость в фоне opacity widgets"
           >
-            <div class="w-48 sm:w-60 shrink-0">
+            <div class="w-full sm:w-60 shrink-0">
               <ArcSlider
                 v-model="store.widgetDimOpacity"
                 :min="10"
@@ -121,48 +116,31 @@
       </SettingsBlock>
     </SettingsGroup>
 
-    <!-- Уровень 2: Группа 03 — Модули приборов дока -->
     <SettingsGroup
       indexLabel="03"
-      title="Модули приборов HUD"
-      description="Индивидуальное включение и выбор типоразмера (S / M / L) каждого системного прибора."
+      title="Какие панели показывать"
+      description="Включение отдельных виджетов и их ссылка на VK Музыку."
       :badgeText="`${enabledWidgetsCount} из 5 активно`"
     >
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-          <!-- 1. Music Widget -->
           <SettingsRow
             id="widgets.module.music"
             label="Музыкальный хаб"
-            description="Медиа-капсула, визуализатор трека и интеграция VK Музыки."
+            description="Плеер, визуализатор трека и VK Музыка."
             data-search="музыкальный хаб music player vk"
           >
-            <div class="flex items-center gap-3">
-              <div class="inline-flex gap-0.5 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button
-                  v-for="s in (['S', 'M', 'L'] as const)"
-                  :key="'music-' + s"
-                  type="button"
-                  @click="setWidgetSize('music', s)"
-                  class="px-2.5 py-0.5 text-xs font-mono font-bold rounded-[6px] transition cursor-pointer"
-                  :class="store.widgetSizes['music'] === s ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
-                >
-                  {{ s }}
-                </button>
-              </div>
-              <ArcToggle v-model="store.showMusicWidget" @update:model-value="onCustomChange" class="shrink-0" />
-            </div>
+            <ArcToggle v-model="store.showMusicWidget" @update:model-value="onCustomChange" class="shrink-0" />
           </SettingsRow>
 
-          <!-- 1a. Music Widget VK URL -->
           <SettingsRow
             id="widgets.module.music_url"
             data-setting-id="widgets.module.music_url"
             label="Ссылка на VK Музыку"
-            description="Плейлист или аудиозаписи для воспроизведения в музыкальном виджете."
+            description="Адрес плейлиста или аудиозаписей для музыкального виджета."
             data-search="vk music вк музыка интеграция плейлист виджет ссылка url"
           >
-            <div class="w-72 max-w-full">
+            <div class="w-full sm:w-72 max-w-full">
               <input
                 v-model="store.vkAudioUrl"
                 type="text"
@@ -172,114 +150,55 @@
             </div>
           </SettingsRow>
 
-          <!-- 1b. Music Widget Auto-hide on Pause -->
           <SettingsRow
             id="widgets.module.music_autohide"
             data-setting-id="widgets.module.music_autohide"
             label="Скрывать на паузе"
-            description="Автоматически прятать музыкальный виджет при остановке трека."
+            description="Автоматически убирать музыкальную панель, когда трек остановлен."
             data-search="скрывать на паузе autohide музыкальный виджет vk"
           >
             <ArcToggle v-model="store.autoHideMusicWidget" class="shrink-0" />
           </SettingsRow>
 
-          <!-- 2. Technical HUD -->
           <SettingsRow
             id="widgets.module.hud"
-            label="Технический HUD"
-            description="Мониторинг ресурсов в реальном времени: тактовая частота, CPU, RAM и системные потоки."
+            label="Системный монитор"
+            description="Показывает нагрузку CPU, память и активные потоки."
             data-search="технический hud телеметрия cpu ram"
           >
-            <div class="flex items-center gap-3">
-              <div class="inline-flex gap-0.5 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button
-                  v-for="s in (['S', 'M', 'L'] as const)"
-                  :key="'tech-hud-' + s"
-                  type="button"
-                  @click="setWidgetSize('tech-hud', s)"
-                  class="px-2.5 py-0.5 text-xs font-mono font-bold rounded-[6px] transition cursor-pointer"
-                  :class="store.widgetSizes['tech-hud'] === s ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
-                >
-                  {{ s }}
-                </button>
-              </div>
-              <ArcToggle v-model="store.showTechnicalHUD" @update:model-value="onCustomChange" class="shrink-0" />
-            </div>
+            <ArcToggle v-model="store.showTechnicalHUD" @update:model-value="onCustomChange" class="shrink-0" />
           </SettingsRow>
 
-          <!-- 3. Timeline Widget -->
           <SettingsRow
             id="widgets.module.timeline"
-            label="Таймлайн ИИ-действий"
-            description="Хронологический поток задач, событий оркестратора и системных вызовов."
+            label="Лента действий ИИ"
+            description="Список последних задач, команд и событий."
             data-search="таймлайн ии действий timeline events"
           >
-            <div class="flex items-center gap-3">
-              <div class="inline-flex gap-0.5 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button
-                  v-for="s in (['S', 'M', 'L'] as const)"
-                  :key="'timeline-' + s"
-                  type="button"
-                  @click="setWidgetSize('timeline', s)"
-                  class="px-2.5 py-0.5 text-xs font-mono font-bold rounded-[6px] transition cursor-pointer"
-                  :class="store.widgetSizes['timeline'] === s ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
-                >
-                  {{ s }}
-                </button>
-              </div>
-              <ArcToggle v-model="store.showTimelineWidget" @update:model-value="onCustomChange" class="shrink-0" />
-            </div>
+            <ArcToggle v-model="store.showTimelineWidget" @update:model-value="onCustomChange" class="shrink-0" />
           </SettingsRow>
 
-          <!-- 4. Smart Router Widget -->
           <SettingsRow
             id="widgets.module.router"
-            label="Схема умного роутера"
-            description="Визуальная диаграмма маршрутизации запросов между LLM моделями."
+            label="Схема маршрутизатора"
+            description="Наглядная схема выбора моделей для запросов."
             data-search="схема умного роутера smart router widget"
           >
-            <div class="flex items-center gap-3">
-              <div class="inline-flex gap-0.5 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button
-                  v-for="s in (['S', 'M', 'L'] as const)"
-                  :key="'smart-router-' + s"
-                  type="button"
-                  @click="setWidgetSize('smart-router', s)"
-                  class="px-2.5 py-0.5 text-xs font-mono font-bold rounded-[6px] transition cursor-pointer"
-                  :class="store.widgetSizes['smart-router'] === s ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
-                >
-                  {{ s }}
-                </button>
-              </div>
-              <ArcToggle v-model="store.showSmartRouterWidget" @update:model-value="onCustomChange" class="shrink-0" />
-            </div>
+            <ArcToggle v-model="store.showSmartRouterWidget" @update:model-value="onCustomChange" class="shrink-0" />
           </SettingsRow>
 
-          <!-- 5. FPS Overlay -->
           <SettingsRow
             id="widgets.module.fps"
-            label="FPS Оверлей"
-            description="Компактный индикатор частоты кадров графического рендера Three.js."
+            label="Счётчик FPS"
+            description="Компактное показание частоты кадров 3D-сцены."
             data-search="fps оверлей frames per second webgl"
           >
-            <div class="flex items-center gap-3">
-              <div class="inline-flex gap-0.5 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button
-                  v-for="s in (['S', 'M', 'L'] as const)"
-                  :key="'fps-' + s"
-                  type="button"
-                  @click="setWidgetSize('fps', s)"
-                  class="px-2.5 py-0.5 text-xs font-mono font-bold rounded-[6px] transition cursor-pointer"
-                  :class="store.widgetSizes['fps'] === s ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
-                >
-                  {{ s }}
-                </button>
-              </div>
-              <ArcToggle v-model="store.showFpsOverlay" @update:model-value="onCustomChange" class="shrink-0" />
-            </div>
+            <ArcToggle v-model="store.showFpsOverlay" @update:model-value="onCustomChange" class="shrink-0" />
           </SettingsRow>
         </div>
       </SettingsBlock>
+
+      <WidgetDimensionsBlock :sizes="store.widgetSizes" @select="setWidgetSize" />
     </SettingsGroup>
   </section>
 </template>
@@ -294,6 +213,7 @@ import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
+import WidgetDimensionsBlock from './WidgetDimensionsBlock.vue';
 import { Layout, RefreshCw } from 'lucide-vue-next';
 import { WIDGET_PRESETS, type WidgetPresetKey } from '../../../../../components/widgets/presets';
 
@@ -312,27 +232,27 @@ const enabledWidgetsCount = computed(() => {
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
   {
-    label: 'Активный профиль',
-    value: WIDGET_PRESETS[store.widgetPreset]?.label || 'Пользовательский',
-    detail: 'Шаблон раскладки HUD',
+    label: 'Профиль',
+    value: WIDGET_PRESETS[store.widgetPreset]?.label || 'Свой',
+    detail: 'Набор панелей',
     tone: 'accent'
   },
   {
-    label: 'Включено приборов',
+    label: 'Активные панели',
     value: `${enabledWidgetsCount.value} из 5`,
-    detail: 'Отображаются над ядром',
+    detail: 'На главном экране',
     tone: enabledWidgetsCount.value > 0 ? 'default' : 'off'
   },
   {
-    label: 'Фиксация координат',
-    value: store.widgetsLocked ? 'Закреплены' : 'Свободное перетаскивание',
+    label: 'Положение',
+    value: store.widgetsLocked ? 'Закреплены' : 'Свободно',
     detail: 'Защита от сдвига',
     tone: store.widgetsLocked ? 'accent' : 'default'
   },
   {
-    label: 'Фоновое затухание',
-    value: store.widgetsDim ? `${store.widgetDimOpacity}% яркости` : 'Без затухания (100%)',
-    detail: 'В неактивном состоянии',
+    label: 'Приглушение',
+    value: store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выключено',
+    detail: 'Яркость в фоне',
     tone: store.widgetsDim ? 'default' : 'off'
   }
 ]);

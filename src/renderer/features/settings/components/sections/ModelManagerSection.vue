@@ -6,12 +6,13 @@
     <!-- Уровень 1: Workspace Header + Аппаратный профиль памяти -->
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Интеллект · Подсистема 04"
+      categoryLabel="Интеллект"
       title="Модели и загрузки"
-      description="Централизованный каталог языковых (GGUF) и речевых (STT/TTS) моделей, оценка аппаратной совместимости по памяти и управление локальными весами."
+      description="Каталог языковых и голосовых моделей, проверка совместимости по памяти и управление файлами на диске."
       :statusLabel="modelsHeaderStatus.label"
       :statusTone="modelsHeaderStatus.tone"
       :blockCountText="compatibleCount !== null ? `${compatibleCount} из ${totalModelsCount} совместимо` : `— из ${totalModelsCount} · память не определена`"
+      :compactOnMobile="true"
       :icon="HardDrive"
     >
       <template #summary>
@@ -97,10 +98,6 @@
         v-if="hasAnyActiveDownload || activeSttVerification"
         class="p-4 rounded-[16px] bg-[var(--arc-block)] border flex flex-col gap-2.5"
         :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'border-[var(--status-warn)]/40' : 'border-[var(--status-ok)]/35'"
-        :style="{
-          background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
-          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)'
-        }"
       >
         <div class="flex items-center justify-between gap-2 text-xs font-mono tabular-nums">
           <span :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0">
@@ -150,10 +147,6 @@
         v-else
         class="p-4 rounded-[16px] bg-[var(--arc-block)] border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         :class="diskCheckStatus === 'ERROR' ? 'border-[var(--status-err)]/40' : diskCheckStatus === 'UNAVAILABLE' ? 'border-[var(--status-warn)]/35' : 'border-[var(--arc-hairline)]'"
-        :style="{
-          background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
-          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)'
-        }"
       >
         <div class="flex items-center gap-3 min-w-0">
           <div class="p-2 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] shrink-0" :class="diskBannerStyle.iconCls">
@@ -199,14 +192,9 @@
         </div>
       </div>
 
-      <!-- Сообщение об ошибке загрузки, если возникло -->
-      <div
-        v-if="downloadActionError"
-        class="px-3.5 py-2.5 rounded-[12px] bg-[var(--arc-block)] border border-[var(--status-err)]/35 text-xs font-mono text-[var(--status-err)] flex items-center gap-2"
-      >
-        <AlertTriangle class="w-4 h-4 shrink-0" />
-        <span>{{ downloadActionError }}</span>
-      </div>
+      <SettingsNotice v-if="downloadActionError" tone="err">
+        {{ downloadActionError }}
+      </SettingsNotice>
     </SettingsGroup>
 
     <!-- Уровень 2: Функциональная группа 2 — Каталог моделей и фильтрация -->
@@ -219,10 +207,6 @@
       <!-- Панель фильтрации и поиска -->
       <div
         class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between p-3.5 rounded-[16px] bg-[var(--arc-block)] border border-[var(--arc-hairline)]"
-        :style="{
-          background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
-          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.45)'
-        }"
       >
         <!-- Табы типов моделей + Поиск -->
         <div class="flex flex-wrap items-center gap-2.5">
@@ -251,7 +235,7 @@
 
         <!-- Сортировка, фильтр размера и чекбокс совместимости -->
         <div class="flex flex-wrap items-center gap-2.5">
-          <div class="w-48 shrink-0">
+          <div class="w-full sm:w-48 shrink-0">
             <ArcSelect
               size="sm"
               :model-value="sortBy"
@@ -264,7 +248,7 @@
             />
           </div>
 
-          <div class="w-36 shrink-0">
+          <div class="w-full sm:w-36 shrink-0">
             <ArcSelect
               size="sm"
               :model-value="sizeFilter"
@@ -345,6 +329,7 @@ import { useModelHubSession } from '../../composables/useModelHubSession';
 import { useModelManagerConfig } from '../../composables/useModelManagerConfig';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
+import SettingsNotice from '../primitives/SettingsNotice.vue';
 import CrossLink from '../primitives/CrossLink.vue';
 import ArcSelect from '../../../../components/ui/ArcSelect.vue';
 import ModelCard from './models/ModelCard.vue';

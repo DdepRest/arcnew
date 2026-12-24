@@ -5,11 +5,13 @@ import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import SettingsBlock from '../primitives/SettingsBlock.vue';
 import SettingsRow from '../primitives/SettingsRow.vue';
+import SettingsNotice from '../primitives/SettingsNotice.vue';
+import StatusBadge from '../primitives/StatusBadge.vue';
 import CrossLink from '../primitives/CrossLink.vue';
 import ArcToggle from '../../../../components/ui/ArcToggle.vue';
 import BuiltinModelCard from './localAI/BuiltinModelCard.vue';
 import OllamaEngineCard from './localAI/OllamaEngineCard.vue';
-import { Cpu, Info } from 'lucide-vue-next';
+import { Cpu } from 'lucide-vue-next';
 
 import { formatCheckedAtTime } from '../../logic/provider-validation';
 
@@ -106,12 +108,13 @@ const engineReadinessDisplay = computed(() => {
     <!-- Уровень 1: Workspace Header + Сводка локального контура -->
     <SettingsSectionHeader 
       variant="workspace"
-      categoryLabel="Интеллект · Подсистема 03"
+      categoryLabel="Интеллект"
       title="Локальный ИИ" 
-      description="Автономные рантаймы инференса на процессоре и видеокарте: встроенный движок GGUF и интеграция с внешним сервером Ollama."
+      description="Запуск языковых моделей прямо на вашем компьютере: встроенный движок GGUF и сервер Ollama."
       :statusLabel="localHeaderStatus.label"
       :statusTone="localHeaderStatus.tone"
-      blockCountText="2 рантайма исполнения"
+      blockCountText="2 движка"
+      :compactOnMobile="true"
       :icon="Cpu" 
     >
       <template #summary>
@@ -147,30 +150,21 @@ const engineReadinessDisplay = computed(() => {
       </template>
     </SettingsSectionHeader>
 
-    <!-- Уровень 2: Функциональная группа 1 — Управление локальным контуром -->
     <SettingsGroup
       indexLabel="01"
-      title="Управление локальным контуром"
-      description="Активация локального инференса на CPU/GPU и разрешение фоновой подгрузки весов моделей."
+      title="Управление локальным ИИ"
+      description="Включение обработки запросов на вашем ПК и разрешение фоновой загрузки моделей."
     >
       <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-hairline)]">
-          <!-- Главный переключатель -->
           <SettingsRow
             id="localai.master"
-            label="Главный переключатель локального ИИ"
-            description="Разрешить обработку диалоговых запросов на вашем процессоре или видеокарте без передачи в облако."
+            label="Включить локальный ИИ"
+            description="Обрабатывать запросы на процессоре или видеокарте без отправки в интернет."
             data-search="локальный движок use local llm offline офлайн"
           >
             <template #badge>
-              <span 
-                class="px-2 py-0.5 rounded text-xs font-mono font-semibold uppercase tracking-wider border"
-                :class="settingsStore.useLocalLLM 
-                  ? 'bg-[var(--arc-plane)] text-[var(--status-ok)] border-[var(--status-ok)]/30' 
-                  : 'bg-[var(--arc-hover)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)]'"
-              >
-                {{ settingsStore.useLocalLLM ? 'АКТИВЕН' : 'ОТКЛЮЧЕН' }}
-              </span>
+              <StatusBadge :status="settingsStore.useLocalLLM ? 'ok' : 'off'" :label="settingsStore.useLocalLLM ? 'АКТИВЕН' : 'ВЫКЛЮЧЕН'" />
             </template>
             <ArcToggle 
               v-model="settingsStore.useLocalLLM" 
@@ -178,11 +172,10 @@ const engineReadinessDisplay = computed(() => {
             />
           </SettingsRow>
 
-          <!-- Автозагрузка больших моделей (>500 МБ) -->
           <SettingsRow
             id="localai.autoDownloadLargeModels"
             label="Автозагрузка больших моделей (> 500 МБ)"
-            description="Разрешить автоматическое фоновое скачивание тяжелых локальных моделей при недоступности облака."
+            description="Автоматически скачивать локальные модели в фоне, если облако недоступно."
             data-search="автоскачивание больших моделей auto download large models 500mb"
             data-setting-id="localai.autoDownloadLargeModels"
           >
@@ -192,9 +185,9 @@ const engineReadinessDisplay = computed(() => {
           </SettingsRow>
         </div>
 
-        <div class="px-4 sm:px-5 py-3 border-t border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-plane)]">
+        <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-plane)]">
           <span class="text-xs text-[var(--arc-text-muted)]">
-            Приоритет «Облако ↔ Локальная» и принудительный офлайн-режим настраиваются в разделе маршрутизации.
+            Приоритет «Облако ↔ Локальная» и офлайн-режим задаются в маршрутизации.
           </span>
           <CrossLink 
             label="Приоритеты и офлайн-режим" 
@@ -205,30 +198,24 @@ const engineReadinessDisplay = computed(() => {
       </SettingsBlock>
     </SettingsGroup>
 
-    <!-- Уровень 2: Функциональная группа 2 — Движки исполнения -->
     <SettingsGroup
       indexLabel="02"
-      title="Движки исполнения"
-      description="Выберите активный рантайм локального инференса: встроенный GGUF или внешний сервер Ollama."
+      title="Движки и проверка работы"
+      description="Выберите встроенный движок GGUF или внешний сервер Ollama."
       :badgeText="isBuiltinSelected ? 'Выбран: GGUF' : 'Выбран: Ollama'"
     >
-      <!-- Индикатор неактивного контура -->
-      <div 
-        v-if="!settingsStore.useLocalLLM"
-        class="px-4 py-3 rounded-[14px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] flex items-center justify-between gap-3 text-xs"
-      >
-        <div class="flex items-center gap-2.5 text-[var(--arc-text-secondary)]">
-          <Info class="w-4 h-4 text-[var(--arc-text-muted)] shrink-0" />
-          <span>Локальный контур сейчас отключён. Клик по карточке любого движка ниже автоматически активирует его.</span>
+      <SettingsNotice v-if="!settingsStore.useLocalLLM" tone="info">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <span>Локальный ИИ сейчас выключен. Выбор движка ниже включит его автоматически.</span>
+          <button
+            type="button"
+            @click="settingsStore.useLocalLLM = true"
+            class="px-3 py-1.5 rounded-[8px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] uppercase tracking-wider cursor-pointer shrink-0 transition"
+          >
+            Включить
+          </button>
         </div>
-        <button
-          type="button"
-          @click="settingsStore.useLocalLLM = true"
-          class="px-3 py-1.5 rounded-[8px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] uppercase tracking-wider cursor-pointer shrink-0 transition"
-        >
-          Включить контур
-        </button>
-      </div>
+      </SettingsNotice>
 
       <!-- Две колонки рядом на широких экранах (xl:grid-cols-2) -->
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch" :class="{ 'opacity-85': !settingsStore.useLocalLLM }">

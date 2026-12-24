@@ -26,17 +26,19 @@ describe('useSettingsVisibility', () => {
 
   it('should initialize with compact mode enabled by default and honor compactVisibility=always', () => {
     const { isCompactMode, visibleControlsCount, totalControlsCount } = useSettingsVisibility();
-    expect(totalControlsCount.value).toBe(settingsRegistry.settings.length);
+    expect(settingsRegistry.settings.length).toBe(102);
+    expect(totalControlsCount.value).toBe(102);
     expect(isCompactMode.value).toBe(true);
     const expectedVisible = settingsRegistry.settings.filter(
       (s: any) =>
         s.compactVisibility === 'always' ||
-        (s.frequency !== 'setup-once' && s.frequency !== 'debug-only')
+        (s.frequency !== 'setup-once' && s.frequency !== 'debug-only' && s.frequency !== 'advanced')
     ).length;
-    expect(visibleControlsCount.value).toBe(expectedVisible);
+    expect(expectedVisible).toBe(57);
+    expect(visibleControlsCount.value).toBe(57);
   });
 
-  it('should keep all 7 critical compactVisibility=always controls visible in compact mode without changing frequency', () => {
+  it('should keep all 8 critical compactVisibility=always controls visible in compact mode without changing frequency', () => {
     const { setCompactMode, isControlVisible } = useSettingsVisibility();
     setCompactMode(true);
 
@@ -45,6 +47,7 @@ describe('useSettingsVisibility', () => {
       'quick.background',
       'integrations.web_search.provider',
       'providers.gemini_key',
+      'tts.allow_cloud_fallback',
       'system.storage.reset',
       'system.safety.confirm_destructive',
       'system.safety.shell'
@@ -59,7 +62,7 @@ describe('useSettingsVisibility', () => {
     }
   });
 
-  it('should hide non-always setup-once and debug-only controls when in compact mode', () => {
+  it('should hide non-always setup-once, advanced and debug-only controls when in compact mode', () => {
     const { isCompactMode, setCompactMode, isControlVisible } = useSettingsVisibility();
     setCompactMode(true);
     expect(isCompactMode.value).toBe(true);
@@ -68,18 +71,26 @@ describe('useSettingsVisibility', () => {
     expect(isControlVisible('settings.stt.auto_clear_cache')).toBe(false);
     expect(isControlVisible('voiceAutoClearCache')).toBe(false);
 
-    // weekly / daily control
+    // advanced control hidden in basic mode
+    expect(isControlVisible('system.gfx.msaa')).toBe(false);
+    expect(isControlVisible('system.gfx.bloom')).toBe(false);
+    expect(isControlVisible('system.perf.vsync')).toBe(false);
+
+    // weekly / daily controls visible in basic mode
     expect(isControlVisible('settings.general.language')).toBe(true);
+    expect(isControlVisible('voice.auto_duck_music')).toBe(true);
   });
 
   it('should show all controls when compact mode is toggled off', () => {
     const { isCompactMode, setCompactMode, isControlVisible, visibleControlsCount } = useSettingsVisibility();
     setCompactMode(false);
     expect(isCompactMode.value).toBe(false);
-    expect(visibleControlsCount.value).toBe(settingsRegistry.settings.length);
+    expect(visibleControlsCount.value).toBe(102);
 
     expect(isControlVisible('settings.stt.auto_clear_cache')).toBe(true);
     expect(isControlVisible('voiceAutoClearCache')).toBe(true);
+    expect(isControlVisible('system.gfx.msaa')).toBe(true);
+    expect(isControlVisible('system.gfx.bloom')).toBe(true);
   });
 
   it('should not add global arc-settings-compact class to document.documentElement', () => {

@@ -2,12 +2,13 @@
   <section id="section-storage" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Система · Подсистема 05"
+      categoryLabel="Система"
       title="Данные и хранилище"
-      description="Локальная база данных SQLite, кэш моделей и управление памятью. Все ваши данные хранятся изолированно на вашем компьютере."
+      description="Локальное хранилище, кэши, резервные копии и сброс данных. Все данные остаются на вашем компьютере."
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
-      blockCountText="4 функциональные группы"
+      blockCountText="4 группы"
+      :compactOnMobile="true"
       :icon="Database"
     >
       <template #summary>
@@ -74,29 +75,23 @@
             </button>
           </SettingsRow>
 
-          <div
+          <SettingsNotice
             v-if="dbLimitations.length > 0"
             data-testid="storage-db-limitations"
-            class="px-5 py-3 border-t border-[var(--arc-divider)] bg-[var(--arc-well)] text-xs font-mono flex flex-col gap-1.5"
+            tone="warn"
+            :title="`${dbEngineBannerTitle} · ${dbCapabilitiesSummary}`"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2 text-[var(--status-warn)] font-semibold">
-              <span>{{ dbEngineBannerTitle }}</span>
-              <span class="text-[var(--arc-text-secondary)] font-normal">
-                {{ dbCapabilitiesSummary }}
-              </span>
-            </div>
-            <ul class="list-disc pl-4 space-y-0.5 text-[var(--arc-text-secondary)] font-sans">
+            <ul class="list-disc pl-4 space-y-0.5 text-[var(--arc-text-secondary)]">
               <li v-for="(item, idx) in dbLimitations" :key="idx">{{ item }}</li>
             </ul>
-          </div>
+          </SettingsNotice>
 
-          <div
+          <SettingsNotice
             v-if="exportFeedback"
-            class="px-5 py-3 border-t border-[var(--arc-divider)] bg-[var(--arc-well)] text-xs font-mono"
-            :class="exportFeedbackClass"
+            :tone="exportFeedback.tone"
           >
             {{ exportFeedback.message }}
-          </div>
+          </SettingsNotice>
         </SettingsBlock>
       </SettingsGroup>
 
@@ -112,8 +107,8 @@
       <SettingsGroup
         indexLabel="04"
         title="Сброс настроек и данных"
-        description="Раздельное управление сбросом параметров интерфейса и локальных данных приложения. Secret Vault (API-ключи), журналы и резервные копии не удаляются."
-        badgeText="Вариант A · Защита Vault"
+        description="Раздельный сброс параметров интерфейса и локальных данных. API-ключи, логи и резервные копии сохраняются."
+        badgeText="Ключи сохраняются"
       >
         <SystemResetBlock :on-reset-ui="handleUiSettingsReset" />
       </SettingsGroup>
@@ -130,6 +125,7 @@ import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
+import SettingsNotice from '../../primitives/SettingsNotice.vue';
 import SystemResetBlock from './SystemResetBlock.vue';
 import CacheSettingsBlock from './CacheSettingsBlock.vue';
 import DialogTrashRetentionBlock from './DialogTrashRetentionBlock.vue';
@@ -203,13 +199,6 @@ const exportButtonLabel = computed(() => {
   return 'Экспорт zip-архива';
 });
 
-const exportFeedbackClass = computed(() => {
-  if (!exportFeedback.value) return '';
-  if (exportFeedback.value.tone === 'ok') return 'text-[var(--status-ok)]';
-  if (exportFeedback.value.tone === 'err') return 'text-[var(--status-err)]';
-  return 'text-[var(--status-warn)]';
-});
-
 const summaryItems = computed<SummaryStripItem[]>(() => {
   const dbSizeTone: SummaryStripItem['tone'] =
     measureState.value === 'measured'
@@ -241,7 +230,7 @@ const summaryItems = computed<SummaryStripItem[]>(() => {
     },
     {
       label: 'Сброс данных',
-      value: 'Вариант A',
+      value: 'Ключи сохраняются',
       detail: 'Vault и логи защищены',
       tone: 'default'
     }

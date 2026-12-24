@@ -75,7 +75,7 @@ export function useSettingsVisibility() {
     if (cv === 'always') return true;
     const freq = frequencyById.get(idOrKey) || frequencyByStoreKey.get(idOrKey);
     if (!freq) return true;
-    return freq !== 'setup-once' && freq !== 'debug-only';
+    return freq !== 'setup-once' && freq !== 'debug-only' && freq !== 'advanced';
   }
 
   function toggleCompactMode() {
@@ -87,16 +87,16 @@ export function useSettingsVisibility() {
   }
 
   const visibleControlsCount = computed(() => {
-    if (!settingsRegistry || !Array.isArray((settingsRegistry as any).settings)) return 88;
+    if (!settingsRegistry || !Array.isArray((settingsRegistry as any).settings)) return 102;
     if (!isCompactMode.value) return (settingsRegistry as any).settings.length;
     return (settingsRegistry as any).settings.filter((s: any) =>
       s.compactVisibility === 'always' ||
-      (s.frequency !== 'setup-once' && s.frequency !== 'debug-only')
+      (s.frequency !== 'setup-once' && s.frequency !== 'debug-only' && s.frequency !== 'advanced')
     ).length;
   });
 
   const totalControlsCount = computed(() => {
-    if (!settingsRegistry || !Array.isArray((settingsRegistry as any).settings)) return 88;
+    if (!settingsRegistry || !Array.isArray((settingsRegistry as any).settings)) return 102;
     return (settingsRegistry as any).settings.length;
   });
 

@@ -2,31 +2,28 @@
   <section id="section-safety" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Система · Подсистема 04"
+      categoryLabel="Система"
       title="Безопасность"
-      description="Правила контроля над операциями ассистента. Защита файлов, системных процессов и сетевых вызовов."
+      description="Защита файлов, системных команд и сохранность секретных ключей."
       :statusLabel="store.requireConfirm ? 'ПОДТВЕРЖДЕНИЕ ВКЛ' : 'БЕЗ ЗАПРОСА'"
       :statusTone="store.requireConfirm ? 'accent' : 'warn'"
-      blockCountText="1 функциональная группа"
+      blockCountText="1 группа"
+      :compactOnMobile="true"
       :icon="Shield"
-    >
-      <template #summary>
-        <SettingsSummaryStrip :items="summaryItems" />
-      </template>
-    </SettingsSectionHeader>
+    />
 
     <div class="flex flex-col gap-7">
       <SettingsGroup
         indexLabel="01"
-        title="Шлюз подтверждения и терминальные политики"
-        description="Контроль потенциально опасных операций с файловой системой и системными утилитами"
+        title="Подтверждение опасных действий"
+        description="Контроль операций с файлами, системными командами и хранилищем ключей."
         :badgeText="store.requireConfirm ? 'Строгий режим' : 'Без запроса'"
       >
-        <SettingsBlock title="Подтверждение действий" subtitle="Интерактивный шлюз">
+        <SettingsBlock title="Политики защиты" subtitle="Контроль перед выполнением">
           <SettingsRow
             id="system.safety.confirm_destructive"
-            label="Подтверждение деструктивных действий"
-            description="Всегда запрашивать согласие перед удалением файлов, перезаписью данных или изменением системных настроек."
+            label="Запрашивать подтверждение перед удалением"
+            description="Всегда спрашивать разрешение перед удалением файлов, перезаписью данных или изменением системных параметров."
             data-search="подтверждение деструктивных действий safety confirm destructive удаление файлов"
           >
             <ArcToggle v-model="store.requireConfirm" />
@@ -34,23 +31,28 @@
 
           <SettingsRow
             id="system.safety.shell"
-            label="Выполнение терминальных (Shell) команд"
-            description="Политика безопасности для запуска CLI-скриптов и системных утилит."
+            label="Запуск команд терминала"
+            description="Политика выполнения системных скриптов и команд."
+            termTitle="Shell / CLI"
             data-search="выполнение терминальных shell команд cli scripts safety shell терминал"
           >
-            <div
-              class="px-3 py-1 rounded-[8px] bg-[var(--arc-plane)] border border-[rgba(var(--status-warn-rgb,234,179,8),0.35)] text-[var(--status-warn)] text-xs font-mono font-medium flex items-center gap-1.5"
-              :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
-            >
-              <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-warn)]"></span>
-              <span>Ручное подтверждение</span>
-            </div>
+            <StatusBadge status="warn" label="Ручное подтверждение" />
           </SettingsRow>
-          <div class="px-4 py-3 border-t border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-plane)]/40">
-            <span class="text-xs text-[var(--arc-text-muted)]">
-              Резервное копирование и выгрузка архива:
+
+          <SettingsRow
+            id="system.safety.vault"
+            label="Хранилище секретных ключей"
+            :description="vaultBackend ? `Механизм шифрования: ${vaultBackend}` : 'Проверка состояния системного хранилища ключей.'"
+            data-search="хранилище секретов ключи api dpapi safeStorage"
+          >
+            <StatusBadge :status="vaultBadgeStatus" :label="vaultBadgeLabel" />
+          </SettingsRow>
+
+          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+            <span class="text-xs text-[var(--arc-text-hint)]">
+              Резервное копирование базы данных (без ключей):
             </span>
-            <CrossLink tab="system" sectionId="section-storage" label="Экспорт архива базы данных и кэшей — в разделе Данные и хранилище" />
+            <CrossLink tab="system" sectionId="section-storage" label="Открыть «Данные и хранилище»" />
           </div>
         </SettingsBlock>
       </SettingsGroup>
@@ -63,9 +65,9 @@ import { ref, computed, onMounted } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
-import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
+import StatusBadge from '../../primitives/StatusBadge.vue';
 import CrossLink from '../../primitives/CrossLink.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { Shield } from 'lucide-vue-next';
@@ -73,6 +75,19 @@ import { Shield } from 'lucide-vue-next';
 const store = useSettingsStore();
 const vaultState = ref<'checking' | 'dpapi' | 'memory-only' | 'unavailable'>('checking');
 const vaultBackend = ref<string>('');
+
+const vaultBadgeStatus = computed<'ok' | 'warn' | 'off'>(() => {
+  if (vaultState.value === 'dpapi') return 'ok';
+  if (vaultState.value === 'memory-only' || vaultState.value === 'checking') return 'warn';
+  return 'off';
+});
+
+const vaultBadgeLabel = computed(() => {
+  if (vaultState.value === 'dpapi') return 'Зашифровано (DPAPI)';
+  if (vaultState.value === 'memory-only') return 'Только в памяти';
+  if (vaultState.value === 'checking') return 'Проверка...';
+  return 'Не проверено';
+});
 
 onMounted(async () => {
   const api = typeof window !== 'undefined' ? (window as any).api : null;
@@ -95,41 +110,4 @@ onMounted(async () => {
     vaultState.value = 'unavailable';
   }
 });
-
-const summaryItems = computed<SummaryStripItem[]>(() => [
-  {
-    label: 'Деструктивные операции',
-    value: store.requireConfirm ? 'Запрос согласия' : 'Автоматически',
-    tone: store.requireConfirm ? 'accent' : 'warn',
-    detail: 'Удаление и перезапись'
-  },
-  {
-    label: 'Политика Shell / CLI',
-    value: 'Ручной шлюз',
-    tone: 'warn',
-    detail: 'Блокировка скрытого запуска'
-  },
-  {
-    label: 'Хранилище секретов',
-    value: vaultState.value === 'dpapi'
-      ? 'DPAPI · Зашифровано'
-      : vaultState.value === 'memory-only'
-      ? 'Только в памяти'
-      : vaultState.value === 'checking'
-      ? 'Проверка...'
-      : 'Не проверено',
-    tone: vaultState.value === 'dpapi'
-      ? 'ok'
-      : vaultState.value === 'memory-only' || vaultState.value === 'checking'
-      ? 'warn'
-      : 'off',
-    detail: vaultBackend.value ? `Контур: ${vaultBackend.value}` : 'Требуется IPC getDbStatus'
-  },
-  {
-    label: 'Сетевой контур',
-    value: store.forcedOfflineMode ? 'Строгий офлайн' : 'Гибридный режим',
-    tone: store.forcedOfflineMode ? 'warn' : 'default',
-    detail: store.forcedOfflineMode ? 'Внешние вызовы заблокированы' : 'Локальный приоритет роутера'
-  },
-]);
 </script>

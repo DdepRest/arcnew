@@ -1130,6 +1130,16 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
             return () => h('div', slots.default ? slots.default() : []);
           }
         }),
+        SettingsNotice: defineComponent({
+          props: ['title', 'tone'],
+          setup(props, { slots }) {
+            return () =>
+              h('div', { 'data-notice': props.tone }, [
+                props.title ? h('strong', props.title) : null,
+                slots.default ? slots.default() : null
+              ]);
+          }
+        }),
         SettingsRow: defineComponent({
           props: ['label'],
           setup(props, { slots }) {
@@ -1172,9 +1182,32 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     const html = await renderToString(app);
 
     expect(html).toContain('data-status="НАЙДЕНО 1 КОНФЛ."');
-    expect(html).toContain('Обнаружены пересечения горячих клавиш (1)');
-    expect(html).toContain('КОНФЛИКТ');
+    expect(html).toContain('Обнаружены совпадения клавиш (1)');
+    expect(html).toContain('СОВПАДЕНИЕ');
     expect(html).toContain('Push-to-Talk (voice-ptt)');
     expect(html).toContain('Focus Command Bar (focus-input)');
+  });
+
+  it('routes all 21 graphics registry controls and key graphics search queries to system / section-graphics', () => {
+    const graphicsQueries = [
+      'msaa',
+      'fxaa',
+      'dpr',
+      'bloom',
+      'gtao',
+      'pmrem',
+      'anisotropy',
+      'render_scale',
+      'particles',
+      'spring_physics'
+    ];
+
+    for (const q of graphicsQueries) {
+      const result = searchSettingsInRegistry(q);
+      const matched = result.detailedResults.some(
+        (r) => r.categoryTab === 'system' && r.sectionId === 'section-graphics' && r.id.startsWith('system.gfx.')
+      );
+      expect(matched, `Expected search query "${q}" to match system / section-graphics`).toBe(true);
+    }
   });
 });

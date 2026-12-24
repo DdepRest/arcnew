@@ -7,31 +7,35 @@
     <div class="max-w-[1120px] w-full mx-auto flex flex-col gap-7 pb-12">
       <SettingsSectionHeader
         variant="workspace"
-        :categoryLabel="isEn ? 'Updates · Subsystem 01' : 'Обновления · Подсистема 01'"
-        :title="isEn ? 'A.R.C. Updates & Release History' : 'История обновлений A.R.C.'"
-        :description="isEn
-          ? 'Complete architectural log of platform releases, voice pipeline upgrades, and core stability fixes.'
-          : 'Полный журнал релизов платформы, улучшений голосового тракта Silero/GigaAM и исправлений стабильности ядра.'"
+        :categoryLabel="isEn ? 'Updates' : 'Обновления'"
+        :title="isTimeline
+          ? (isEn ? 'Release History' : 'История изменений')
+          : (isEn ? 'A.R.C. Updates' : 'Обновления A.R.C.')"
+        :description="isTimeline
+          ? (isEn ? 'Filterable changelog of releases, voice updates, and stability fixes.' : 'Список изменений по версиям: голос, интерфейс и исправления стабильности.')
+          : (isEn ? 'Installed version, update check, and release checklist.' : 'Установленная версия, проверка обновлений и проверочный чеклист.')"
         :statusLabel="headerStatus.label"
         :statusTone="headerStatus.tone"
-        :blockCountText="isEn ? '2 functional groups' : '2 функциональные группы'"
+        :blockCountText="isTimeline ? (isEn ? `${filteredReleases.length} releases` : `${filteredReleases.length} версий`) : (isEn ? 'Current build' : 'Текущая версия')"
+        :compactOnMobile="true"
         :icon="Sparkles"
       >
         <template #actions>
           <div class="flex flex-wrap items-center gap-2 shrink-0">
             <a
+              v-if="!isTimeline"
               href="/arc-system-tests.html"
               target="_blank"
               rel="noopener noreferrer"
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer no-underline"
-              :title="isEn ? 'Open QA system test suite' : 'Открыть чеклист физ-тестирования'"
+              :title="isEn ? 'Open verification checklist' : 'Открыть проверочный чеклист'"
             >
               <ClipboardList class="w-3.5 h-3.5 text-[var(--status-ok)]" />
-              <span>{{ isEn ? 'QA Tests' : 'Физ-тесты' }}</span>
+              <span>{{ isEn ? 'Verification Checklist' : 'Проверочный чеклист' }}</span>
             </a>
 
-
             <button
+              v-if="isTimeline"
               type="button"
               @click="copyLatestReleaseNotes"
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer"
@@ -43,7 +47,7 @@
             </button>
           </div>
         </template>
-        <template #summary>
+        <template v-if="!isTimeline" #summary>
           <SettingsSummaryStrip :items="summaryItems" />
         </template>
       </SettingsSectionHeader>
@@ -52,20 +56,19 @@
       <section v-if="currentSectionId === 'section-updates-latest'" id="section-updates-latest" class="scroll-mt-14 flex flex-col gap-6">
         <SettingsGroup
           indexLabel="01"
-          :title="isEn ? 'Active Core Build Telemetry' : 'Паспорт активной сборки ядра'"
-          :description="isEn ? 'Installed version verification and voice pipeline baseline' : 'Верификация установленного билда и эталонных моделей речевого контура'"
+          :title="isEn ? 'Installed Version' : 'Установленная версия'"
+          :description="isEn ? 'Current version info and active voice models' : 'Сведения о текущей версии и используемых голосовых моделях'"
           :badgeText="`v${CURRENT_ARC_VERSION}`"
         >
-          <div class="rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] p-4 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-[var(--arc-text-muted)]">
+          <div class="rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-[var(--arc-text-muted)]">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="w-2 h-2 rounded-full shrink-0" :class="presentation.dotClass"></span>
-              <span :class="presentation.textClass">{{ presentation.statusText }}</span>
+              <StatusBadge :status="statusBadgeTone" :label="presentation.statusText" />
               <span aria-hidden="true">·</span>
               <span>{{ isEn ? 'Releases logged:' : 'Версий в журнале:' }} {{ ARC_RELEASES.length }}</span>
               <span aria-hidden="true">·</span>
               <span>{{ isEn ? 'Total changes:' : 'Всего изменений:' }} {{ totalChangesCount }}</span>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span>STT: GigaAM CTC 220M</span>
               <span aria-hidden="true">·</span>
               <span>TTS: Silero v5.6</span>
@@ -80,8 +83,8 @@
       <section v-else-if="currentSectionId === 'section-updates-timeline'" id="section-updates-timeline" class="scroll-mt-14">
         <SettingsGroup
           indexLabel="02"
-          :title="isEn ? 'Release Architecture Log' : 'Хронология релизов и изменений'"
-          :description="isEn ? 'Filterable changelog across core, voice, and UI subsystems' : 'Фильтруемый реестр модификаций по подсистемам ядра, голоса и интерфейса'"
+          :title="isEn ? 'Changelog' : 'Хронология релизов'"
+          :description="isEn ? 'Filter releases by category or keyword' : 'Поиск и фильтр изменений по подсистемам'"
           :badgeText="`${filteredReleases.length} / ${ARC_RELEASES.length}`"
         >
           <div class="flex flex-col gap-4">
@@ -150,7 +153,7 @@
                     <span>build {{ rel.buildHash }}</span>
                     <template v-if="rel.version === CURRENT_ARC_VERSION">
                       <span aria-hidden="true">·</span>
-                      <span class="text-[var(--status-ok)]">{{ isEn ? 'INSTALLED' : 'УСТАНОВЛЕНО' }}</span>
+                      <StatusBadge status="ok" :label="isEn ? 'INSTALLED' : 'УСТАНОВЛЕНО'" />
                     </template>
                   </div>
 
@@ -228,6 +231,7 @@ import { useSettingsNav, resolveTabAndSection } from '../composables/useSettings
 import SettingsSectionHeader from './SettingsSectionHeader.vue';
 import SettingsGroup from './primitives/SettingsGroup.vue';
 import SettingsSummaryStrip from './primitives/SettingsSummaryStrip.vue';
+import StatusBadge from './primitives/StatusBadge.vue';
 import AppUpdatesSection from './sections/general/AppUpdatesSection.vue';
 import { ARC_RELEASES, CURRENT_ARC_VERSION, CURRENT_ARC_BUILD } from '../config/releases.registry';
 import {
@@ -253,6 +257,14 @@ const currentSectionId = computed(() => {
     return resolved.sectionId;
   }
   return 'section-updates-latest';
+});
+
+const isTimeline = computed(() => currentSectionId.value === 'section-updates-timeline');
+
+const statusBadgeTone = computed<'off' | 'ok' | 'warn' | 'err'>(() => {
+  const tone = headerStatus.value.tone;
+  if (tone === 'ok' || tone === 'warn' || tone === 'err') return tone;
+  return 'off';
 });
 
 function onScroll(e: Event) {

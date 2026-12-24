@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
 import { useUIStore } from '../../../../stores/ui.store';
 import { useTtsSection } from '../../composables/useTtsSection';
 import ArcToggle from '../../../../components/ui/ArcToggle.vue';
@@ -9,6 +8,7 @@ import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import SettingsBlock from '../primitives/SettingsBlock.vue';
 import SettingsRow from '../primitives/SettingsRow.vue';
+import SettingsDisclosure from '../primitives/SettingsDisclosure.vue';
 import SettingsSummaryStrip from '../primitives/SettingsSummaryStrip.vue';
 import CrossLink from '../primitives/CrossLink.vue';
 import { Volume2, Square } from 'lucide-vue-next';
@@ -33,37 +33,6 @@ const {
   restartServer
 } = useTtsSection();
 
-const TTS_ADVANCED_TARGETS = [
-  'tts.provider',
-  'tts.allow_cloud_fallback',
-  'tts.pitch',
-  'tts.sample_rate',
-  'tts.dsp',
-  'edge tts',
-  'cloud fallback',
-  'облачный резерв',
-  'провайдер синтеза',
-  'частота дискретизации',
-  'sample rate',
-  'тон голоса',
-  'pitch',
-  'webaudio dsp'
-];
-
-const isTtsAdvancedOpen = ref(false);
-
-watch(
-  [() => settingsStore.pendingHighlightId, () => settingsStore.pendingHighlightQuery],
-  ([targetId, query]) => {
-    const haystack = `${targetId || ''} ${query || ''}`.toLowerCase();
-    if (!haystack.trim()) return;
-    if (TTS_ADVANCED_TARGETS.some(token => haystack.includes(token))) {
-      isTtsAdvancedOpen.value = true;
-    }
-  },
-  { flush: 'sync', immediate: true }
-);
-
 const stopVoice = () => {
   window.dispatchEvent(new CustomEvent('arc:stop-audio'));
 };
@@ -73,12 +42,13 @@ const stopVoice = () => {
   <section id="section-tts" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Голос · Подсистема 02"
+      categoryLabel="Голос"
       title="Синтез речи (TTS)"
-      description="Локальный движок генерации голоса Silero TTS v5.6, тембр звучания, правила произношения и профиль нагрузки."
+      description="Выбор голоса, громкость и скорость озвучки ответов, а также правила произношения."
       :statusLabel="ttsStatus.headerLabel"
       :statusTone="ttsStatus.headerTone"
-      blockCountText="3 функциональные группы"
+      blockCountText="3 группы"
+      :compactOnMobile="true"
       :icon="Volume2"
     >
       <template #summary>
@@ -87,11 +57,10 @@ const stopVoice = () => {
     </SettingsSectionHeader>
 
     <div id="section-tts-content" class="flex flex-col gap-8">
-      <!-- Группа 01: Голосовой профиль и звучание -->
       <SettingsGroup
         indexLabel="01"
-        title="Голосовой профиль и звучание"
-        description="Выбор диктора, громкость, темп и частота дискретизации синтезатора."
+        title="Голос и звучание"
+        description="Выбор диктора, громкость и темп речи."
         :badgeText="`${settingsStore.ttsSampleRate} Гц`"
       >
         <SettingsBlock>
@@ -99,11 +68,11 @@ const stopVoice = () => {
             <SettingsRow
               id="tts.preset"
               label="Голос диктора (Silero TTS)"
-              description="Выберите тембр голоса и прослушайте контрольную фразу."
+              description="Выберите тембр голоса и прослушайте тестовую фразу."
               data-search="голосовой профиль voice preset спикер speaker диктор"
             >
-              <div class="flex items-center gap-2 shrink-0">
-                <div class="w-52 shrink-0">
+              <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                <div class="w-full sm:w-52 shrink-0">
                   <ArcSelect
                     :model-value="settingsStore.voicePresetId"
                     :options="presets.length === 0
@@ -132,21 +101,13 @@ const stopVoice = () => {
               </div>
             </div>
 
-            <details
-              :open="isTtsAdvancedOpen"
-              data-testid="tts-advanced-disclosure"
-              class="group bg-[var(--arc-well)]"
-              @toggle="isTtsAdvancedOpen = ($event.target as HTMLDetailsElement).open"
+            <SettingsDisclosure
+              id="tts-advanced"
+              testId="tts-advanced-disclosure"
+              title="Расширенные параметры синтеза"
+              :badgeText="`${ttsStatus.activeEngineLabel} · ${settingsStore.ttsSampleRate} Гц`"
             >
-              <summary class="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none min-h-[40px]">
-                <span class="flex items-center gap-2 flex-wrap min-w-0">
-                  <span>Расширенные параметры синтеза</span>
-                  <span class="text-[var(--arc-text-machine)]">· {{ ttsStatus.activeEngineLabel }} · {{ settingsStore.ttsSampleRate }} Гц</span>
-                </span>
-                <span class="transition-transform duration-200 group-open:rotate-180 shrink-0">▼</span>
-              </summary>
-
-              <div class="flex flex-col divide-y divide-[var(--arc-divider)] border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]">
+              <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
                 <SettingsRow
                   id="tts.provider"
                   data-setting-id="tts.provider"
@@ -154,11 +115,11 @@ const stopVoice = () => {
                   description="Выбор базового движка синтеза речи (Auto / Silero / Edge / Native SAPI)."
                   data-search="провайдер синтеза речи tts provider auto silero edge native sapi движок"
                 >
-                  <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                     <span class="px-2.5 py-1.5 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-mono text-[var(--arc-text-muted)]">
                       Подтверждён: <strong class="text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
                     </span>
-                    <div class="w-60 shrink-0">
+                    <div class="w-full sm:w-60 shrink-0">
                       <ArcSelect
                         :model-value="settingsStore.ttsProvider"
                         :options="providerOptions"
@@ -186,7 +147,7 @@ const stopVoice = () => {
                   />
                 </SettingsRow>
 
-                <div class="p-4 sm:p-5 bg-[var(--arc-well)]">
+                <div class="p-3.5 sm:p-5 bg-[var(--arc-well)]">
                   <div id="tts.pitch" data-setting-id="tts.pitch" data-search="тон голоса tts pitch высота">
                     <ArcSlider v-model="settingsStore.ttsPitch" :min="-20" :max="20" :step="1" unit="%" label="Тон голоса (Pitch)" :show-value="true" />
                   </div>
@@ -194,11 +155,12 @@ const stopVoice = () => {
 
                 <SettingsRow
                   id="tts.sample_rate"
-                  label="Частота дискретизации (Качество звука)"
-                  description="Более высокая частота обеспечивает чистый студийный тембр."
+                  data-setting-id="tts.sample_rate"
+                  label="Частота дискретизации"
+                  description="Более высокая частота делает звучание чище."
                   data-search="качество звука частота дискретизации sample rate 48000"
                 >
-                  <div class="w-36 shrink-0">
+                  <div class="w-full sm:w-36 shrink-0">
                     <ArcSelect
                       :model-value="settingsStore.ttsSampleRate"
                       :options="[
@@ -213,14 +175,15 @@ const stopVoice = () => {
 
                 <SettingsRow
                   id="tts.dsp"
+                  data-setting-id="tts.dsp"
                   label="Аналоговый тембр (WebAudio DSP)"
-                  description="Дополнительная частотная фильтрация аудиопотока в браузере."
+                  description="Дополнительная фильтрация звука в браузере."
                   data-search="эффект робота webaudio dsp фильтрация"
                 >
                   <ArcToggle v-model="settingsStore.voiceDspEnabled" />
                 </SettingsRow>
               </div>
-            </details>
+            </SettingsDisclosure>
 
             <div class="px-5 py-3.5 flex flex-col gap-3 bg-[var(--arc-well)]">
               <div v-if="uiStore.reactorState === 'speaking'" class="flex items-center justify-between gap-3 p-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
@@ -316,7 +279,7 @@ const stopVoice = () => {
             description="Баланс между качеством синтеза и экономией ресурсов процессора."
             data-search="профиль нагрузки адаптивный движок turbo auto eco"
           >
-            <div class="flex gap-1 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
+            <div class="flex flex-wrap max-w-full gap-1 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
               <button
                 v-for="tier in ([{ id: 'turbo', label: 'Максимум' }, { id: 'auto', label: 'Авто' }, { id: 'eco', label: 'Экономия' }] as const)"
                 :key="tier.id"
@@ -332,7 +295,7 @@ const stopVoice = () => {
             </div>
           </SettingsRow>
 
-          <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
             <CrossLink tab="system" sectionId="section-storage" label="Кэш синтеза и автоочистка (Хранилище)" />
             <CrossLink tab="voice" sectionId="section-voice-audio" label="Калибровка микрофона и авто-озвучка" />
           </div>

@@ -63,37 +63,24 @@
           </button>
         </div>
 
-        <div
+        <SettingsNotice
           v-if="uiFeedback"
           data-testid="reset-ui-feedback"
-          class="px-3.5 py-2.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-xs font-mono"
-          :class="uiFeedback.tone === 'ok' ? 'text-[var(--status-ok)]' : 'text-[var(--status-err)]'"
+          :tone="uiFeedback.tone"
         >
           {{ uiFeedback.message }}
-        </div>
+        </SettingsNotice>
       </div>
     </SettingsBlock>
 
-    <!-- Action 2: Application Data & Configuration Reset (Variant A, Restart) -->
-    <div
+    <DangerZone
       id="system.storage.reset.data"
       data-setting-id="system.storage.reset.data"
       data-search="сброс данных конфигурации приложения база данных vault логи reset system data"
-      class="overflow-hidden rounded-[16px] border border-[var(--status-err)]/30 bg-[var(--arc-block)]"
+      :title="appDataDisclosure.title"
+      badge-text="НЕОБРАТИМО · ПЕРЕЗАПУСК"
     >
-      <div
-        class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--status-err)]/25 bg-[var(--arc-plane)]"
-      >
-        <div class="flex items-center gap-2 text-[var(--status-err)]">
-          <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-err)] shrink-0"></span>
-          <span class="text-[13px] font-semibold leading-[1.35]">{{ appDataDisclosure.title }}</span>
-        </div>
-        <span class="text-xs font-mono px-2.5 py-0.5 rounded-[8px] border border-[var(--status-err)]/30 bg-[var(--arc-block)] text-[var(--status-err)] font-semibold">
-          НЕОБРАТИМО · ПЕРЕЗАПУСК
-        </span>
-      </div>
-
-      <div class="p-5 flex flex-col gap-4">
+      <div class="p-3.5 sm:p-5 flex flex-col gap-4">
         <p class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
           {{ appDataDisclosure.subtitle }}
         </p>
@@ -165,16 +152,15 @@
           </button>
         </div>
 
-        <div
+        <SettingsNotice
           v-if="dataFeedback"
           data-testid="reset-data-feedback"
-          class="px-3.5 py-2.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-xs font-mono"
-          :class="dataFeedback.tone === 'ok' ? 'text-[var(--status-ok)]' : 'text-[var(--status-err)]'"
+          :tone="dataFeedback.tone"
         >
           {{ dataFeedback.message }}
-        </div>
+        </SettingsNotice>
       </div>
-    </div>
+    </DangerZone>
 
     <!-- Confirmation Modal 1: UI Settings & Caches Reset -->
     <ArcModal
@@ -282,6 +268,8 @@
 import { ref, computed } from 'vue';
 import { AlertTriangle, RotateCcw } from 'lucide-vue-next';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
+import SettingsNotice from '../../primitives/SettingsNotice.vue';
+import DangerZone from '../../primitives/DangerZone.vue';
 import ArcModal from '../../../../../components/ui/ArcModal.vue';
 import ArcCheckbox from '../../../../../components/ui/ArcCheckbox.vue';
 import { useUIStore } from '../../../../../stores/ui.store';

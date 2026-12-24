@@ -2,12 +2,12 @@
   <section id="section-diagnostics" class="scroll-mt-14 flex flex-col gap-4 md:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
-      compactOnMobile
-      categoryLabel="Система · Подсистема 03"
+      :compactOnMobile="true"
+      categoryLabel="Система"
       title="Диагностика и логи"
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
-      blockCountText="2 функциональные группы"
+      blockCountText="2 группы"
       :icon="Activity"
     />
 
@@ -58,21 +58,13 @@
         </SettingsBlock>
       </SettingsGroup>
 
-      <details
-        :open="isAdvancedOpen"
-        data-testid="advanced-diagnostics-disclosure"
-        class="group rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden"
-        @toggle="isAdvancedOpen = ($event.target as HTMLDetailsElement).open"
+      <SettingsDisclosure
+        id="advanced-diagnostics-disclosure"
+        testId="advanced-diagnostics-disclosure"
+        title="Отдельные проверки (для разработчиков)"
+        :badgeText="centerBadgeText"
       >
-        <summary class="flex items-center justify-between gap-2 px-3.5 py-3 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer select-none min-h-[40px]">
-          <span class="flex items-center gap-2 flex-wrap min-w-0">
-            <span>Отдельные проверки (для разработчиков)</span>
-            <span class="text-[var(--arc-text-machine)]">· {{ centerBadgeText }}</span>
-          </span>
-          <span class="transition-transform duration-200 group-open:rotate-180 shrink-0">▼</span>
-        </summary>
-
-        <div class="pt-2 border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]">
+        <div class="pt-2">
           <DiagnosticScenarioSelector
             :scenarios="DIAGNOSTIC_SCENARIOS"
             :activeScenario="activeScenario"
@@ -136,7 +128,7 @@
             />
           </div>
         </div>
-      </details>
+      </SettingsDisclosure>
 
       <SettingsGroup
         indexLabel="02"
@@ -198,6 +190,7 @@ import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
+import SettingsDisclosure from '../../primitives/SettingsDisclosure.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { Activity, FileText } from 'lucide-vue-next';
 import { buildDbStoragePresentation, type DbEngineStatusInfo } from './storage-db-presentation';
@@ -230,15 +223,12 @@ watch(
   { flush: 'sync', immediate: true }
 );
 
-const isAdvancedOpen = ref(false);
-
 watch(
   [() => store.pendingHighlightId, () => store.pendingHighlightQuery],
   ([targetId, query]) => {
     const resolved = resolveScenarioForSearchTarget(targetId, query);
     if (resolved && !isScenarioSelectorDisabled.value) {
       selectedScenario.value = resolved;
-      isAdvancedOpen.value = true;
     }
   },
   { flush: 'sync', immediate: true }

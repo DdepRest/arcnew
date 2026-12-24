@@ -13,17 +13,17 @@
             {{ store.language === 'EN' ? 'Settings' : 'Настройки' }}
           </span>
         </div>
-        <!-- Toggle: All / Compact -->
+        <!-- Toggle: Basic / All -->
         <button
           @click="toggleCompactMode"
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--arc-radius-btn,8px)] border text-xs font-mono font-semibold tracking-wider uppercase transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-control,8px)] border text-xs font-mono font-semibold tracking-wider uppercase transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           :class="isCompactMode 
             ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--arc-hairline)]' 
             : 'bg-transparent text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
-          :title="isCompactMode ? 'Показать все параметры' : 'Скрыть второстепенные параметры'"
+          :title="isCompactMode ? 'Показать все параметры (включая редкие, расширенные и отладочные)' : 'Базовый режим: скрыть разовые, расширенные и отладочные параметры'"
         >
           <Sliders class="w-3 h-3 text-[var(--accent)]" />
-          <span>{{ isCompactMode ? 'ОСНОВНЫЕ' : 'ВСЕ' }}</span>
+          <span>{{ isCompactMode ? 'БАЗОВЫЕ' : 'ВСЕ' }}</span>
         </button>
       </div>
     </div>

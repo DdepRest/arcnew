@@ -36,18 +36,10 @@
       <div class="flex items-start gap-4 min-w-0">
         <div
           v-if="icon"
-          class="w-11 h-11 rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] text-[var(--accent)] shrink-0 items-center justify-center relative overflow-hidden mt-0.5"
+          class="w-10 h-10 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] text-[var(--accent)] shrink-0 items-center justify-center mt-0.5"
           :class="compactOnMobile ? 'hidden md:flex' : 'flex'"
-          :style="{
-            background: 'var(--arc-block-gradient)',
-            boxShadow: 'var(--arc-block-elevation)'
-          }"
         >
-          <div
-            class="pointer-events-none absolute inset-0"
-            :style="{ background: 'radial-gradient(circle at 50% 0%, rgba(var(--accent-rgb, 239, 68, 68), 0.18), transparent 72%)' }"
-          ></div>
-          <component :is="icon" class="w-4 h-4 shrink-0 relative z-10" :class="iconColor ? iconColor : ''" />
+          <component :is="icon" class="w-4 h-4 shrink-0" :class="iconColor ? iconColor : ''" />
         </div>
 
         <div class="flex flex-col min-w-0">

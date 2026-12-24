@@ -2,35 +2,32 @@
   <section id="section-performance" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Система · Подсистема 02"
+      categoryLabel="Система"
       title="Производительность"
-      description="Параметры графического рендеринга, ограничение частоты кадров (FPS) и оптимизация под оборудование."
+      description="Ограничение частоты кадров, выбор шаблона графики и синхронизация с экраном."
       :statusLabel="store.targetFps === 'auto' ? 'FPS: АВТО' : `ЛИМИТ: ${store.targetFps} FPS`"
       statusTone="accent"
-      blockCountText="1 функциональная группа"
+      blockCountText="1 группа"
+      :compactOnMobile="true"
       :icon="Gauge"
-    >
-      <template #summary>
-        <SettingsSummaryStrip :items="summaryItems" />
-      </template>
-    </SettingsSectionHeader>
+    />
 
     <div class="flex flex-col gap-7">
       <SettingsGroup
         indexLabel="01"
-        title="Частота кадров и кадровая синхронизация"
-        description="Управление лимитом FPS, быстрыми профилями рендера и вертикальной синхронизацией GPU"
+        title="Частота кадров и плавность"
+        description="Ограничьте FPS, чтобы снизить нагрев и шум вентиляторов, или выберите профиль графики."
         :badgeText="store.targetFps === 'auto' ? 'Авто FPS' : `${store.targetFps} FPS`"
       >
-        <SettingsBlock title="Графика и Частота кадров" subtitle="Ограничение частоты обновления">
+        <SettingsBlock title="Частота кадров и профиль" subtitle="Баланс между плавностью и нагрузкой">
           <SettingsRow
             id="system.perf.target_fps"
-            label="Целевая частота кадров (Target FPS)"
-            description="Ограничение максимального FPS для снижения нагрева GPU и энергопотребления."
+            label="Целевая частота кадров (FPS)"
+            description="Лимит кадров 3D-сцены для снижения нагрузки на видеокарту."
             data-search="целевая частота кадров target fps частота кадров 30 60 auto ограничение gpu"
           >
             <div
-              class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]"
+              class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]"
               :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.65)' }"
             >
               <button
@@ -51,13 +48,13 @@
           <SettingsRow
             id="system.perf.gfx_quality"
             layout="stacked"
-            label="Быстрый шаблон графики реактора"
-            description="Глобальный профиль рендеринга (Экономичный, Сбалансированный, Высокая чёткость, Кинематографичный, Ультра-эталон)."
+            label="Профиль качества графики"
+            description="Готовый набор настроек 3D-ядра от экономичного до максимального."
             data-search="качество графики реактора graphics quality eco balanced highfidelity cinematic ultra экономичный сбалансированный высокая четкость кинематографичный ультра low medium high"
           >
             <div class="flex flex-wrap items-center justify-between gap-2 w-full">
               <div
-                class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]"
+                class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]"
                 :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.65)' }"
               >
                 <button
@@ -73,29 +70,30 @@
                   {{ presetMeta[q].titleRu }}
                 </button>
               </div>
-              <CrossLink tab="system" sectionId="section-graphics" label="Тонкая настройка 3D-Ядра" />
+              <CrossLink tab="system" sectionId="section-graphics" label="Тонкая настройка 3D-ядра" />
             </div>
           </SettingsRow>
 
           <SettingsRow
             id="system.perf.fps_overlay"
-            label="Показывать оверлей FPS на экране"
-            description="Плавающий счётчик частоты кадров настраивается в панели виджетов."
+            label="Счётчик FPS на экране"
+            description="Отображение частоты кадров включается в разделе панелей и виджетов."
             data-search="показывать оверлей fps на экране виджет fps overlay счетчик"
           >
-            <CrossLink tab="core" sectionId="section-widgets" label="Виджет FPS" />
+            <CrossLink tab="core" sectionId="section-widgets" label="Открыть «Панели и виджеты»" />
           </SettingsRow>
 
           <SettingsRow
             id="system.perf.vsync"
-            label="Отключить вертикальную синхронизацию (VSync)"
+            label="Отключить VSync"
             :description="vsyncDescription"
+            termTitle="Вертикальная синхронизация"
             data-search="отключить вертикальную синхронизацию vsync вертикальная синхронизация микрофризы перезапуск"
           >
-            <div class="flex items-center gap-3">
+            <div class="flex flex-wrap items-center gap-3">
               <span
                 v-if="store.vsyncRestartRequired"
-                class="text-[11px] font-mono text-[var(--status-warn)]"
+                class="text-xs font-mono text-[var(--status-warn)]"
               >
                 Требуется перезапуск
               </span>
@@ -114,7 +112,6 @@ import { useSettingsStore } from '../../../stores/settings.store';
 import { GRAPHICS_PRESET_ORDER, GRAPHICS_PRESET_META } from '../../../logic/graphics-presets';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
-import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import SettingsBlock from '../../primitives/SettingsBlock.vue';
 import SettingsRow from '../../primitives/SettingsRow.vue';
 import CrossLink from '../../primitives/CrossLink.vue';
@@ -125,22 +122,9 @@ const store = useSettingsStore();
 const presetOrder = GRAPHICS_PRESET_ORDER;
 const presetMeta = GRAPHICS_PRESET_META;
 
-const activePresetLabel = computed(() => presetMeta[store.graphicsPreset]?.titleRu || presetMeta.Balanced.titleRu);
 const vsyncDescription = computed(() =>
   store.vsyncRestartRequired
-    ? 'Изменение VSync применяется только при запуске приложения — требуется перезапуск.'
-    : 'Может устранить микрофризы на некоторых мониторах с переменной частотой.'
+    ? 'Изменение VSync применится после перезапуска приложения.'
+    : 'Может убрать подёргивания на мониторах с переменной частотой обновления.'
 );
-
-const summaryItems = computed<SummaryStripItem[]>(() => [
-  { label: 'Целевой FPS', value: store.targetFps === 'auto' ? 'Авто' : store.targetFps === 'unlimited' ? 'Без лимита' : `${store.targetFps} FPS`, tone: 'accent', detail: 'Лимит планировщика RAF' },
-  { label: 'Шаблон графики', value: activePresetLabel.value, tone: 'default', detail: 'Активный профиль 3D' },
-  {
-    label: 'Синхронизация VSync',
-    value: store.disableVsync ? 'Отключена' : 'Включена',
-    tone: store.vsyncRestartRequired || store.disableVsync ? 'warn' : 'default',
-    detail: store.vsyncRestartRequired ? 'Требуется перезапуск' : 'Кадровый буфер GPU'
-  },
-  { label: 'Оверлей телеметрии', value: store.showTechnicalHUD ? 'Видим' : 'Скрыт', tone: store.showTechnicalHUD ? 'default' : 'off', detail: 'Прибор ЯДРО в доке' },
-]);
 </script>

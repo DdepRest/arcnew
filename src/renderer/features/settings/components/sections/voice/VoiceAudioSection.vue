@@ -14,6 +14,7 @@ import SettingsRow from '../../primitives/SettingsRow.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
 import CrossLink from '../../primitives/CrossLink.vue';
 import SttWakeWords from '../stt/SttWakeWords.vue';
+import VoiceActivationBlock from './VoiceActivationBlock.vue';
 import { Radio, Mic, MicOff } from 'lucide-vue-next';
 
 const store = useSettingsStore();
@@ -177,12 +178,13 @@ const startCalibration = async () => {
   <section id="section-voice-audio" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
-      categoryLabel="Голос · Подсистема 03"
+      categoryLabel="Голос"
       title="Микрофон и активация"
-      description="Единый центр захвата звука: выбор микрофона, проверка тракта, калибровка шума VAD и ключевые фразы."
-      :statusLabel="isListening ? 'МИКРОФОН АКТИВЕН' : 'МИКРОФОН В ОЖИДАНИИ'"
+      description="Выбор микрофона, проверка записи, слова активации и приглушение музыки во время диалога."
+      :statusLabel="isListening ? 'МИКРОФОН АКТИВЕН' : 'В ОЖИДАНИИ'"
       :statusTone="isListening ? 'ok' : 'off'"
-      blockCountText="3 функциональные группы"
+      blockCountText="3 группы"
+      :compactOnMobile="true"
       :icon="Radio"
     >
       <template #summary>
@@ -191,16 +193,15 @@ const startCalibration = async () => {
     </SettingsSectionHeader>
 
     <div class="flex flex-col gap-8">
-      <!-- Группа 01: Устройство ввода и мониторинг -->
       <SettingsGroup
         indexLabel="01"
-        title="Устройство ввода и мониторинг"
-        description="Выбор физического микрофона, индикатор RMS-сигнала и контрольная запись."
-        :badgeText="isListening ? 'Эфир открыт' : 'Пассивный монитор'"
+        title="Микрофон и проверка"
+        description="Выбор устройства ввода, уровень сигнала и короткая пробная запись."
+        :badgeText="isListening ? 'Слушает' : 'Ожидание'"
       >
         <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-            <div class="p-4 sm:p-5 flex items-center justify-between gap-4 bg-[var(--arc-well)]">
+            <div class="p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-4 bg-[var(--arc-well)]">
               <div class="flex items-center gap-3.5">
                 <button
                   type="button"
@@ -238,7 +239,7 @@ const startCalibration = async () => {
               description="Выберите системный микрофон для голосового управления."
               data-search="микрофон устройство ввода audio input microphone"
             >
-              <div class="w-60 sm:w-72 shrink-0">
+              <div class="w-full sm:w-72 shrink-0">
                 <ArcSelect
                   :model-value="selectedMic"
                   :options="microphones.map(mic => ({ label: mic.label || `Микрофон (${mic.deviceId.slice(0, 6)}...)`, value: mic.deviceId }))"
@@ -292,57 +293,18 @@ const startCalibration = async () => {
         </SettingsBlock>
       </SettingsGroup>
 
-      <!-- Группа 02: Калибровка шума и порог VAD -->
       <SettingsGroup
         indexLabel="02"
-        title="Калибровка шума и порог VAD"
-        description="Отсечение фонового шума и настройка чувствительности детектора голосовой активности."
+        title="Калибровка и шум"
+        description="Точная подстройка чувствительности микрофона и подавления фонового шума."
         :badgeText="store.voiceCalibrationStatus === 'ready' ? 'Откалибровано' : 'Ручной порог'"
       >
-        <SettingsBlock>
-          <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-            <SettingsRow
-              id="voice.calibration"
-              label="Автоматическая калибровка фонового шума"
-              description="Измеряет тишину в помещении и автоматически вычисляет оптимальный порог срабатывания микрофона."
-              data-search="калибровка шума микрофона voice calibration порог тишины"
-            >
-              <div class="flex items-center gap-3 shrink-0">
-                <span class="text-xs font-mono tracking-wider uppercase" :class="store.voiceCalibrationStatus === 'ready' ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">
-                  {{ store.voiceCalibrationStatus === 'ready' ? 'Синхронизировано' : 'Не откалибровано' }}
-                </span>
-                <button
-                  type="button"
-                  @click="startCalibration"
-                  class="px-3.5 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-mono font-semibold uppercase rounded-[8px] border border-[var(--arc-hairline)] transition cursor-pointer whitespace-nowrap"
-                >
-                  {{ store.voiceCalibrationStatus === 'ready' ? 'Перекалибровать' : 'Калибровать' }}
-                </button>
-              </div>
-            </SettingsRow>
-
-            <div class="p-4 sm:p-5 flex flex-col gap-2 bg-[var(--arc-well)]" data-setting-id="settings.stt.vad_sensitivity" data-search="порог срабатывания vad threshold чувствительность микрофона">
-              <div class="flex items-center justify-between mb-1">
-                <span class="text-xs font-sans font-medium text-[var(--arc-text-primary)]">Порог чувствительности захвата речи (VAD)</span>
-                <span class="text-xs font-mono text-[var(--arc-text-muted)]">Voice Activity Detection</span>
-              </div>
-              <ArcSlider v-model="store.sttVolumeThreshold" :min="0.001" :max="0.1" :step="0.001" :show-value="true" />
-              <div class="flex justify-between text-xs font-mono text-[var(--arc-text-hint)] mt-1">
-                <span>Высокая чувствительность (тихий голос)</span>
-                <span>Низкая чувствительность (только громкий голос)</span>
-              </div>
-            </div>
-
-            <SettingsRow
-              id="voice.noise_reduction"
-              label="Фильтрация фонового шума (RNNoise)"
-              description="Автоматическая очистка аудиосигнала от бытовых шумов и пауз перед распознаванием."
-              data-search="шумоподавление noise reduction rnnoise фильтрация шума"
-            >
-              <ArcToggle v-model="store.sttNoiseReduction" />
-            </SettingsRow>
-          </div>
-        </SettingsBlock>
+        <VoiceActivationBlock
+          :calibration-status="store.voiceCalibrationStatus"
+          v-model:volume-threshold="store.sttVolumeThreshold"
+          v-model:noise-reduction="store.sttNoiseReduction"
+          @calibrate="startCalibration"
+        />
       </SettingsGroup>
 
       <!-- Группа 03: Голосовая активация и диалог -->
@@ -382,9 +344,9 @@ const startCalibration = async () => {
             </SettingsRow>
           </div>
 
-          <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-            <CrossLink tab="voice" sectionId="section-stt" label="Движок распознавания речи (STT)" />
-            <CrossLink tab="voice" sectionId="section-tts" label="Голос диктора и громкость (TTS)" />
+          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+            <CrossLink tab="voice" sectionId="section-stt" label="Распознавание речи (STT)" />
+            <CrossLink tab="voice" sectionId="section-tts" label="Голос и громкость (TTS)" />
           </div>
         </SettingsBlock>
       </SettingsGroup>

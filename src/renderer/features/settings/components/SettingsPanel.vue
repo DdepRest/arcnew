@@ -308,8 +308,9 @@ watch(activeTab, async (tab, oldTab) => {
 </script>
 
 <style scoped>
-.arc-settings-compact :deep([data-frequency="setup-once"]:not([data-compact-visibility="always"]):not(details[open] *):not(.search-highlight)),
-.arc-settings-compact :deep([data-frequency="debug-only"]:not([data-compact-visibility="always"]):not(details[open] *):not(.search-highlight)) {
+.arc-settings-compact :deep([data-frequency="setup-once"]:not([data-compact-visibility="always"]):not(details[open] *):not([data-disclosure-open="true"] *):not(.search-highlight)),
+.arc-settings-compact :deep([data-frequency="advanced"]:not([data-compact-visibility="always"]):not(details[open] *):not([data-disclosure-open="true"] *):not(.search-highlight)),
+.arc-settings-compact :deep([data-frequency="debug-only"]:not([data-compact-visibility="always"]):not(details[open] *):not([data-disclosure-open="true"] *):not(.search-highlight)) {
   display: none !important;
 }
 </style>

@@ -3,20 +3,13 @@
     <!-- Functional Group Header (Level 2 Hierarchy — Architectural Section Rail) -->
     <div
       v-if="title || $slots.header || $slots.actions"
-      class="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 pb-2.5 select-none relative"
-      :style="{
-        borderBottom: '1px solid transparent',
-        backgroundImage: 'linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 55%, transparent 100%)',
-        backgroundPosition: '0 100%',
-        backgroundSize: '100% 1px',
-        backgroundRepeat: 'no-repeat'
-      }"
+      class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-2 border-b border-[var(--arc-divider)] select-none"
     >
       <div class="flex flex-col gap-1 min-w-0">
-        <div class="flex items-center gap-2.5 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
           <span
             v-if="indexLabel"
-            class="px-1.5 py-0.5 rounded-[5px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-xs font-mono font-semibold text-[var(--accent)] tracking-wider shrink-0 tabular-nums"
+            class="text-xs font-mono font-medium text-[var(--arc-text-machine)] tracking-wider shrink-0 tabular-nums"
           >
             {{ indexLabel }}
           </span>
