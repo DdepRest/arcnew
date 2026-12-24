@@ -39,7 +39,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import SettingsDisclosure from './SettingsDisclosure.vue';
+import SettingsDisclosure from '../../primitives/SettingsDisclosure.vue';
 
 const SIZES = ['S', 'M', 'L'] as const;
 type WidgetSize = (typeof SIZES)[number];

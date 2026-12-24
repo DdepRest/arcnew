@@ -101,6 +101,24 @@ const stopVoice = () => {
               </div>
             </div>
 
+            <SettingsRow
+              id="tts.allow_cloud_fallback"
+              data-setting-id="tts.allow_cloud_fallback"
+              label="Разрешить облачный резерв (Edge TTS)"
+              description="При недоступности локального Silero разрешить отправку текста озвучки во внешний сервис Microsoft Edge TTS. По умолчанию отключено (используется только локальный SAPI)."
+              :tech="settingsStore.forcedOfflineMode
+                ? 'Заблокировано: включён принудительный офлайн-режим (используется только локальный контур)'
+                : settingsStore.allowCloudTtsFallback || settingsStore.ttsProvider === 'edge'
+                ? 'Внимание: текст озвучки передаётся стороннему облачному провайдеру Microsoft Edge TTS'
+                : undefined"
+              data-search="облачный резерв cloud tts fallback edge согласие приватность офлайн"
+            >
+              <ArcToggle
+                v-model="settingsStore.allowCloudTtsFallback"
+                :disabled="settingsStore.forcedOfflineMode"
+              />
+            </SettingsRow>
+
             <SettingsDisclosure
               id="tts-advanced"
               testId="tts-advanced-disclosure"
@@ -127,24 +145,6 @@ const stopVoice = () => {
                       />
                     </div>
                   </div>
-                </SettingsRow>
-
-                <SettingsRow
-                  id="tts.allow_cloud_fallback"
-                  data-setting-id="tts.allow_cloud_fallback"
-                  label="Разрешить облачный резерв (Edge TTS)"
-                  description="При недоступности локального Silero разрешить отправку текста озвучки во внешний сервис Microsoft Edge TTS. По умолчанию отключено (используется только локальный SAPI)."
-                  :tech="settingsStore.forcedOfflineMode
-                    ? 'Заблокировано: включён принудительный офлайн-режим (используется только локальный контур)'
-                    : settingsStore.allowCloudTtsFallback || settingsStore.ttsProvider === 'edge'
-                    ? 'Внимание: текст озвучки передаётся стороннему облачному провайдеру Microsoft Edge TTS'
-                    : undefined"
-                  data-search="облачный резерв cloud tts fallback edge согласие приватность офлайн"
-                >
-                  <ArcToggle
-                    v-model="settingsStore.allowCloudTtsFallback"
-                    :disabled="settingsStore.forcedOfflineMode"
-                  />
                 </SettingsRow>
 
                 <div class="p-3.5 sm:p-5 bg-[var(--arc-well)]">

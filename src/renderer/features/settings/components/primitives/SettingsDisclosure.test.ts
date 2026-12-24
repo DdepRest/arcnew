@@ -218,7 +218,12 @@ describe('SettingsDisclosure (real SFC via Vue createRenderer)', () => {
     SettingsDisclosure = loadRealSettingsDisclosure();
   });
 
+  const mountedApps: Array<{ unmount: () => void }> = [];
+
   afterEach(() => {
+    while (mountedApps.length > 0) {
+      mountedApps.pop()?.unmount();
+    }
     const nav = useSettingsNav();
     nav.searchQuery.value = '';
     const store = useSettingsStore();
@@ -238,6 +243,7 @@ describe('SettingsDisclosure (real SFC via Vue createRenderer)', () => {
     );
     app.use(pinia);
     app.mount(container);
+    mountedApps.push(app);
     await nextTick();
     await nextTick();
     return { app, container };
