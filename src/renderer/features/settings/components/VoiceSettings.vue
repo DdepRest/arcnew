@@ -4,7 +4,7 @@
     @scroll="onScroll"
     class="settings-scroll-container flex-1 min-h-0 h-full w-full overflow-y-auto arc-scroll px-3 sm:px-6 md:pl-10 md:pr-8 lg:pl-12 lg:pr-10 pt-5 sm:pt-7 pb-24 scroll-smooth bg-transparent"
   >
-    <div class="max-w-[1120px] w-full mx-auto flex flex-col gap-8">
+    <div :class="[sectionWidthClass, 'w-full mx-auto flex flex-col gap-6']">
       <!-- Page 1: Speech Recognition (STT) -->
       <STTSection v-if="currentSectionId === 'section-stt'" />
 
@@ -21,6 +21,7 @@
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { useSettingsNav, resolveTabAndSection } from '../composables/useSettingsNav';
 import { useSettingsStore } from '../stores/settings.store';
+import { getSectionMaxWidthClass } from '../config/settings-layout.registry';
 
 import STTSection from './sections/STTSection.vue';
 import TTSSection from './sections/TTSSection.vue';
@@ -39,6 +40,8 @@ const currentSectionId = computed(() => {
   }
   return 'section-stt';
 });
+
+const sectionWidthClass = computed(() => getSectionMaxWidthClass(currentSectionId.value));
 
 function onScroll(e: Event) {
   const el = e.currentTarget as HTMLElement | null;

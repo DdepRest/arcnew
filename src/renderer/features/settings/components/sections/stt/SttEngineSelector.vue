@@ -132,57 +132,60 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
 </script>
 
 <template>
-  <div class="p-4 sm:p-5 flex flex-col gap-5">
+  <div class="px-3.5 sm:px-5 py-3.5 flex flex-col gap-5">
     <!-- STT Loading Progress Indicator -->
-    <div 
-      v-if="uiStore.sttLoadingProgress !== null" 
-      class="bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-xl p-3.5 flex items-center justify-between gap-3"
+    <div
+      v-if="uiStore.sttLoadingProgress !== null"
+      class="bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] p-3.5 flex items-center justify-between gap-3"
     >
-      <div class="flex items-center gap-3">
-        <RefreshCw class="w-4 h-4 text-[var(--accent)] animate-spin" />
-        <div class="flex flex-col">
-          <span class="text-xs font-semibold font-mono text-[var(--accent)]">Подготовка нейросети распознавания...</span>
-          <span class="text-xs font-mono text-[var(--arc-text-muted)]">Модель: {{ uiStore.sttLoadingModel }}</span>
+      <div class="flex items-center gap-3 min-w-0">
+        <RefreshCw class="w-4 h-4 text-[var(--accent)] animate-spin shrink-0" />
+        <div class="flex flex-col min-w-0">
+          <span class="text-xs font-semibold font-sans text-[var(--accent)]">Подготовка нейросети распознавания...</span>
+          <span class="text-xs font-sans text-[var(--arc-text-muted)] truncate">Модель: <span class="font-mono text-[var(--arc-text-primary)]">{{ uiStore.sttLoadingModel }}</span></span>
         </div>
       </div>
-      <span class="text-xs font-mono font-bold text-[var(--accent)] tabular-nums">{{ uiStore.sttLoadingProgress }}%</span>
+      <span class="text-xs font-mono font-bold text-[var(--accent)] tabular-nums shrink-0">{{ uiStore.sttLoadingProgress }}%</span>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <!-- STT Provider Selection -->
       <div id="settings.stt.engine_select" data-setting-id="settings.stt.engine_select" class="flex flex-col gap-2" data-search="движок распознавания stt provider engine sherpa native whisper">
-        <span class="text-xs font-mono text-[var(--arc-text-muted)] uppercase tracking-wider">Провайдер распознавания</span>
-        <div class="flex p-1 bg-[var(--arc-plane)] rounded-xl border border-[var(--arc-hairline)] gap-1">
-          <button 
+        <span class="text-xs font-sans font-medium text-[var(--arc-text-muted)]">Провайдер распознавания</span>
+        <div class="flex flex-wrap p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] gap-1">
+          <button
             type="button"
             @click="settingsStore.sttProvider = 'sherpa'"
-            class="flex-1 py-2 rounded-lg text-xs font-mono font-semibold transition cursor-pointer"
-            :class="settingsStore.sttProvider === 'sherpa' ? 'bg-[var(--arc-hover)] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)]' : 'text-[var(--arc-text-muted)] hover:text-white hover:bg-[var(--arc-hover)] border border-transparent'"
+            class="flex-1 min-w-[92px] min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            :class="settingsStore.sttProvider === 'sherpa' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] border border-transparent font-medium'"
+            :aria-pressed="settingsStore.sttProvider === 'sherpa' ? 'true' : 'false'"
             title="Sherpa ONNX — локальный офлайн-модуль"
           >
             Локальный
           </button>
-          <button 
+          <button
             type="button"
             @click="settingsStore.sttProvider = 'native'"
-            class="flex-1 py-2 rounded-lg text-xs font-mono font-semibold transition cursor-pointer"
-            :class="settingsStore.sttProvider === 'native' ? 'bg-[var(--arc-hover)] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)]' : 'text-[var(--arc-text-muted)] hover:text-white hover:bg-[var(--arc-hover)] border border-transparent'"
+            class="flex-1 min-w-[92px] min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            :class="settingsStore.sttProvider === 'native' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] border border-transparent font-medium'"
+            :aria-pressed="settingsStore.sttProvider === 'native' ? 'true' : 'false'"
             title="Native Web Speech API — системный модуль"
           >
             Системный
           </button>
-          <button 
+          <button
             type="button"
             @click="settingsStore.sttProvider = 'whisper'"
-            class="flex-1 py-2 rounded-lg text-xs font-mono font-semibold transition cursor-pointer"
-            :class="settingsStore.sttProvider === 'whisper' ? 'bg-[var(--arc-hover)] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)]' : 'text-[var(--arc-text-muted)] hover:text-white hover:bg-[var(--arc-hover)] border border-transparent'"
+            class="flex-1 min-w-[92px] min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            :class="settingsStore.sttProvider === 'whisper' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] border border-transparent font-medium'"
+            :aria-pressed="settingsStore.sttProvider === 'whisper' ? 'true' : 'false'"
             title="OpenAI Whisper — нейросетевой модуль"
           >
             Whisper
           </button>
         </div>
-        <div v-if="settingsStore.sttProvider === 'whisper' && isElectronMode" class="mt-1 p-2.5 bg-[var(--arc-plane)] border border-[var(--status-warn)]/30 rounded-lg">
-          <span class="text-xs text-[var(--status-warn)] font-mono leading-relaxed block">
+        <div v-if="settingsStore.sttProvider === 'whisper' && isElectronMode" class="mt-1 p-3 bg-[var(--arc-well)] border border-[var(--status-warn)]/30 rounded-[8px]">
+          <span class="text-xs text-[var(--status-warn)] font-sans leading-relaxed block">
             В десктопной версии Web Worker Whisper заменён на быстрый локальный контур Sherpa (GigaAM) через IPC.
           </span>
         </div>
@@ -190,31 +193,33 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
 
       <!-- STT Pipeline Architecture Mode -->
       <div v-if="settingsStore.sttProvider === 'sherpa'" class="flex flex-col gap-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-mono text-[var(--arc-text-muted)] uppercase tracking-wider">Архитектура конвейера</span>
-          <span 
-            class="text-xs font-mono px-2 py-0.5 rounded border flex items-center gap-1.5"
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-sans font-medium text-[var(--arc-text-muted)]">Архитектура конвейера</span>
+          <span
+            class="text-xs font-sans font-medium px-2 py-0.5 rounded-[6px] border flex items-center gap-1.5"
             :class="badgeClasses.pill"
           >
             <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="badgeClasses.dot"></span>
             <span>{{ sttStatus.badgeLabel }}</span>
           </span>
         </div>
-        <div class="flex p-1 bg-[var(--arc-plane)] rounded-xl border border-[var(--arc-hairline)] gap-1">
-          <button 
+        <div class="flex flex-wrap p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] gap-1">
+          <button
             type="button"
             @click="setSttEngineAction('gigaam')"
-            class="flex-1 py-2 rounded-lg text-xs font-mono font-semibold transition cursor-pointer flex items-center justify-center gap-1.5"
-            :class="settingsStore.sttEngine === 'gigaam' ? 'bg-[var(--arc-hover)] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)]' : 'text-[var(--arc-text-muted)] hover:text-white hover:bg-[var(--arc-hover)] border border-transparent'"
+            class="flex-1 min-w-[120px] min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-[7px] text-xs font-sans transition-colors cursor-pointer flex items-center justify-center gap-1.5 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            :class="settingsStore.sttEngine === 'gigaam' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] border border-transparent font-medium'"
+            :aria-pressed="settingsStore.sttEngine === 'gigaam' ? 'true' : 'false'"
             title="GigaAM — русскоязычная модель Сбера + VAD фильтр"
           >
             <span>Быстрый (GigaAM)</span>
           </button>
-          <button 
+          <button
             type="button"
             @click="setSttEngineAction('legacy')"
-            class="flex-1 py-2 rounded-lg text-xs font-mono font-semibold transition cursor-pointer"
-            :class="settingsStore.sttEngine === 'legacy' ? 'bg-[var(--arc-hover)] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)]' : 'text-[var(--arc-text-muted)] hover:text-white hover:bg-[var(--arc-hover)] border border-transparent'"
+            class="flex-1 min-w-[96px] min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            :class="settingsStore.sttEngine === 'legacy' ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] border border-transparent font-medium'"
+            :aria-pressed="settingsStore.sttEngine === 'legacy' ? 'true' : 'false'"
             title="Whisper Fallback — резервная архитектура"
           >
             Резервный
@@ -224,7 +229,7 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
 
       <!-- Whisper Engine selector -->
       <div v-if="settingsStore.sttProvider === 'whisper'" class="flex flex-col gap-2">
-        <span class="text-xs font-mono text-[var(--arc-text-muted)] uppercase tracking-wider">Модель Whisper</span>
+        <span class="text-xs font-sans font-medium text-[var(--arc-text-muted)]">Модель Whisper</span>
         <ArcSelect
           :model-value="settingsStore.sttModel"
           :options="[
@@ -239,7 +244,7 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
 
       <!-- Sherpa Engine selector -->
       <div v-if="settingsStore.sttProvider === 'sherpa'" class="flex flex-col gap-2 lg:col-span-2">
-        <span class="text-xs font-mono text-[var(--arc-text-muted)] uppercase tracking-wider">Активная модель Sherpa</span>
+        <span class="text-xs font-sans font-medium text-[var(--arc-text-muted)]">Активная модель Sherpa</span>
         <ArcSelect
           :model-value="settingsStore.sttModel"
           :options="[

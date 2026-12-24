@@ -81,7 +81,7 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
 </script>
 
 <template>
-  <section id="section-stt" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-stt" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Голос"
@@ -98,20 +98,20 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
       </template>
     </SettingsSectionHeader>
 
-    <div id="section-stt-content" class="flex flex-col gap-8">
+    <div id="section-stt-content" class="flex flex-col gap-6">
       <SettingsGroup
         indexLabel="01"
         title="Движок распознавания"
         description="Выбор сервиса и модели, которая переводит речь в текст."
         :badgeText="settingsStore.sttModel || 'gigaam-ctc'"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <SttEngineSelector />
           <div
             v-if="sttStatus.setupState === 'missing' || sttStatus.setupState === 'consent_required'"
-            class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]"
+            class="mx-3.5 sm:mx-5 mb-3 px-3.5 py-3 rounded-[10px] border border-[var(--status-warn)]/30 bg-[var(--arc-well)] flex flex-wrap items-center justify-between gap-3"
           >
-            <span class="text-xs font-mono text-[var(--status-warn)]">
+            <span class="text-xs font-sans text-[var(--status-warn)]">
               {{ sttStatus.readinessDetail }}
             </span>
             <CrossLink tab="intelligence" sectionId="section-models" label="Установить модели STT в разделе «Модели»" />
@@ -123,13 +123,13 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
         indexLabel="02"
         title="Обработка текста"
         description="Автоматическая расстановка знаков препинания и правка оговорок."
-        :badgeText="settingsStore.aiPreprocessEnabled ? 'ИИ ВКЛ' : 'Без правки'"
+        :badgeText="settingsStore.aiPreprocessEnabled ? 'ИИ вкл.' : 'Без правки'"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <SttProcessing />
 
-          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-            <span class="text-xs text-[var(--arc-text-hint)]">
+          <div class="px-3.5 sm:px-5 pt-3 pb-1 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-sans text-[var(--arc-text-hint)]">
               Выбор микрофона, калибровка шума и слова активации:
             </span>
             <CrossLink tab="voice" sectionId="section-voice-audio" label="Открыть «Микрофон и активация»" />
@@ -145,12 +145,13 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
       >
         <SettingsDisclosure
           id="stt-corrections-disclosure"
+          variant="plain"
           title="Открыть словарь автозамен"
           description="Редкие правила замены слов и специальных названий после распознавания."
           :badgeText="`${Object.keys(settingsStore.sttCorrections || {}).length} пар`"
           testId="stt-corrections-disclosure"
         >
-          <div id="stt.corrections" data-setting-id="stt.corrections" data-search="словарь исправлений corrections dictionary автозамена" class="p-3 sm:p-4 flex flex-col gap-2">
+          <div id="stt.corrections" data-setting-id="stt.corrections" data-search="словарь исправлений corrections dictionary автозамена" class="px-3.5 sm:px-5 py-3 flex flex-col gap-2">
             <SttCorrectionsManager data-search="словарь исправлений corrections dictionary автозамена" />
           </div>
         </SettingsDisclosure>

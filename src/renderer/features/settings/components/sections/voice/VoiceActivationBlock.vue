@@ -1,6 +1,7 @@
 <template>
   <SettingsDisclosure
     id="voice.calibration_disclosure"
+    variant="plain"
     title="Калибровка шума и порог срабатывания (VAD)"
     description="Редкие параметры отсечения фонового шума и чувствительности микрофона."
     :badgeText="badgeText"
@@ -22,7 +23,7 @@
           <button
             type="button"
             @click="$emit('calibrate')"
-            class="px-3.5 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-mono font-semibold uppercase rounded-[8px] border border-[var(--arc-hairline)] transition cursor-pointer whitespace-nowrap"
+            class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-transparent hover:bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-sans font-medium rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] transition-colors cursor-pointer whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           >
             {{ calibrationStatus === 'ready' ? 'Повторить' : 'Калибровать' }}
           </button>
@@ -31,7 +32,7 @@
 
       <div
         id="settings.stt.vad_sensitivity"
-        class="p-3.5 sm:p-5 flex flex-col gap-2 bg-[var(--arc-well)]"
+        class="px-3.5 sm:px-5 py-4 flex flex-col gap-2"
         data-setting-id="settings.stt.vad_sensitivity"
         data-search="порог срабатывания vad threshold чувствительность микрофона"
       >
@@ -47,7 +48,7 @@
           :step="0.001"
           :show-value="true"
         />
-        <div class="flex flex-wrap justify-between gap-2 text-xs font-mono text-[var(--arc-text-hint)] mt-1">
+        <div class="flex flex-wrap justify-between gap-2 text-xs font-sans text-[var(--arc-text-hint)] mt-1">
           <span>Выше (тихий голос)</span>
           <span>Ниже (громкий голос)</span>
         </div>

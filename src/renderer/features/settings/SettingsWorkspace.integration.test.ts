@@ -977,8 +977,8 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
         expect(renderedHtmlIds.has('section-app-updates')).toBe(false);
       }
 
-      // P2 wrappers apply canonical max-width class from settings-layout.registry
-      if (tab === 'core' || tab === 'system') {
+      // P2/P3 wrappers apply canonical max-width class from settings-layout.registry
+      if (tab === 'core' || tab === 'system' || tab === 'voice') {
         expect(html).toContain(getSectionMaxWidthClass(sectionId));
       }
     }

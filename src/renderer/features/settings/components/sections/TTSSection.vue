@@ -39,7 +39,7 @@ const stopVoice = () => {
 </script>
 
 <template>
-  <section id="section-tts" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-tts" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Голос"
@@ -56,14 +56,14 @@ const stopVoice = () => {
       </template>
     </SettingsSectionHeader>
 
-    <div id="section-tts-content" class="flex flex-col gap-8">
+    <div id="section-tts-content" class="flex flex-col gap-6">
       <SettingsGroup
         indexLabel="01"
         title="Голос и звучание"
         description="Выбор диктора, громкость и темп речи."
         :badgeText="`${settingsStore.ttsSampleRate} Гц`"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow
               id="tts.preset"
@@ -85,14 +85,14 @@ const stopVoice = () => {
                   type="button"
                   @click="uiStore.speak('Синтез речи успешно настроен. A.R.C. готов к работе.', undefined, { force: true })"
                   title="Проверить голос"
-                  class="px-3 py-2 flex items-center justify-center bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--accent)] border border-[var(--arc-hairline)] rounded-[8px] transition shrink-0 cursor-pointer text-xs font-mono font-semibold"
+                  class="min-h-[44px] sm:min-h-[40px] px-3.5 py-2 flex items-center justify-center bg-transparent hover:bg-[var(--arc-hover)] text-[var(--accent)] border border-[var(--arc-hairline)] rounded-[var(--radius-control,8px)] transition-colors shrink-0 cursor-pointer text-xs font-sans font-semibold outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 >
                   ▶ Тест
                 </button>
               </div>
             </SettingsRow>
 
-            <div class="p-4 sm:p-5 flex flex-col gap-4 bg-[var(--arc-well)]">
+            <div class="px-3.5 sm:px-5 py-4 flex flex-col gap-4">
               <div id="tts.volume" data-setting-id="tts.volume" data-search="громкость голоса tts volume синтез речи">
                 <ArcSlider v-model="voiceVolumePercent" :min="0" :max="100" :step="1" unit="%" label="Громкость синтеза речи" :show-value="true" />
               </div>
@@ -121,6 +121,7 @@ const stopVoice = () => {
 
             <SettingsDisclosure
               id="tts-advanced"
+              variant="plain"
               testId="tts-advanced-disclosure"
               title="Расширенные параметры синтеза"
               :badgeText="`${ttsStatus.activeEngineLabel} · ${settingsStore.ttsSampleRate} Гц`"
@@ -134,8 +135,8 @@ const stopVoice = () => {
                   data-search="провайдер синтеза речи tts provider auto silero edge native sapi движок"
                 >
                   <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-                    <span class="px-2.5 py-1.5 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-mono text-[var(--arc-text-muted)]">
-                      Подтверждён: <strong class="text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
+                    <span class="px-2.5 py-1.5 rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-sans text-[var(--arc-text-muted)]">
+                      Подтверждён: <strong class="font-mono font-medium text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
                     </span>
                     <div class="w-full sm:w-60 shrink-0">
                       <ArcSelect
@@ -147,7 +148,7 @@ const stopVoice = () => {
                   </div>
                 </SettingsRow>
 
-                <div class="p-3.5 sm:p-5 bg-[var(--arc-well)]">
+                <div class="px-3.5 sm:px-5 py-4">
                   <div id="tts.pitch" data-setting-id="tts.pitch" data-search="тон голоса tts pitch высота">
                     <ArcSlider v-model="settingsStore.ttsPitch" :min="-20" :max="20" :step="1" unit="%" label="Тон голоса (Pitch)" :show-value="true" />
                   </div>
@@ -185,13 +186,13 @@ const stopVoice = () => {
               </div>
             </SettingsDisclosure>
 
-            <div class="px-5 py-3.5 flex flex-col gap-3 bg-[var(--arc-well)]">
-              <div v-if="uiStore.reactorState === 'speaking'" class="flex items-center justify-between gap-3 p-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
-                <span class="text-xs font-mono font-semibold text-[var(--accent)] uppercase tracking-wider">Воспроизведение речи...</span>
+            <div class="px-3.5 sm:px-5 py-3.5 flex flex-col gap-3 bg-[var(--arc-well)]">
+              <div v-if="uiStore.reactorState === 'speaking'" class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
+                <span class="text-xs font-sans font-semibold text-[var(--accent)]">Воспроизведение речи...</span>
                 <button
                   type="button"
                   @click="stopVoice"
-                  class="px-3 py-1.5 bg-[var(--arc-hover)] text-[var(--status-err)] border border-[var(--status-err)]/30 rounded-[8px] text-xs font-mono font-semibold uppercase flex items-center gap-1.5 cursor-pointer"
+                  class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[var(--arc-hover)] text-[var(--status-err)] border border-[var(--status-err)]/30 rounded-[var(--radius-control,8px)] text-xs font-sans font-semibold flex items-center gap-1.5 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 >
                   <Square class="w-3.5 h-3.5" />
                   <span>Остановить</span>
@@ -199,20 +200,20 @@ const stopVoice = () => {
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="flex flex-wrap items-center gap-3">
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <div class="flex items-center gap-2">
-                    <span class="w-2 h-2 rounded-full" :class="serverDotClass"></span>
-                    <span class="text-xs font-mono text-[var(--arc-text-muted)]">
-                      {{ ttsStatus.serverStatusLabel }} · Уровень: <strong class="text-[var(--arc-text-primary)]">{{ currentTier }}</strong>
+                    <span class="w-2 h-2 rounded-full shrink-0" :class="serverDotClass"></span>
+                    <span class="text-xs font-sans text-[var(--arc-text-muted)]">
+                      {{ ttsStatus.serverStatusLabel }} · Уровень: <strong class="font-mono font-medium text-[var(--arc-text-primary)]">{{ currentTier }}</strong>
                     </span>
                   </div>
                   <div class="flex items-center gap-2" :title="ttsStatus.dictionariesDetail">
-                    <span class="w-2 h-2 rounded-full" :class="dictDotClass"></span>
-                    <span class="text-xs font-mono text-[var(--arc-text-muted)]">{{ ttsStatus.dictionariesLabel }}</span>
+                    <span class="w-2 h-2 rounded-full shrink-0" :class="dictDotClass"></span>
+                    <span class="text-xs font-sans text-[var(--arc-text-muted)]">{{ ttsStatus.dictionariesLabel }}</span>
                   </div>
                   <div class="flex items-center gap-2" :title="ttsStatus.dependenciesDetail">
-                    <span class="w-2 h-2 rounded-full" :class="depsDotClass"></span>
-                    <span class="text-xs font-mono text-[var(--arc-text-muted)]">{{ ttsStatus.dependenciesLabel }}</span>
+                    <span class="w-2 h-2 rounded-full shrink-0" :class="depsDotClass"></span>
+                    <span class="text-xs font-sans text-[var(--arc-text-muted)]">{{ ttsStatus.dependenciesLabel }}</span>
                   </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -220,7 +221,7 @@ const stopVoice = () => {
                     type="button"
                     :disabled="reloadingDictionaries || sileroServerStatus !== 'online'"
                     @click="reloadDictionaries"
-                    class="px-3 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] disabled:opacity-40 text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] rounded-[8px] text-xs font-mono font-semibold cursor-pointer disabled:cursor-not-allowed transition"
+                    class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] disabled:opacity-40 text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] rounded-[var(--radius-control,8px)] text-xs font-sans font-medium cursor-pointer disabled:cursor-not-allowed transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                     :title="ttsStatus.dictionariesDetail"
                   >
                     {{ reloadingDictionaries ? 'Обновление...' : 'Обновить словари' }}
@@ -228,7 +229,7 @@ const stopVoice = () => {
                   <button
                     type="button"
                     @click="restartServer"
-                    class="px-3 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-warn)] border border-[var(--arc-hairline)] rounded-[8px] text-xs font-mono uppercase font-semibold cursor-pointer transition"
+                    class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-warn)] border border-[var(--arc-hairline)] rounded-[var(--radius-control,8px)] text-xs font-sans font-medium cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                     title="Перезапустить фоновый сервер Silero TTS"
                   >
                     Перезапустить сервер TTS
@@ -245,9 +246,9 @@ const stopVoice = () => {
         indexLabel="02"
         title="Правила русского языка и текста"
         description="Ударения, буква Ё, числительные и режим посимвольной диктовки кода."
-        :badgeText="settingsStore.ttsPutAccent ? 'Ударения ВКЛ' : 'Базовый'"
+        :badgeText="settingsStore.ttsPutAccent ? 'Ударения вкл.' : 'Базовый'"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow id="tts.put_accent" label="Автоматическая расстановка ударений" description="Модель Silero автоматически проставляет ударения в русских словах." data-search="обработка ударений putaccent ударения">
               <ArcToggle v-model="settingsStore.ttsPutAccent" />
@@ -272,30 +273,31 @@ const stopVoice = () => {
         description="Приоритет ресурсов синтеза речи и переход к управлению аудио-кэшем."
         :badgeText="settingsStore.voiceManualTier.toUpperCase()"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <SettingsRow
             id="tts.manual_tier"
             label="Профиль вычислительной нагрузки"
             description="Баланс между качеством синтеза и экономией ресурсов процессора."
             data-search="профиль нагрузки адаптивный движок turbo auto eco"
           >
-            <div class="flex flex-wrap max-w-full gap-1 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
+            <div class="inline-flex flex-wrap max-w-full gap-1 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
               <button
                 v-for="tier in ([{ id: 'turbo', label: 'Максимум' }, { id: 'auto', label: 'Авто' }, { id: 'eco', label: 'Экономия' }] as const)"
                 :key="tier.id"
                 type="button"
                 @click="settingsStore.voiceManualTier = tier.id"
-                class="px-3 py-1.5 rounded-[7px] text-xs font-mono font-semibold transition cursor-pointer"
+                class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 :class="settingsStore.voiceManualTier === tier.id
-                  ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)]'
-                  : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
+                  ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold'
+                  : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent font-medium'"
+                :aria-pressed="settingsStore.voiceManualTier === tier.id ? 'true' : 'false'"
               >
                 {{ tier.label }}
               </button>
             </div>
           </SettingsRow>
 
-          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+          <div class="px-3.5 sm:px-5 pt-3 pb-1 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-2">
             <CrossLink tab="system" sectionId="section-storage" label="Кэш синтеза и автоочистка (Хранилище)" />
             <CrossLink tab="voice" sectionId="section-voice-audio" label="Калибровка микрофона и авто-озвучка" />
           </div>

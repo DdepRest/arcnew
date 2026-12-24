@@ -179,7 +179,7 @@ const startCalibration = async () => {
 </script>
 
 <template>
-  <section id="section-voice-audio" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section id="section-voice-audio" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Голос"
@@ -196,31 +196,32 @@ const startCalibration = async () => {
       </template>
     </SettingsSectionHeader>
 
-    <div class="flex flex-col gap-8">
+    <div class="flex flex-col gap-6">
       <SettingsGroup
         indexLabel="01"
         title="Микрофон и проверка"
         description="Выбор устройства ввода, уровень сигнала и короткая пробная запись."
         :badgeText="isListening ? 'Слушает' : 'Ожидание'"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-            <div class="p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-4 bg-[var(--arc-well)]">
-              <div class="flex items-center gap-3.5">
+            <div class="px-3.5 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 bg-[var(--arc-well)]">
+              <div class="flex items-center gap-3.5 min-w-0">
                 <button
                   type="button"
                   @click="toggleMicListening"
-                  class="w-11 h-11 rounded-[12px] flex items-center justify-center transition duration-200 cursor-pointer shrink-0 border bg-[var(--arc-plane)]"
-                  :class="isListening ? 'border-[var(--status-ok)]/40 text-[var(--status-ok)]' : 'border-[var(--status-err)]/30 text-[var(--status-err)]'"
+                  class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-[10px] flex items-center justify-center transition-colors cursor-pointer shrink-0 border bg-[var(--arc-plane)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                  :class="isListening ? 'border-[var(--status-ok)]/40 text-[var(--status-ok)]' : 'border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
                   :title="isListening ? 'Выключить микрофон' : 'Включить микрофон'"
+                  :aria-pressed="isListening ? 'true' : 'false'"
                 >
                   <Mic v-if="isListening" class="w-5 h-5" />
-                  <MicOff v-else class="w-5 h-5 opacity-75" />
+                  <MicOff v-else class="w-5 h-5" />
                 </button>
-                <div class="flex flex-col gap-1">
+                <div class="flex flex-col gap-0.5 min-w-0">
                   <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">Активный канал захвата</span>
-                  <span class="text-xs font-mono tracking-wider uppercase" :class="isListening ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
-                    {{ isListening ? 'АКТИВЕН · СЛУШАЕТ' : 'ОЖИДАНИЕ · МИКРОФОН ОТКЛЮЧЕН' }}
+                  <span class="text-xs font-sans" :class="isListening ? 'text-[var(--status-ok)] font-medium' : 'text-[var(--arc-text-muted)]'">
+                    {{ isListening ? 'Активен · слушает' : 'Ожидание · микрофон отключён' }}
                   </span>
                 </div>
               </div>
@@ -229,7 +230,7 @@ const startCalibration = async () => {
                 <span
                   v-for="(active, index) in visualRmsBars"
                   :key="index"
-                  class="w-1 rounded-full transition duration-150"
+                  class="w-1 rounded-full transition-colors duration-150"
                   :class="[active ? 'bg-[var(--accent)]' : 'bg-[var(--arc-hover)]', index % 3 === 0 ? 'h-4' : index % 2 === 0 ? 'h-5' : 'h-3']"
                   :style="active && isListening ? { transform: `scaleY(${1.15 + (index % 3) * 0.12})` } : {}"
                 ></span>
@@ -263,7 +264,7 @@ const startCalibration = async () => {
                   v-if="!micTest.isTesting.value"
                   type="button"
                   @click="runMicTest"
-                  class="px-3.5 py-1.5 text-xs font-mono font-semibold rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors flex items-center gap-1.5 cursor-pointer"
+                  class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs font-sans font-medium rounded-[var(--radius-control,8px)] bg-transparent border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors flex items-center gap-1.5 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 >
                   <Mic class="w-3.5 h-3.5 text-[var(--accent)]" />
                   <span>Запустить тест</span>
@@ -272,22 +273,22 @@ const startCalibration = async () => {
                   v-else
                   type="button"
                   @click="micTest.stopMicTest"
-                  class="px-3.5 py-1.5 text-xs font-mono font-semibold rounded-[8px] bg-[var(--arc-plane)] text-[var(--status-err)] border border-[var(--status-err)]/30 hover:bg-[var(--arc-hover)] transition-colors cursor-pointer"
+                  class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs font-sans font-medium rounded-[var(--radius-control,8px)] bg-transparent text-[var(--status-err)] border border-[var(--status-err)]/30 hover:bg-[var(--arc-hover)] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 >
                   Остановить
                 </button>
               </div>
             </SettingsRow>
 
-            <div v-if="micTest.isTesting.value" class="p-3.5 mx-4 my-2 bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] flex items-center justify-between gap-4">
-              <div class="flex items-center gap-3">
-                <div class="w-2.5 h-2.5 rounded-full" :class="micTest.phase.value === 'recording' ? 'bg-[var(--status-err)]' : 'bg-[var(--status-ok)]'"></div>
-                <span class="text-xs font-mono text-[var(--arc-text-primary)] tabular-nums">
+            <div v-if="micTest.isTesting.value" class="p-3.5 mx-3.5 sm:mx-5 my-2.5 bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-2.5 h-2.5 rounded-full shrink-0" :class="micTest.phase.value === 'recording' ? 'bg-[var(--status-err)]' : 'bg-[var(--status-ok)]'"></div>
+                <span class="text-xs font-sans text-[var(--arc-text-primary)] tabular-nums">
                   {{ micTest.phase.value === 'recording' ? `Говорите в микрофон... ${micTest.secondsRemaining.value} с` : 'Прослушивание записи...' }}
                 </span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs font-mono text-[var(--arc-text-muted)]">Уровень:</span>
+                <span class="text-xs font-sans text-[var(--arc-text-muted)]">Уровень:</span>
                 <div class="w-24 h-1.5 bg-[var(--arc-block)] rounded-full overflow-hidden border border-[var(--arc-hairline)]">
                   <div class="h-full bg-[var(--accent)] transition duration-75" :style="{ width: `${Math.min(100, Math.round(micTest.rmsLevel.value * 250))}%` }"></div>
                 </div>
@@ -316,9 +317,9 @@ const startCalibration = async () => {
         indexLabel="03"
         title="Голосовая активация и диалог"
         description="Ключевые фразы вызова A.R.C., автоприглушение музыки и автоматическая озвучка."
-        :badgeText="store.sttKeywordsEnabled ? 'Wake Words ВКЛ' : 'По кнопке'"
+        :badgeText="store.sttKeywordsEnabled ? 'Wake Words вкл.' : 'По кнопке'"
       >
-        <SettingsBlock>
+        <SettingsBlock variant="plain">
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow id="voice.wakewords_toggle" label="Активация по ключевым фразам (Wake Words)" description="Режим постоянного ожидания вызова A.R.C. по кодовым словам." data-search="кодовые слова wake words активация голосом алекс джарвис">
               <ArcToggle v-model="store.sttKeywordsEnabled" />
@@ -330,13 +331,13 @@ const startCalibration = async () => {
               <ArcToggle v-model="store.autoDuckMusic" />
             </SettingsRow>
 
-            <div v-if="store.autoDuckMusic" class="p-4 sm:p-5 flex flex-col gap-2 bg-[var(--arc-well)]" data-setting-id="voice.audio_ducking_level" data-search="степень приглушения коэффициент ducking audio ducking громкость музыки">
-              <div class="flex items-center justify-between mb-1">
+            <div v-if="store.autoDuckMusic" class="px-3.5 sm:px-5 py-4 flex flex-col gap-2" data-setting-id="voice.audio_ducking_level" data-search="степень приглушения коэффициент ducking audio ducking громкость музыки">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <span class="text-xs font-sans font-medium text-[var(--arc-text-primary)]">Степень снижения громкости фона (Ducking)</span>
-                <span class="text-xs font-mono text-[var(--arc-text-muted)]">Уменьшение на {{ store.audioDuckingPercentage }}%</span>
+                <span class="text-xs font-sans text-[var(--arc-text-muted)]">Уменьшение на <span class="font-mono tabular-nums">{{ store.audioDuckingPercentage }}%</span></span>
               </div>
               <ArcSlider v-model="store.audioDuckingPercentage" :min="30" :max="90" :step="5" unit="%" :show-value="true" />
-              <div class="flex justify-between text-xs font-mono text-[var(--arc-text-hint)] mt-0.5">
+              <div class="flex flex-wrap justify-between gap-2 text-xs font-sans tabular-nums text-[var(--arc-text-hint)] mt-0.5">
                 <span>Мягкое (-30%)</span>
                 <span>Стандарт (-70%)</span>
                 <span>Глубокое (-90%)</span>
@@ -348,7 +349,7 @@ const startCalibration = async () => {
             </SettingsRow>
           </div>
 
-          <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
+          <div class="px-3.5 sm:px-5 pt-3 pb-1 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-2">
             <CrossLink tab="voice" sectionId="section-stt" label="Распознавание речи (STT)" />
             <CrossLink tab="voice" sectionId="section-tts" label="Голос и громкость (TTS)" />
           </div>
