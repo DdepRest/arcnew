@@ -213,24 +213,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => {
     {
       label: 'Движок хранения',
       value: dbPres.value.summaryValue,
+      valueKind: 'prose',
       detail: dbPres.value.summaryDetail,
       tone: dbPres.value.summaryTone
     },
     {
       label: 'Объём базы данных',
       value: dbSizeDisplay.value,
+      valueKind: measureState.value === 'measured' ? 'metric' : 'prose',
       detail: 'Диалоги, задачи, память',
       tone: dbSizeTone
     },
     {
       label: 'Резервный архив',
       value: isExporting.value ? 'Сборка...' : canExportArchive.value ? 'ZIP Бэкап' : 'Без IPC',
+      valueKind: 'prose',
       detail: 'Снимок БД (без секретов)',
       tone: canExportArchive.value ? 'default' : 'off'
     },
     {
       label: 'Сброс данных',
       value: 'Ключи сохраняются',
+      valueKind: 'prose',
       detail: 'Vault и логи защищены',
       tone: 'default'
     }

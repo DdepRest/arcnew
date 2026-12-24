@@ -225,10 +225,10 @@ const summaryItems = computed<SummaryStripItem[]>(() => {
           ? 'FXAA'
           : 'Выкл';
   return [
-    { label: 'Профиль рендера', value: activeMeta.value.code, tone: 'accent', detail: `Масштаб ${Math.round(effScale * 100)}% · Tex ${cfg.value.textureResolution}` },
-    { label: 'Сглаживание', value: aaVal, tone: effMsaa > 0 || effFxaa ? 'accent' : 'off', detail: rt.capabilitiesReady ? `Запрошено: ${cfg.value.msaaSamples}x` : 'Определение GPU…' },
-    { label: 'Освещение и AO', value: cfg.value.aoMode === 'gtao' ? 'GTAO' : cfg.value.aoMode === 'light' ? 'Light AO' : 'AO Выкл', tone: cfg.value.aoMode !== 'off' ? 'default' : 'off', detail: `Тени: ${cfg.value.shadowQuality} · ${cfg.value.colorBufferPrecision === 'halfFloat' ? 'HDR' : '8-bit'}` },
-    { label: 'Адаптивность', value: store.autoAdjustGraphics ? (rt.degradationStep > 0 ? `Ступень ${rt.degradationStep}/4` : 'Авто 60 FPS') : 'Фикс.', tone: store.autoAdjustGraphics ? 'ok' : 'default', detail: `Частицы ${cfg.value.particleDensity}%` },
+    { label: 'Профиль рендера', value: activeMeta.value.code, valueKind: 'code', tone: 'accent', detail: `Масштаб ${Math.round(effScale * 100)}% · Tex ${cfg.value.textureResolution}` },
+    { label: 'Сглаживание', value: aaVal, valueKind: effMsaa > 0 || effFxaa ? 'code' : 'prose', tone: effMsaa > 0 || effFxaa ? 'accent' : 'off', detail: rt.capabilitiesReady ? `Запрошено: ${cfg.value.msaaSamples}x` : 'Определение GPU…' },
+    { label: 'Освещение и AO', value: cfg.value.aoMode === 'gtao' ? 'GTAO' : cfg.value.aoMode === 'light' ? 'Light AO' : 'AO Выкл', valueKind: cfg.value.aoMode !== 'off' ? 'code' : 'prose', tone: cfg.value.aoMode !== 'off' ? 'default' : 'off', detail: `Тени: ${cfg.value.shadowQuality} · ${cfg.value.colorBufferPrecision === 'halfFloat' ? 'HDR' : '8-bit'}` },
+    { label: 'Адаптивность', value: store.autoAdjustGraphics ? (rt.degradationStep > 0 ? `Ступень ${rt.degradationStep}/4` : 'Авто 60 FPS') : 'Фикс.', valueKind: store.autoAdjustGraphics && rt.degradationStep > 0 ? 'metric' : 'prose', tone: store.autoAdjustGraphics ? 'ok' : 'default', detail: `Частицы ${cfg.value.particleDensity}%` },
   ];
 });
 

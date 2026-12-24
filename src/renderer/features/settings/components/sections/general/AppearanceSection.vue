@@ -165,24 +165,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
   {
     label: 'Тема',
     value: activeTheme.value.displayName,
+    valueKind: 'prose',
     detail: 'Акцент интерфейса',
     tone: 'accent'
   },
   {
     label: 'Свечение',
     value: `${reactorPowerPercent.value}%`,
+    valueKind: 'metric',
     detail: 'Яркость 3D-ядра',
     tone: reactorPowerPercent.value > 0 ? 'default' : 'off'
   },
   {
     label: 'Скорость',
     value: `${store.reactorSpeed}x`,
+    valueKind: 'metric',
     detail: 'Вращение колец',
     tone: 'default'
   },
   {
     label: 'Звуковой отклик',
     value: store.isAudioReactive ? 'Включён' : 'Отключён',
+    valueKind: 'prose',
     detail: store.isAudioReactive ? 'Пульсация в такт' : 'Статичное свечение',
     tone: store.isAudioReactive ? 'accent' : 'off'
   }

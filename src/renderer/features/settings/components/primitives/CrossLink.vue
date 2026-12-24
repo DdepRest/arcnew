@@ -2,7 +2,8 @@
   <button
     type="button"
     @click="handleClick"
-    class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--arc-text-hint)] hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer group outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded px-1 py-0.5"
+    class="inline-flex items-center gap-1 text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:underline underline-offset-4 transition-colors cursor-pointer group outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded py-0.5"
+    :style="{ fontFamily: 'var(--font-ui)' }"
   >
     <span><slot>{{ label }}</slot></span>
     <ArrowRight class="w-3 h-3 text-[var(--arc-text-machine)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--accent)] shrink-0" />

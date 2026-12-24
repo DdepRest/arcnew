@@ -52,24 +52,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
   {
     label: 'Движок',
     value: sttStatus.value.providerDisplay,
+    valueKind: 'prose',
     detail: sttStatus.value.providerDetail,
     tone: settingsStore.sttProvider ? 'accent' : 'off'
   },
   {
     label: 'Готовность',
     value: sttStatus.value.readinessLabel,
+    valueKind: 'prose',
     detail: `${settingsStore.sttModel || 'gigaam-ctc'} · ${sttStatus.value.readinessDetail}`,
     tone: sttStatus.value.readinessTone
   },
   {
     label: 'Постобработка ИИ',
     value: settingsStore.aiPreprocessEnabled ? 'Включена' : 'Выключена',
+    valueKind: 'prose',
     detail: 'Пунктуация и исправления',
     tone: settingsStore.aiPreprocessEnabled ? 'accent' : 'off'
   },
   {
     label: 'Словарь замен',
     value: `${Object.keys(settingsStore.sttCorrections || {}).length} правил`,
+    valueKind: 'metric',
     detail: 'Личные исправления',
     tone: 'default'
   }

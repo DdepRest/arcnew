@@ -234,24 +234,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
   {
     label: 'Профиль',
     value: WIDGET_PRESETS[store.widgetPreset]?.label || 'Свой',
+    valueKind: 'prose',
     detail: 'Набор панелей',
     tone: 'accent'
   },
   {
     label: 'Активные панели',
     value: `${enabledWidgetsCount.value} из 5`,
+    valueKind: 'metric',
     detail: 'На главном экране',
     tone: enabledWidgetsCount.value > 0 ? 'default' : 'off'
   },
   {
     label: 'Положение',
     value: store.widgetsLocked ? 'Закреплены' : 'Свободно',
+    valueKind: 'prose',
     detail: 'Защита от сдвига',
     tone: store.widgetsLocked ? 'accent' : 'default'
   },
   {
     label: 'Приглушение',
     value: store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выключено',
+    valueKind: store.widgetsDim ? 'metric' : 'prose',
     detail: 'Яркость в фоне',
     tone: store.widgetsDim ? 'default' : 'off'
   }

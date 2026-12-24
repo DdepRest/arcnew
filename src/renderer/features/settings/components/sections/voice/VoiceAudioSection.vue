@@ -109,24 +109,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
   {
     label: 'Канал микрофона',
     value: isListening.value ? 'Слушает эфир' : 'Ожидание',
+    valueKind: 'prose',
     detail: microphones.value.length > 0 ? `Устройств: ${microphones.value.length}` : 'Системный вход',
     tone: isListening.value ? 'ok' : 'off'
   },
   {
     label: 'Порог VAD и шум',
     value: `${store.sttVolumeThreshold.toFixed(3)}`,
+    valueKind: 'metric',
     detail: store.sttNoiseReduction ? 'RNNoise фильтрация ВКЛ' : 'RNNoise ВЫКЛ',
     tone: store.voiceCalibrationStatus === 'ready' ? 'ok' : 'warn'
   },
   {
     label: 'Кодовые фразы',
     value: store.sttKeywordsEnabled ? `${(store.wakeWords || []).length} активны` : 'Отключены',
+    valueKind: store.sttKeywordsEnabled ? 'metric' : 'prose',
     detail: 'Wake Words активация',
     tone: store.sttKeywordsEnabled ? 'accent' : 'off'
   },
   {
     label: 'Диалоговый микшер',
     value: store.autoDuckMusic ? `Ducking -${store.audioDuckingPercentage}%` : 'Без приглушения',
+    valueKind: store.autoDuckMusic ? 'metric' : 'prose',
     detail: store.autoSpeak ? 'Авто-озвучка ВКЛ' : 'Авто-озвучка ВЫКЛ',
     tone: store.autoDuckMusic ? 'accent' : 'default'
   }

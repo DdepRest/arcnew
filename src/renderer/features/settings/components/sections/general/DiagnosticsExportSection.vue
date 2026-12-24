@@ -102,24 +102,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
   {
     label: 'Формат пакета',
     value: 'JSON Snapshot',
+    valueKind: 'code',
     detail: 'Структурированный дампер',
     tone: 'accent'
   },
   {
     label: 'Защита секретов',
     value: 'Маскирование ВКЛ',
+    valueKind: 'prose',
     detail: 'API-ключи исключены',
     tone: 'default'
   },
   {
     label: 'Состав отчёта',
     value: 'ОС · GPU · БД · ИИ',
+    valueKind: 'prose',
     detail: 'Метрики и конфигурация',
     tone: 'default'
   },
   {
     label: 'Статус канала',
     value: !hasExportApi.value ? 'Недоступен' : isExporting.value ? 'Сборка...' : 'Доступен',
+    valueKind: 'prose',
     detail: !hasExportApi.value ? 'Требуется Electron IPC' : 'Локальная выгрузка на диск',
     tone: !hasExportApi.value ? 'off' : isExporting.value ? 'warn' : 'accent'
   }

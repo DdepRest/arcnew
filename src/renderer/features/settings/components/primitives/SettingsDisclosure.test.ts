@@ -418,4 +418,26 @@ describe('SettingsDisclosure (real SFC via Vue createRenderer)', () => {
     expect(blockSrc).toContain('<SettingsDisclosure');
     expect(blockSrc).not.toContain('<details');
   });
+
+  it('supports variant="plain" with Human Layer trigger typography and intact ARIA', async () => {
+    const app = createSSRApp(
+      defineComponent({
+        render() {
+          return h(
+            SettingsDisclosure,
+            { id: 'plain-disc', title: 'Плоское раскрытие', variant: 'plain', badgeText: '3' },
+            { default: () => h('div', 'Plain Child') }
+          );
+        },
+      })
+    );
+    app.use(pinia);
+    const html = await renderToString(app);
+    expect(html).toContain('border-0 bg-transparent');
+    expect(html).not.toContain('bg-[var(--arc-well)]');
+    expect(html).toContain('font-sans font-medium text-[var(--arc-text-primary)]');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('role="region"');
+    expect(html).toContain('Plain Child');
+  });
 });

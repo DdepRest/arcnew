@@ -12,14 +12,14 @@
     <!-- Category Context Breadcrumb (Level 1 Workspace Header) -->
     <div
       v-if="eyebrow || categoryLabel"
-      class="items-center justify-between gap-2 text-xs font-mono text-[var(--arc-text-machine)] tracking-wider uppercase"
+      class="items-center justify-between gap-2 text-xs font-sans text-[var(--arc-text-hint)]"
       :class="compactOnMobile ? 'hidden md:flex' : 'flex'"
     >
       <div class="flex items-center gap-2 min-w-0">
         <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"></span>
-        <span class="truncate">{{ categoryLabel || eyebrow }}</span>
+        <span class="truncate font-medium">{{ categoryLabel || eyebrow }}</span>
       </div>
-      <span v-if="blockCountText && variant === 'workspace'" class="text-[var(--arc-text-muted)] tabular-nums shrink-0">
+      <span v-if="blockCountText && variant === 'workspace'" class="font-mono text-[var(--arc-text-machine)] tabular-nums shrink-0">
         {{ blockCountText }}
       </span>
     </div>
@@ -33,14 +33,17 @@
       ]"
       @click="collapsible && $emit('toggle')"
     >
-      <div class="flex items-start gap-4 min-w-0">
-        <div
+      <div class="flex items-start gap-3 min-w-0">
+        <component
+          :is="icon"
           v-if="icon"
-          class="w-10 h-10 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] text-[var(--accent)] shrink-0 items-center justify-center mt-0.5"
-          :class="compactOnMobile ? 'hidden md:flex' : 'flex'"
-        >
-          <component :is="icon" class="w-4 h-4 shrink-0" :class="iconColor ? iconColor : ''" />
-        </div>
+          class="w-4 h-4 shrink-0 text-[var(--accent)]"
+          :class="[
+            variant === 'workspace' ? 'mt-2' : 'mt-1',
+            compactOnMobile ? 'hidden md:block' : 'block',
+            iconColor ? iconColor : ''
+          ]"
+        />
 
         <div class="flex flex-col min-w-0">
           <div
@@ -59,12 +62,11 @@
               {{ title }}
             </h2>
 
-            <!-- Honest Subsystem Status Pill -->
+            <!-- Honest Subsystem Status (calm unboxed dot + semantic label) -->
             <span
               v-if="statusLabel"
-              class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[7px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-xs font-mono font-semibold tracking-wider tabular-nums max-w-full"
+              class="inline-flex items-center gap-1.5 text-xs font-sans font-medium max-w-full"
               :class="statusTextClasses"
-              :style="{ boxShadow: 'var(--arc-well-shadow)' }"
             >
               <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="statusDotClasses"></span>
               <span class="truncate">{{ statusLabel }}</span>
@@ -73,7 +75,7 @@
             <!-- Standard Section Meta Text (unboxed) -->
             <span
               v-if="blockCountText && variant !== 'workspace'"
-              class="text-xs font-mono text-[var(--arc-text-muted)] tabular-nums"
+              class="text-xs font-mono text-[var(--arc-text-machine)] tabular-nums"
             >
               · {{ blockCountText }}
             </span>

@@ -2,7 +2,7 @@
   <div
     class="grid gap-0 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] overflow-hidden"
     :class="items.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 lg:grid-cols-4'"
-    :style="{ boxShadow: 'var(--arc-well-shadow)' }"
+    :style="{ fontFamily: 'var(--font-ui)' }"
   >
     <div
       v-for="(item, idx) in items"
@@ -18,7 +18,7 @@
             ]
       "
     >
-      <span class="text-xs font-mono text-[var(--arc-text-machine)] tracking-wider uppercase truncate">
+      <span class="text-xs font-sans font-medium text-[var(--arc-text-hint)] truncate">
         {{ item.label }}
       </span>
       <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -28,8 +28,8 @@
           :class="dotClass(item.tone)"
         ></span>
         <span
-          class="text-[13px] sm:text-[14px] font-mono font-semibold tabular-nums truncate"
-          :class="valueClass(item.tone)"
+          class="text-[13px] sm:text-[14px] font-semibold truncate"
+          :class="[valueFontClass(item.valueKind), valueClass(item.tone)]"
           :title="item.value"
         >
           {{ item.value }}
@@ -37,7 +37,7 @@
       </div>
       <span
         v-if="item.detail"
-        class="text-xs text-[var(--arc-text-hint)] leading-snug line-clamp-2 sm:truncate"
+        class="text-xs font-sans text-[var(--arc-text-hint)] leading-snug line-clamp-2 sm:truncate"
         :title="item.detail"
       >
         {{ item.detail }}
@@ -47,9 +47,12 @@
 </template>
 
 <script setup lang="ts">
+export type SummaryValueKind = 'prose' | 'metric' | 'code';
+
 export interface SummaryStripItem {
   label: string;
   value: string;
+  valueKind?: SummaryValueKind;
   detail?: string;
   tone?: 'default' | 'ok' | 'warn' | 'err' | 'accent' | 'off';
 }
@@ -59,6 +62,12 @@ export type SummaryItem = SummaryStripItem;
 defineProps<{
   items: SummaryStripItem[];
 }>();
+
+function valueFontClass(kind?: SummaryValueKind): string {
+  if (kind === 'metric') return 'font-mono tabular-nums';
+  if (kind === 'code') return 'font-mono';
+  return 'font-sans';
+}
 
 function dotClass(tone?: SummaryStripItem['tone']): string {
   switch (tone) {

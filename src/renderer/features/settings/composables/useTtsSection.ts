@@ -11,6 +11,7 @@ import type { VoiceModelSetupState } from '../../../../shared/utils/voice-model-
 export interface TtsSummaryStripItem {
   label: string;
   value: string;
+  valueKind?: 'prose' | 'metric' | 'code';
   detail?: string;
   tone?: 'default' | 'accent' | 'ok' | 'warn' | 'err' | 'off';
 }
@@ -229,24 +230,28 @@ export function useTtsSection() {
     {
       label: 'Выбранный режим',
       value: ttsStatus.value.configuredDisplay,
+      valueKind: 'prose',
       detail: ttsStatus.value.serverStatusLabel,
       tone: 'accent'
     },
     {
       label: 'Активный движок',
       value: ttsStatus.value.activeEngineLabel,
+      valueKind: 'prose',
       detail: ttsStatus.value.activeEngineDetail,
       tone: ttsStatus.value.activeEngineTone
     },
     {
       label: 'Голосовой профиль',
       value: settingsStore.voicePresetId || 'aidar',
+      valueKind: 'code',
       detail: `${settingsStore.ttsSampleRate} Гц · ${currentTier.value}`,
       tone: 'default'
     },
     {
       label: 'Акустика тракта',
       value: `${voiceVolumePercent.value}% · ${settingsStore.ttsSpeed}x`,
+      valueKind: 'metric',
       detail: `Тон: ${settingsStore.ttsPitch > 0 ? '+' : ''}${settingsStore.ttsPitch}%`,
       tone: voiceVolumePercent.value > 0 ? 'accent' : 'off'
     }

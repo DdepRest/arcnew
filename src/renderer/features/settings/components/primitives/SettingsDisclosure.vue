@@ -2,7 +2,11 @@
   <div
     :id="baseId"
     :data-testid="testId"
-    class="rounded-[var(--arc-radius-block,14px)] border border-[var(--arc-hairline)] bg-[var(--arc-well)] overflow-hidden"
+    class="overflow-hidden"
+    :class="variant === 'plain'
+      ? 'rounded-none border-0 bg-transparent'
+      : 'rounded-[var(--arc-radius-block,14px)] border border-[var(--arc-hairline)] bg-[var(--arc-well)]'"
+    :style="{ fontFamily: 'var(--font-ui)' }"
   >
     <button
       :id="triggerId"
@@ -10,13 +14,14 @@
       :aria-expanded="isEffectiveOpen ? 'true' : 'false'"
       :aria-controls="regionId"
       :title="isForcedOpen ? 'Раскрыто автоматически по совпадению поиска' : undefined"
-      class="w-full px-3.5 sm:px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--arc-hover)] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--accent)] min-h-[44px]"
+      class="w-full py-3 flex items-center justify-between gap-3 text-left font-sans hover:bg-[var(--arc-hover)] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--accent)] min-h-[44px]"
+      :class="variant === 'plain' ? 'px-2.5 sm:px-3.5 rounded-[var(--radius-control,8px)]' : 'px-3.5 sm:px-5'"
       @click="handleToggle"
     >
       <div class="flex flex-col gap-0.5 min-w-0">
         <div class="flex items-center gap-2 flex-wrap">
           <slot name="icon" />
-          <span class="text-[13.5px] font-medium text-[var(--arc-text-primary)] leading-snug">
+          <span class="text-[13.5px] font-sans font-medium text-[var(--arc-text-primary)] leading-snug">
             {{ title }}
           </span>
           <span
@@ -27,26 +32,26 @@
           </span>
           <span
             v-if="modified"
-            class="text-xs font-mono font-medium text-[var(--accent)]"
+            class="text-xs font-sans font-medium text-[var(--accent)]"
           >
             · Изменено
           </span>
           <span
             v-if="isForcedOpen"
-            class="text-xs font-mono text-[var(--arc-text-secondary)]"
+            class="text-xs font-sans text-[var(--arc-text-secondary)]"
           >
             · Открыто поиском
           </span>
         </div>
         <span
           v-if="description"
-          class="text-xs text-[var(--arc-text-hint)] leading-relaxed max-w-[68ch]"
+          class="text-xs font-sans text-[var(--arc-text-hint)] leading-relaxed max-w-[68ch]"
         >
           {{ description }}
         </span>
       </div>
 
-      <span class="shrink-0 inline-flex items-center gap-1.5 text-xs text-[var(--arc-text-secondary)]">
+      <span class="shrink-0 inline-flex items-center gap-1.5 text-xs font-sans text-[var(--arc-text-secondary)]">
         <span class="hidden sm:inline">{{ toggleLabel }}</span>
         <ChevronDown
           class="w-4 h-4 text-[var(--arc-text-muted)] transition-transform duration-150"
@@ -62,7 +67,8 @@
       :aria-labelledby="triggerId"
       :data-disclosure-open="isEffectiveOpen ? 'true' : 'false'"
       v-show="isEffectiveOpen"
-      class="border-t border-[var(--arc-divider)] bg-[var(--arc-plane)]"
+      class="border-t border-[var(--arc-divider)]"
+      :class="variant === 'plain' ? 'bg-transparent' : 'bg-[var(--arc-plane)]'"
     >
       <slot />
     </div>
@@ -83,9 +89,11 @@ const props = withDefaults(defineProps<{
   modified?: boolean;
   defaultOpen?: boolean;
   testId?: string;
+  variant?: 'default' | 'plain';
 }>(), {
   modified: false,
-  defaultOpen: false
+  defaultOpen: false,
+  variant: 'default'
 });
 
 const autoId = useId();

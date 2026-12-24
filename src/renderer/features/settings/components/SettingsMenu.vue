@@ -9,21 +9,21 @@
           <span 
             class="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--accent)]"
           ></span>
-          <span class="text-xs font-mono font-semibold tracking-[0.14em] uppercase text-[var(--arc-text-primary)]">
+          <span class="text-[13px] font-sans font-semibold text-[var(--arc-text-primary)]">
             {{ store.language === 'EN' ? 'Settings' : 'Настройки' }}
           </span>
         </div>
         <!-- Toggle: Basic / All -->
         <button
           @click="toggleCompactMode"
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-control,8px)] border text-xs font-mono font-semibold tracking-wider uppercase transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-control,8px)] border text-xs font-sans font-medium transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           :class="isCompactMode 
             ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--arc-hairline)]' 
             : 'bg-transparent text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
           :title="isCompactMode ? 'Показать все параметры (включая редкие, расширенные и отладочные)' : 'Базовый режим: скрыть разовые, расширенные и отладочные параметры'"
         >
           <Sliders class="w-3 h-3 text-[var(--accent)]" />
-          <span>{{ isCompactMode ? 'БАЗОВЫЕ' : 'ВСЕ' }}</span>
+          <span>{{ isCompactMode ? 'Базовые' : 'Все' }}</span>
         </button>
       </div>
     </div>
@@ -38,8 +38,7 @@
           @keydown.enter="handleSearchEnter"
           @keydown.esc="clearSearch"
           :placeholder="store.language === 'EN' ? 'Search settings (/)...' : 'Поиск параметров (/)...'" 
-          class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--arc-hairline-top)] rounded-[10px] pl-8 pr-7 py-2 text-xs text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] outline-none focus:outline-none transition font-mono"
-          :style="{ boxShadow: 'inset 0 2px 4px rgba(0, 0, 0, 0.45)' }"
+          class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--arc-hairline-top)] rounded-[10px] pl-8 pr-7 py-2 text-xs text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] outline-none focus:outline-none transition font-sans"
         />
         <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--arc-text-muted)] group-focus-within:text-[var(--arc-text-primary)] transition-colors" />
         <button 
@@ -54,18 +53,18 @@
 
     <!-- Mode A: Detailed Search Results with Breadcrumb -->
     <div v-if="searchQuery.trim()" class="flex-1 min-h-0 overflow-y-auto arc-scroll px-2.5 py-2.5 flex flex-col gap-1.5">
-      <div class="px-2 py-1 flex items-center justify-between text-xs font-mono text-[var(--arc-text-muted)] uppercase tracking-wider">
+      <div class="px-2 py-1 flex items-center justify-between text-xs font-sans text-[var(--arc-text-muted)]">
         <span>Результаты поиска</span>
-        <span class="text-[var(--arc-text-primary)] tabular-nums">{{ detailedSearchResults.length }}</span>
+        <span class="font-mono text-[var(--arc-text-primary)] tabular-nums">{{ detailedSearchResults.length }}</span>
       </div>
 
       <!-- Honest indexing status if index is still preparing -->
-      <div v-if="!isIndexReady" class="text-xs font-mono text-[var(--arc-text-muted)] p-3 text-center border border-[var(--arc-hairline)] rounded-lg bg-[var(--arc-hover)]">
+      <div v-if="!isIndexReady" class="text-xs font-sans text-[var(--arc-text-muted)] p-3 text-center border border-[var(--arc-hairline)] rounded-lg bg-[var(--arc-hover)]">
         {{ store.language === 'EN' ? 'Index preparing...' : 'Индекс готовится...' }}
       </div>
 
       <!-- No results found -->
-      <div v-else-if="detailedSearchResults.length === 0" class="text-xs font-mono text-[var(--status-warn)] border border-[var(--status-warn)]/20 bg-[var(--arc-hover)] p-2.5 rounded-lg text-center mt-2">
+      <div v-else-if="detailedSearchResults.length === 0" class="text-xs font-sans text-[var(--status-warn)] border border-[var(--status-warn)]/20 bg-[var(--arc-hover)] p-2.5 rounded-lg text-center mt-2">
         {{ store.language === 'EN' ? 'No matching settings found' : 'Параметры не найдены' }}
       </div>
 
@@ -77,9 +76,9 @@
         class="settings-search-result-item flex flex-col gap-1 p-2.5 rounded-[10px] text-left transition cursor-pointer border border-transparent hover:bg-[var(--arc-hover)] outline-none focus:outline-none group"
         :class="{ 'bg-[var(--arc-selected)]': isSectionActive(item.categoryTab, item.sectionId) }"
       >
-        <div class="flex items-center gap-1.5 text-xs font-mono text-[var(--arc-text-muted)] group-hover:text-[var(--arc-text-primary)]">
+        <div class="flex items-center gap-1.5 text-xs font-sans text-[var(--arc-text-muted)] group-hover:text-[var(--arc-text-primary)]">
           <span>{{ store.language === 'EN' ? item.categoryLabelEn : item.categoryLabelRu }}</span>
-          <span class="opacity-40">→</span>
+          <span class="opacity-40 font-mono">→</span>
           <span class="text-[var(--accent)]">{{ store.language === 'EN' ? item.sectionLabelEn : item.sectionLabelRu }}</span>
         </div>
         <div class="text-xs font-sans font-medium text-[var(--arc-text-primary)] group-hover:text-white truncate">
@@ -110,7 +109,6 @@
           :class="cat.id === activeTab
             ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)]' 
             : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
-          :style="cat.id === activeTab ? { boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' } : {}"
         >
           <div class="flex items-center gap-2.5 min-w-0">
             <component 
@@ -118,7 +116,7 @@
               class="w-4 h-4 shrink-0 transition-colors"
               :class="cat.id === activeTab ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)] group-hover:text-[var(--arc-text-primary)]'"
             />
-            <span class="truncate uppercase font-mono tracking-[0.06em] text-xs font-semibold">
+            <span class="truncate font-sans text-[13px] font-semibold">
               {{ categoryLabel(cat, store.language === 'EN') }}
             </span>
           </div>
@@ -152,7 +150,6 @@
             :class="isSectionActive(cat.id, sec.id) 
               ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] font-medium' 
               : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] font-normal'"
-            :style="isSectionActive(cat.id, sec.id) ? { boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' } : {}"
           >
             <!-- Left Accent Indicator Bar on Active Section -->
             <div 
@@ -183,14 +180,13 @@
       <button
         @click="exitToCore"
         type="button"
-        class="flex items-center justify-between w-full h-9 px-3 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-all cursor-pointer text-left group outline-none focus:outline-none"
-        :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
+        class="flex items-center justify-between w-full h-9 px-3 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-all cursor-pointer text-left group outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         :title="store.language === 'EN' ? 'Return to 3D Reactor (Esc)' : 'Вернуться к 3D-Ядру (Esc)'"
         data-testid="settings-exit-to-core"
       >
         <div class="flex items-center gap-2">
           <ArrowLeft class="w-3.5 h-3.5 text-[var(--accent)] group-hover:-translate-x-0.5 transition-transform" />
-          <span class="text-xs font-mono font-semibold text-[var(--arc-text-primary)] uppercase tracking-wider">
+          <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">
             {{ store.language === 'EN' ? 'Back to Core' : 'К 3D-Ядру' }}
           </span>
         </div>

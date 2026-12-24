@@ -12,8 +12,8 @@
         <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-err)] shrink-0"></span>
         <span class="text-[13px] font-semibold leading-[1.35]">{{ title || 'Опасная зона' }}</span>
       </div>
-      <span class="text-xs font-mono px-2 py-0.5 rounded-[6px] border border-[var(--status-err)]/30 bg-[var(--arc-block)] text-[var(--status-err)] font-semibold uppercase tracking-[0.06em] shrink-0">
-        {{ badgeText || 'НЕОБРАТИМО' }}
+      <span class="text-xs font-sans font-medium text-[var(--status-err)] shrink-0">
+        {{ badgeText || 'Необратимо' }}
       </span>
     </div>
 
@@ -62,14 +62,14 @@
           <button
             type="button"
             @click="cancelAction"
-            class="px-4 py-1.5 rounded-[10px] text-xs font-mono font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 cursor-pointer"
+            class="px-4 py-1.5 rounded-[10px] text-xs font-sans font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer"
           >
-            ОТМЕНА
+            Отмена
           </button>
           <button
             type="button"
             @click="confirmAction"
-            class="px-4 py-1.5 rounded-[10px] text-xs font-mono font-semibold bg-[var(--status-err)] text-[var(--arc-frame)] hover:opacity-90 transition-all duration-200 cursor-pointer"
+            class="px-4 py-1.5 rounded-[10px] text-xs font-sans font-semibold bg-[var(--status-err)] text-[var(--arc-frame)] hover:opacity-90 transition-opacity cursor-pointer"
           >
             {{ activeModalConfirmText }}
           </button>

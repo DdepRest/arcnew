@@ -3,6 +3,7 @@ import type { ArcReleaseEntry, ChangeType } from '../config/releases.registry';
 export interface UpdatesSummaryItem {
   label: string;
   value: string;
+  valueKind?: 'prose' | 'metric' | 'code';
   detail?: string;
   tone?: 'default' | 'ok' | 'warn' | 'err' | 'accent' | 'off';
 }
@@ -100,10 +101,10 @@ export function getUpdatesPresentation(params: {
           : 'off';
 
   const summaryItems: UpdatesSummaryItem[] = [
-    { label: isEn ? 'Active Version' : 'Активная сборка', value: `v${currentVersion}`, tone: 'accent', detail: `Build ${currentBuild}` },
-    { label: isEn ? 'Update Status' : 'Статус обновлений', value: stateValue, tone: stateTone, detail: 'Stable · GitHub Releases' },
-    { label: isEn ? 'Releases Logged' : 'Версий в журнале', value: String(releasesCount), tone: 'default', detail: `${totalChangesCount} изменений` },
-    { label: isEn ? 'Release Spec' : 'Эталон релиза', value: 'Silero v5.6', tone: 'default', detail: 'GigaAM CTC 220M' }
+    { label: isEn ? 'Active Version' : 'Активная сборка', value: `v${currentVersion}`, valueKind: 'code', tone: 'accent', detail: `Build ${currentBuild}` },
+    { label: isEn ? 'Update Status' : 'Статус обновлений', value: stateValue, valueKind: checkState === 'update-available' ? 'code' : 'prose', tone: stateTone, detail: 'Stable · GitHub Releases' },
+    { label: isEn ? 'Releases Logged' : 'Версий в журнале', value: String(releasesCount), valueKind: 'metric', tone: 'default', detail: `${totalChangesCount} изменений` },
+    { label: isEn ? 'Release Spec' : 'Эталон релиза', value: 'Silero v5.6', valueKind: 'code', tone: 'default', detail: 'GigaAM CTC 220M' }
   ];
 
   return { headerStatus, statusText, dotClass, textClass, summaryItems };

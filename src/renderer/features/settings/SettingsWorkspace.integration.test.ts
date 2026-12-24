@@ -680,6 +680,10 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
       expect(desktopHtml).toContain(`id="submenu-${cat.id}"`);
     }
 
+    expect(desktopHtml).toContain('font-sans');
+    expect(desktopHtml).toContain('Базовые');
+    expect(desktopHtml).not.toContain('uppercase font-mono');
+
     // 2. Active search mode keeps region landmark with aria-label
     nav.searchQuery.value = 'маршрутизация';
     const searchApp = createSSRApp(createPanelHarness(false, 'menu'));
@@ -690,7 +694,7 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     expect(searchHtml).toContain('role="region"');
     expect(searchHtml).toContain('aria-label="Интеллект"');
 
-    // 3. Mobile content mode preserves region landmark with aria-label
+    // 3. Mobile content mode preserves region landmark with aria-label and 44px Human Layer back button
     nav.searchQuery.value = '';
     const mobileContentApp = createSSRApp(createPanelHarness(true, 'content'));
     mobileContentApp.use(pinia);
@@ -699,6 +703,10 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     expect(mobileHtml).not.toContain('role="tablist"');
     expect(mobileHtml).toContain('role="region"');
     expect(mobileHtml).toContain('aria-label="Интеллект"');
+    expect(mobileHtml).toContain('min-h-[44px]');
+    expect(mobileHtml).toContain('min-w-[44px]');
+    expect(mobileHtml).toContain('font-sans font-medium');
+    expect(mobileHtml).toContain('Разделы');
 
     // 4. Mobile 2-tap contract: toggling a category does not change activeTab or activeSection
     nav.toggleExpandedCategory('system');

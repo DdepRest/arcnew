@@ -17,15 +17,15 @@
       class="flex-1 min-h-0 h-full overflow-hidden flex flex-col relative bg-transparent w-full"
     >
       <!-- Mobile Back Bar -->
-      <div v-if="isMobile" class="px-3 pt-2 pb-1 shrink-0 flex items-center justify-between border-b border-[var(--arc-hairline)] bg-[var(--arc-rail)]">
+      <div v-if="isMobile" class="px-2 py-1 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--arc-hairline)] bg-[var(--arc-rail)]">
         <button
           @click="mobileView = 'menu'"
-          class="flex items-center gap-1 px-2.5 py-1 rounded-[var(--arc-radius-btn,8px)] bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-mono transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          class="flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-2 rounded-[var(--arc-radius-btn,8px)] bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-sans font-medium transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         >
-          <ChevronLeft class="w-3.5 h-3.5" />
+          <ChevronLeft class="w-4 h-4 shrink-0" />
           <span>Разделы</span>
         </button>
-        <span class="text-xs font-mono text-[var(--arc-text-muted)] truncate max-w-[200px]">
+        <span class="text-xs font-sans text-[var(--arc-text-muted)] truncate max-w-[200px] pr-1">
           {{ currentActiveSectionLabel }}
         </span>
       </div>

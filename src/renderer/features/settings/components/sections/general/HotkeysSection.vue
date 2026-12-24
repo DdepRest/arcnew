@@ -163,24 +163,28 @@ const summaryItems = computed<SummaryStripItem[]>(() => {
     {
       label: 'Всего сочетаний',
       value: `${hotkeys.value.length}`,
+      valueKind: 'metric',
       detail: 'В 3 категориях',
       tone: 'accent'
     },
     {
       label: 'Глобальные',
       value: `${getHotkeysByCategory('global').length}`,
+      valueKind: 'metric',
       detail: 'Поверх окон ОС',
       tone: 'default'
     },
     {
       label: 'Навигация',
       value: `${getHotkeysByCategory('navigation').length}`,
+      valueKind: 'metric',
       detail: 'Вкладки и панели',
       tone: 'default'
     },
     {
       label: 'Совпадения',
       value: !checked ? 'Не проверено' : `${conflictCount}`,
+      valueKind: checked ? 'metric' : 'prose',
       detail: !checked
         ? 'Ожидание проверки'
         : conflictCount > 0

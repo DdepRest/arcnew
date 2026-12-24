@@ -180,12 +180,14 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
   {
     label: 'Текущая версия',
     value: `v${currentVersion.value}`,
+    valueKind: 'code',
     detail: 'Установленная сборка ядра',
     tone: 'accent'
   },
   {
     label: 'Канал релизов',
     value: 'GitHub Releases',
+    valueKind: 'prose',
     detail: 'Стабильная ветка DdepRest/ARC',
     tone: 'default'
   },
@@ -200,12 +202,14 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
       : checkState.value === 'error'
       ? 'Сбой проверки'
       : 'Не проверялось',
+    valueKind: 'prose',
     detail: isChecking.value ? 'Опрос сервера...' : 'Проверка вручную по кнопке',
     tone: isChecking.value ? 'warn' : checkState.value === 'up-to-date' ? 'ok' : checkState.value === 'error' ? 'err' : checkState.value === 'update-available' ? 'warn' : 'off'
   },
   {
     label: 'Журнал изменений',
     value: 'Раздел Обновления',
+    valueKind: 'prose',
     detail: 'Полная хронология версий',
     tone: 'default'
   }
