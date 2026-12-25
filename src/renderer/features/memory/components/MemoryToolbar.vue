@@ -1,39 +1,15 @@
 <template>
   <div class="flex flex-col gap-4">
     <!-- Header Area with Actions & Stats -->
-    <div 
-      class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-4 border-b border-[var(--arc-hairline)]"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
+    <WorkspaceHeader
+      :title="translations.memoryCore || 'Долговременная память'"
+      subtitle="Факты, предпочтения и семантический индекс знаний оператора"
+      :icon="Database"
+      :padded="false"
+      exit-test-id="memory-exit-to-core"
     >
-      <div class="flex items-center gap-3.5">
-        <button
-          @click="uiStore.setActiveTab('core')"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer text-xs font-mono font-semibold uppercase tracking-wider shrink-0 group"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.55)' }"
-          title="Вернуться к 3D-Ядру (Esc)"
-          data-testid="memory-exit-to-core"
-        >
-          <ArrowLeft class="w-3.5 h-3.5 text-[var(--accent)] group-hover:-translate-x-0.5 transition-transform" />
-          <span>К Ядру</span>
-        </button>
-        <div 
-          class="w-9 h-9 rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-[var(--accent)] flex items-center justify-center shrink-0"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.65)' }"
-        >
-          <Database class="w-4 h-4" />
-        </div>
-        <div>
-          <h2 class="font-sans font-semibold text-[15px] text-[var(--arc-text-primary)] tracking-normal truncate">
-            {{ translations.memoryCore || 'Долговременная память' }}
-          </h2>
-          <p class="font-mono text-xs text-[var(--arc-text-muted)] tracking-normal mt-0.5 truncate">
-            Факты, предпочтения и семантический индекс знаний оператора
-          </p>
-        </div>
-      </div>
-
-      <!-- Action Toolbar & Stats -->
-      <div class="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
+      <template #actions>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
         <!-- Single primary button on screen -->
         <ArcButton
           variant="primary"
@@ -109,8 +85,9 @@
             <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': loading }" />
           </button>
         </div>
-      </div>
-    </div>
+        </div>
+      </template>
+    </WorkspaceHeader>
 
     <!-- Search, Segment Control, Filter & Sort Row -->
     <div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
@@ -206,12 +183,10 @@ import { computed } from 'vue';
 import { type MemoryCategory } from '../../../../shared/types/memory';
 import { 
   Database, RefreshCw, Search, Trash2, Plus, Download, Upload,
-  Brain, ChevronDown, ArrowLeft
+  Brain, ChevronDown
 } from 'lucide-vue-next';
 import ArcButton from '../../../components/ui/ArcButton.vue';
-import { useUIStore } from '../../../stores/ui.store';
-
-const uiStore = useUIStore();
+import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
 
 const props = defineProps<{
   searchQuery: string;
