@@ -32,7 +32,8 @@
             GL: {{ is3dRenderingActive ? 'OK (3D)' : 'LOST (2D)' }}
           </button>
         </div>
-        <div class="h-3.5 w-px bg-[var(--arc-hairline)] mx-2.5"></div>
+        <div class="h-3.5 w-px bg-[var(--arc-hairline)] mx-2.5 shrink-0"></div>
+        <TitleBarBreadcrumb v-if="uiStore.activeTab !== 'core'" />
       </div>
 
       <!-- Center: Telemetry & Model Context (Dead-centered HUD with dynamic yielding on approach) -->
@@ -59,6 +60,10 @@
             <Zap class="w-3 h-3 transition-colors duration-300 shrink-0" :class="isSystemActive ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)]'" />
             <span class="font-medium tracking-wider tabular-nums">RAM {{ ramUsageText }}</span>
           </div>
+          <template v-if="hasGpuLoad">
+            <span class="text-[var(--arc-text-muted)]">·</span>
+            <span class="font-medium tracking-wider tabular-nums" data-testid="titlebar-gpu-metric">GPU {{ gpuLoadText }}</span>
+          </template>
         </div>
 
         <!-- Active Model Memory Tag -->
@@ -203,6 +208,8 @@ import { useEcoStore } from '../../stores/eco.store';
 import { useModelDownloadStore } from '../../features/modelDownload/stores/modelDownload.store';
 import { themeAccentHex } from '../reactor/modules/reactor-theme';
 import ModelContextIndicator from '../panels/ModelContextIndicator.vue';
+import TitleBarBreadcrumb from './TitleBarBreadcrumb.vue';
+import { formatTitleBarMetrics } from './titlebar-presentation';
 import { useVoice } from '../../composables/useVoice';
 import { useTitleBarCenter } from '../../composables/useTitleBarCenter';
 import { useSettingsNav } from '../../features/settings/composables/useSettingsNav';
@@ -241,9 +248,10 @@ const ecoStore = useEcoStore();
 const downloadStore = useModelDownloadStore();
 const { voiceState, isListening, isModelLoaded, isTranscribing } = useVoice();
 const sttErrorReason = computed(() => uiStore.sttErrorText || 'Модель не загружена');
+const settingsNav = useSettingsNav();
 const openSttSettings = () => {
   uiStore.setActiveTab('settings');
-  useSettingsNav().navigateToSection('voice', 'section-stt');
+  settingsNav.navigateToSection('voice', 'section-stt');
 };
 onMounted(async () => {
   if (window.api && (window.api as any).getSttStatus) {
@@ -261,20 +269,23 @@ const leftSectionRef = ref<HTMLElement | null>(null);
 const centerSectionRef = ref<HTMLElement | null>(null);
 const rightSectionRef = ref<HTMLElement | null>(null);
 
+const hardwareMetrics = computed(() => formatTitleBarMetrics(systemStore.metrics));
+const cpuLoadText = computed(() => hardwareMetrics.value.cpuLoadText);
+const ramUsageText = computed(() => hardwareMetrics.value.ramUsageText);
+const hasGpuLoad = computed(() => hardwareMetrics.value.hasGpuLoad);
+const gpuLoadText = computed(() => hardwareMetrics.value.gpuLoadText);
+const hardwareMetricsTitle = computed(() => hardwareMetrics.value.title);
+
 const { centerStyle } = useTitleBarCenter({
   containerRef,
   leftSectionRef,
   centerSectionRef,
   rightSectionRef,
   watchSources: [
-    () => settingsStore.leftDockCollapsed,
-    () => settingsStore.rightDockCollapsed,
-    () => settingsStore.widgetLayoutMode,
-    () => voiceState.value,
-    () => isModelLoaded.value,
-    () => ecoStore.isThrottled,
-    () => downloadStore.hasActiveNotification,
-    () => uiStore.modelTelemetry
+    () => uiStore.activeTab, () => settingsNav.activeTab.value, () => settingsNav.activeSection.value,
+    () => settingsStore.leftDockCollapsed, () => settingsStore.rightDockCollapsed, () => settingsStore.widgetLayoutMode,
+    () => voiceState.value, () => isModelLoaded.value, () => ecoStore.isThrottled,
+    () => downloadStore.hasActiveNotification, () => uiStore.modelTelemetry, () => hasGpuLoad.value
   ]
 });
 
@@ -332,30 +343,6 @@ const themeColor = computed(() => {
   const hexNum = themeAccentHex(settingsStore.reactorColorTheme);
   return '#' + hexNum.toString(16).padStart(6, '0');
 });
-
-const cpuLoadText = computed(() =>
-  typeof systemStore.metrics?.cpuLoad === 'number' && Number.isFinite(systemStore.metrics.cpuLoad)
-    ? `${Math.round(systemStore.metrics.cpuLoad)} %`
-    : '—'
-);
-const ramUsageText = computed(() =>
-  typeof systemStore.metrics?.memoryUsage === 'number' && Number.isFinite(systemStore.metrics.memoryUsage)
-    ? `${Math.round(systemStore.metrics.memoryUsage)} %`
-    : '—'
-);
-const ramUsedGb = computed(() =>
-  typeof systemStore.metrics?.memoryUsedMb === 'number' && systemStore.metrics.memoryUsedMb > 0
-    ? (systemStore.metrics.memoryUsedMb / 1024).toFixed(1)
-    : '—'
-);
-const ramTotalGb = computed(() =>
-  typeof systemStore.metrics?.memoryTotalMb === 'number' && systemStore.metrics.memoryTotalMb > 0
-    ? (systemStore.metrics.memoryTotalMb / 1024).toFixed(1)
-    : '—'
-);
-const hardwareMetricsTitle = computed(
-  () => `CPU: ${cpuLoadText.value} | RAM: ${ramUsedGb.value}/${ramTotalGb.value} GB (${ramUsageText.value})`
-);
 
 const minimize = () => { (window.api as any)?.windowMinimize?.(); };
 const maximize = () => { (window.api as any)?.windowMaximize?.(); };
