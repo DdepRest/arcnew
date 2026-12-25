@@ -115,7 +115,7 @@ const conflictReport = computed<HotkeyConflictReport | null>(() => {
 
 const hasCommandConflict = (id: string) => {
   return Boolean(conflictReport.value?.conflictsByCommandId[id]?.length);
-});
+};
 
 const isComboConflicting = (id: string, rawCombo: string) => {
   const conflictsForCmd = conflictReport.value?.conflictsByCommandId[id];

@@ -20,7 +20,7 @@
           id="models.hub"
           data-setting-id="models.hub"
           data-search="model hub модели загрузки веса vram озу квантование"
-          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs"
+          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-xs"
         >
           <!-- Колонка 1: ОЗУ системы -->
           <div class="flex flex-col gap-1 px-2.5 min-w-0">

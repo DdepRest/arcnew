@@ -31,7 +31,7 @@ function textClass(tone: ContourStatusView['tone']) {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-0 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] overflow-hidden">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-0 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] overflow-hidden">
     <div class="flex flex-col gap-1 px-4 py-3 min-w-0">
       <div class="flex items-center gap-1.5 text-xs font-sans text-[var(--arc-text-hint)]">
         <Activity class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />

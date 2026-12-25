@@ -10,6 +10,7 @@ import {
 } from '../../composables/useProviderInspectorDraft';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
+import SettingsSummaryStrip, { type SummaryStripItem } from '../primitives/SettingsSummaryStrip.vue';
 import SettingsNotice from '../primitives/SettingsNotice.vue';
 import CrossLink from '../primitives/CrossLink.vue';
 import { ProviderPreset } from './providers/presetsData';
@@ -91,6 +92,35 @@ const providersHeaderStatus = computed(() => {
   if (enabledProvidersCount.value > 0) return { label: 'ТРЕБУЕТ НАСТРОЙКИ', tone: 'warn' as const };
   return { label: 'ВСЕ ОТКЛЮЧЕНЫ', tone: 'off' as const };
 });
+
+const summaryItems = computed<SummaryStripItem[]>(() => [
+  {
+    label: 'Всего провайдеров',
+    value: `${aiStore.providers.length}`,
+    detail: `(${cloudGatewaysCount.value} обл. / ${localGatewaysCount.value} лок.)`,
+    valueKind: 'metric',
+    tone: 'default'
+  },
+  {
+    label: 'Проверка связи',
+    value: `${verifiedProvidersCount.value} проверено`,
+    detail: `из ${enabledProvidersCount.value} вкл.`,
+    valueKind: 'metric',
+    tone: verifiedProvidersCount.value > 0 ? 'ok' : configuredProvidersCount.value > 0 ? 'warn' : 'off'
+  },
+  {
+    label: 'Google Gemini',
+    value: hasGeminiKey.value ? 'Ключ задан' : 'Не настроен',
+    valueKind: 'prose',
+    tone: hasGeminiKey.value ? 'ok' : 'warn'
+  },
+  {
+    label: 'Временно отключены',
+    value: activeQuarantineCount.value > 0 ? `${activeQuarantineCount.value} на паузе` : '0 (норма)',
+    valueKind: 'metric',
+    tone: activeQuarantineCount.value > 0 ? 'err' : 'default'
+  }
+]);
 
 const getListStatus = (p: AIProvider) =>
   getProviderListStatus(p, aiStore.getProviderTestState(p), isProviderQuarantined(p.id));
@@ -226,24 +256,7 @@ onMounted(loadProviders);
   <section id="section-providers" class="flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans scroll-mt-14">
     <SettingsSectionHeader variant="workspace" categoryLabel="Интеллект" title="Облачные провайдеры" description="Подключение внешних API-сервисов, безопасное хранение ключей и локальные серверы по IP." :statusLabel="providersHeaderStatus.label" :statusTone="providersHeaderStatus.tone" :blockCountText="`${aiStore.providers.length} подключено`" :compactOnMobile="true" :icon="Cloud">
       <template #summary>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs">
-          <div class="flex flex-col gap-1 px-2.5 min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Всего провайдеров</span>
-            <span class="text-sm font-mono font-semibold tabular-nums text-[var(--arc-text-primary)]">{{ aiStore.providers.length }} <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">({{ cloudGatewaysCount }} обл. / {{ localGatewaysCount }} лок.)</span></span>
-          </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Проверка связи</span>
-            <span class="text-sm font-mono font-semibold tabular-nums" :class="verifiedProvidersCount > 0 ? 'text-[var(--status-ok)]' : configuredProvidersCount > 0 ? 'text-[var(--status-warn)]' : 'text-[var(--arc-text-muted)]'">{{ verifiedProvidersCount }} проверено <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">из {{ enabledProvidersCount }} вкл.</span></span>
-          </div>
-          <div class="flex flex-col gap-1 px-2.5 lg:border-l border-[var(--arc-divider)] min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Google Gemini</span>
-            <span class="text-sm font-sans font-semibold" :class="hasGeminiKey ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ hasGeminiKey ? 'Ключ задан' : 'Не настроен' }}</span>
-          </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Временно отключены</span>
-            <span class="text-sm font-mono font-semibold tabular-nums" :class="activeQuarantineCount > 0 ? 'text-[var(--status-err)]' : 'text-[var(--arc-text-secondary)]'">{{ activeQuarantineCount > 0 ? `${activeQuarantineCount} на паузе` : '0 (норма)' }}</span>
-          </div>
-        </div>
+        <SettingsSummaryStrip :items="summaryItems" />
       </template>
     </SettingsSectionHeader>
 

@@ -5,6 +5,7 @@ import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import SettingsBlock from '../primitives/SettingsBlock.vue';
 import SettingsRow from '../primitives/SettingsRow.vue';
+import SettingsSummaryStrip, { type SummaryStripItem } from '../primitives/SettingsSummaryStrip.vue';
 import SettingsNotice from '../primitives/SettingsNotice.vue';
 import StatusBadge from '../primitives/StatusBadge.vue';
 import CrossLink from '../primitives/CrossLink.vue';
@@ -73,34 +74,61 @@ const selectedModelDisplay = computed(() => {
 const engineReadinessDisplay = computed(() => {
   if (isBuiltinSelected.value) {
     if (downloadingBuiltin.value || downloadStore.isDownloading) {
-      return { text: `Скачивание ${downloadStore.progressPercent}%`, cls: 'text-[var(--status-warn)]' };
+      return { text: `Скачивание ${downloadStore.progressPercent}%`, tone: 'warn' as const };
     }
     if (checkingBuiltin.value) {
-      return { text: 'Проверка файлов...', cls: 'text-[var(--status-warn)]' };
+      return { text: 'Проверка файлов...', tone: 'warn' as const };
     }
     if (builtinCheckError.value) {
-      return { text: 'Ошибка проверки', cls: 'text-[var(--status-err)]' };
+      return { text: 'Ошибка проверки', tone: 'err' as const };
     }
     if (isCurrentTargetVerified.value && verifiedInference.value) {
       const t = formatCheckedAtTime(verifiedInference.value.checkedAt);
-      return { text: t ? `Инференс проверен (${t})` : 'Инференс проверен', cls: 'text-[var(--status-ok)]' };
+      return { text: t ? `Инференс проверен (${t})` : 'Инференс проверен', tone: 'ok' as const };
     }
     return isBuiltinDownloaded.value
-      ? { text: 'Веса на диске · тест не выполнен', cls: 'text-[var(--status-warn)]' }
-      : { text: 'Веса не скачаны', cls: 'text-[var(--status-warn)]' };
+      ? { text: 'Веса на диске · тест не выполнен', tone: 'warn' as const }
+      : { text: 'Веса не скачаны', tone: 'warn' as const };
   }
   if (checkingOllama.value) {
-    return { text: 'Проверка порта 11434...', cls: 'text-[var(--status-warn)]' };
+    return { text: 'Проверка порта 11434...', tone: 'warn' as const };
   }
   if (!isOllamaOnline.value) {
-    return { text: 'Сервер недоступен', cls: 'text-[var(--status-err)]' };
+    return { text: 'Сервер недоступен', tone: 'err' as const };
   }
   if (isCurrentTargetVerified.value && verifiedInference.value) {
     const t = formatCheckedAtTime(verifiedInference.value.checkedAt);
-    return { text: t ? `Сервер + инференс OK (${t})` : 'Сервер + инференс OK', cls: 'text-[var(--status-ok)]' };
+    return { text: t ? `Сервер + инференс OK (${t})` : 'Сервер + инференс OK', tone: 'ok' as const };
   }
-  return { text: 'Сервер онлайн · модель не проверена', cls: 'text-[var(--status-warn)]' };
+  return { text: 'Сервер онлайн · модель не проверена', tone: 'warn' as const };
 });
+
+const summaryItems = computed<SummaryStripItem[]>(() => [
+  {
+    label: 'Локальный контур',
+    value: settingsStore.useLocalLLM ? 'АКТИВЕН' : 'ОТКЛЮЧЕН',
+    valueKind: 'code',
+    tone: settingsStore.useLocalLLM ? 'ok' : 'off'
+  },
+  {
+    label: 'Выбранный движок',
+    value: isBuiltinSelected.value ? 'Встроенный GGUF' : 'Внешний Ollama',
+    valueKind: 'prose',
+    tone: 'default'
+  },
+  {
+    label: 'Активная модель',
+    value: selectedModelDisplay.value,
+    valueKind: 'code',
+    tone: 'default'
+  },
+  {
+    label: 'Готовность рантайма',
+    value: engineReadinessDisplay.value.text,
+    valueKind: 'prose',
+    tone: engineReadinessDisplay.value.tone
+  }
+]);
 </script>
 
 <template>
@@ -118,32 +146,7 @@ const engineReadinessDisplay = computed(() => {
       :icon="Cpu" 
     >
       <template #summary>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs">
-          <div class="flex flex-col gap-1 px-2.5 min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Локальный контур</span>
-            <span class="text-sm font-mono font-semibold" :class="settingsStore.useLocalLLM ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
-              {{ settingsStore.useLocalLLM ? 'АКТИВЕН' : 'ОТКЛЮЧЕН' }}
-            </span>
-          </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Выбранный движок</span>
-            <span class="text-sm font-sans font-semibold text-[var(--arc-text-primary)] truncate">
-              {{ isBuiltinSelected ? 'Встроенный GGUF' : 'Внешний Ollama' }}
-            </span>
-          </div>
-          <div class="flex flex-col gap-1 px-2.5 lg:border-l border-[var(--arc-divider)] min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Активная модель</span>
-            <span class="text-sm font-mono font-semibold text-[var(--arc-text-primary)] truncate" :title="selectedModelDisplay">
-              {{ selectedModelDisplay }}
-            </span>
-          </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
-            <span class="font-sans text-[var(--arc-text-hint)]">Готовность рантайма</span>
-            <span class="text-sm font-sans font-semibold truncate" :class="engineReadinessDisplay.cls">
-              {{ engineReadinessDisplay.text }}
-            </span>
-          </div>
-        </div>
+        <SettingsSummaryStrip :items="summaryItems" />
       </template>
     </SettingsSectionHeader>
 
