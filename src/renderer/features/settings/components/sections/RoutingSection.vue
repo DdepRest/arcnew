@@ -83,7 +83,7 @@ const localRuntimeLabel = computed(() => {
 </script>
 
 <template>
-  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]" :style="{ fontFamily: 'var(--font-ui)' }">
+  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Интеллект"
@@ -112,7 +112,7 @@ const localRuntimeLabel = computed(() => {
       description="Правила автоматического переключения между локальной моделью и облачными API."
       :badgeText="settingsStore.useSmartRouting ? `Порог: ${settingsStore.smartRoutingThreshold} симв.` : 'Ручной приоритет'"
     >
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="router.smartRouting"
@@ -135,11 +135,12 @@ const localRuntimeLabel = computed(() => {
             :tech="settingsStore.forcedOfflineMode ? 'Активен принудительный офлайн-режим (облако заблокировано)' : undefined"
             data-search="приоритет локального ии local priority сначала облако сначала локальная"
           >
-            <div class="flex flex-wrap max-w-full gap-1.5 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0" :style="{ boxShadow: 'var(--arc-well-shadow)' }" data-setting-id="localai.priority">
+            <div class="flex flex-wrap max-w-full gap-1.5 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0" data-setting-id="localai.priority">
               <button
                 type="button"
-                class="py-1.5 px-3.5 rounded-[7px] text-xs font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
-                :class="settingsStore.localLLMPriority === 'fallback' ? 'bg-[var(--arc-block)] text-[var(--arc-text-primary)] border border-[var(--arc-edge-strong)] shadow-sm' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
+                :aria-pressed="settingsStore.localLLMPriority === 'fallback'"
+                class="min-h-[44px] sm:min-h-[36px] py-1.5 px-3.5 rounded-[7px] text-xs font-sans font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
+                :class="settingsStore.localLLMPriority === 'fallback' ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border border-[var(--arc-edge-strong)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
                 @click="settingsStore.localLLMPriority = 'fallback'"
               >
                 <span class="w-1.5 h-1.5 rounded-full" :class="settingsStore.localLLMPriority === 'fallback' ? 'bg-[var(--accent)]' : 'bg-[var(--arc-text-disabled)]'"></span>
@@ -147,8 +148,9 @@ const localRuntimeLabel = computed(() => {
               </button>
               <button
                 type="button"
-                class="py-1.5 px-3.5 rounded-[7px] text-xs font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
-                :class="settingsStore.localLLMPriority === 'primary' ? 'bg-[var(--arc-block)] text-[var(--arc-text-primary)] border border-[var(--arc-edge-strong)] shadow-sm' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
+                :aria-pressed="settingsStore.localLLMPriority === 'primary'"
+                class="min-h-[44px] sm:min-h-[36px] py-1.5 px-3.5 rounded-[7px] text-xs font-sans font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
+                :class="settingsStore.localLLMPriority === 'primary' ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border border-[var(--arc-edge-strong)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
                 @click="settingsStore.localLLMPriority = 'primary'"
               >
                 <span class="w-1.5 h-1.5 rounded-full" :class="settingsStore.localLLMPriority === 'primary' ? 'bg-[var(--status-ok)]' : 'bg-[var(--arc-text-disabled)]'"></span>
@@ -161,7 +163,7 @@ const localRuntimeLabel = computed(() => {
     </SettingsGroup>
 
     <SettingsGroup indexLabel="02" title="Ответы и автономность" description="Постепенный вывод текста, работа без интернета и экономия видеокарты в фоне.">
-      <SettingsBlock>
+      <SettingsBlock variant="plain">
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow id="providers.streaming" label="Потоковый вывод ответов" description="Показывать текст ответа по мере генерации, не дожидаясь окончания." termTitle="LLM Streaming" data-search="потоковая генерация streaming llm tokens">
             <div class="flex items-center gap-3 shrink-0">
@@ -194,8 +196,8 @@ const localRuntimeLabel = computed(() => {
           </div>
         </SettingsNotice>
 
-        <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-          <span class="text-xs font-mono text-[var(--arc-text-machine)] tracking-wide">Связанные разделы:</span>
+        <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
+          <span class="text-xs font-sans text-[var(--arc-text-hint)]">Связанные разделы:</span>
           <div class="flex flex-wrap items-center gap-4">
             <CrossLink label="Облачные провайдеры" tab="intelligence" sectionId="section-providers" />
             <CrossLink label="Локальный ИИ" tab="intelligence" sectionId="section-local-ai" />

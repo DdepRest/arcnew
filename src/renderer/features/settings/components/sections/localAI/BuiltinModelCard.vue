@@ -1,18 +1,12 @@
 <template>
   <div 
     @click="settingsStore.useLocalLLM = true; settingsStore.localLLMModel = 'builtin';"
-    class="h-full flex flex-col justify-between gap-4 p-4 sm:p-5 rounded-[16px] border transition duration-200 cursor-pointer bg-[var(--arc-block)]"
+    class="h-full flex flex-col justify-between gap-4 p-4 sm:p-5 rounded-[14px] border transition-colors duration-150 cursor-pointer min-w-0"
     :class="[
       settingsStore.useLocalLLM && settingsStore.localLLMModel === 'builtin'
-        ? 'border-[rgba(var(--accent-rgb),0.45)]' 
-        : 'border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))]'
+        ? 'bg-[var(--arc-block-elevated)] border-[rgba(var(--accent-rgb),0.45)]'
+        : 'bg-[var(--arc-block)] border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'
     ]"
-    :style="{
-      background: settingsStore.useLocalLLM && settingsStore.localLLMModel === 'builtin'
-        ? 'var(--arc-block-active-gradient, linear-gradient(180deg, #1C1C1C 0%, #121212 100%))'
-        : 'var(--arc-block-gradient, linear-gradient(180deg, #161616 0%, #0F0F0F 100%))',
-      boxShadow: 'var(--arc-block-elevation)'
-    }"
   >
     <div class="flex flex-col gap-3.5">
       <!-- Header Row with Inline Active Status -->
@@ -22,8 +16,8 @@
             <Server class="w-4 h-4" />
           </div>
           <div class="flex flex-col gap-1 min-w-0">
-            <span class="text-xs font-mono font-bold tracking-wider text-[var(--arc-text-primary)] uppercase">{{ translations.builtinEngine }}</span>
-            <span class="text-xs text-[var(--arc-text-muted)] leading-normal">{{ translations.builtinDesc }}</span>
+            <span class="text-sm font-sans font-semibold text-[var(--arc-text-primary)]">{{ translations.builtinEngine }}</span>
+            <span class="text-xs font-sans text-[var(--arc-text-muted)] leading-normal">{{ translations.builtinDesc }}</span>
           </div>
         </div>
 
@@ -38,14 +32,14 @@
       </div>
 
       <!-- Model Selection Dropdown -->
-      <div class="flex flex-col gap-1.5 border-t border-[var(--arc-hairline)] pt-3" @click.stop>
-        <label class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">
+      <div class="flex flex-col gap-1.5 border-t border-[var(--arc-divider)] pt-3" @click.stop>
+        <label class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">
           {{ translations.chooseModel }}
         </label>
         <div class="relative">
           <select 
             v-model="settingsStore.builtinLLMModel"
-            class="w-full h-10 bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] pl-3.5 pr-10 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition appearance-none cursor-pointer"
+            class="w-full min-h-[44px] sm:h-10 bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] pl-3.5 pr-10 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition appearance-none cursor-pointer"
           >
             <option value="LFM3-1.7B-Q4_K_M.gguf" class="bg-[var(--arc-block)] text-[var(--arc-text-primary)]">★ LFM 3 (1.7B) - Liquid AI (~1.1 ГБ, Приоритет)</option>
             <option value="LFM2.5-2.6B-Q4_K_M.gguf" class="bg-[var(--arc-block)] text-[var(--arc-text-primary)]">LFM 2.5 (2.6B) - Liquid AI (~1.6 ГБ)</option>
@@ -62,9 +56,9 @@
       </div>
 
       <!-- Built-in model cache and action control -->
-      <div class="border-t border-[var(--arc-hairline)] pt-3 flex flex-col gap-3">
+      <div class="border-t border-[var(--arc-divider)] pt-3 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">{{ translations.modelStatus }}</span>
+          <span class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">{{ translations.modelStatus }}</span>
           
           <div v-if="checkingBuiltin" class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-[6px] bg-[var(--arc-well)] border border-[var(--status-warn)]/30 text-[var(--status-warn)] text-xs font-mono uppercase">
             <Loader2 class="w-3.5 h-3.5 animate-spin text-[var(--status-warn)]" />
@@ -126,15 +120,16 @@
           </div>
 
           <div class="flex flex-col gap-2.5">
-            <p v-if="!isBuiltinDownloaded && !(downloadingBuiltin || downloadStore.isDownloading)" class="text-xs text-[var(--status-warn)] leading-relaxed font-mono flex items-center gap-1.5">
+            <p v-if="!isBuiltinDownloaded && !(downloadingBuiltin || downloadStore.isDownloading)" class="text-xs text-[var(--status-warn)] leading-relaxed font-sans flex items-center gap-1.5">
               <AlertTriangle class="w-3.5 h-3.5 text-[var(--status-warn)] shrink-0" />
               <span>{{ translations.notDownloadedAlert }}</span>
             </p>
 
             <button 
+              type="button"
               @click.stop="downloadBuiltin" 
               :disabled="downloadingBuiltin"
-              class="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-[10px] font-mono text-xs font-bold tracking-wider uppercase transition duration-200 cursor-pointer border"
+              class="w-full min-h-[44px] sm:min-h-[38px] flex items-center justify-center gap-2 py-2 px-3 rounded-[10px] font-sans text-xs font-semibold transition duration-150 cursor-pointer border disabled:opacity-50"
               :class="[
                 isBuiltinDownloaded || downloadingBuiltin || downloadStore.isDownloading
                   ? 'bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border-[var(--arc-hairline)] text-[var(--arc-text-primary)]' 
@@ -157,36 +152,36 @@
         </div>
 
         <!-- Advanced LLM Configuration -->
-        <div v-if="isBuiltinDownloaded" class="border-t border-[var(--arc-hairline)] pt-3 flex flex-col gap-3" @click.stop>
-          <span class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">Параметры производительности</span>
+        <div v-if="isBuiltinDownloaded" class="border-t border-[var(--arc-divider)] pt-3 flex flex-col gap-3" @click.stop>
+          <span class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">Параметры производительности</span>
           
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="flex flex-col gap-1.5">
-              <label class="text-xs text-[var(--arc-text-muted)]">Авто-выгрузка (минут)</label>
+              <label class="text-xs font-sans text-[var(--arc-text-muted)]">Авто-выгрузка (минут)</label>
               <input 
                 v-model.number="settingsStore.llmAutoUnloadMinutes" 
                 type="number" min="0" step="1"
-                class="bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[8px] px-2.5 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] tabular-nums" 
+                class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[8px] px-2.5 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]" 
                 title="Время бездействия до автоматической выгрузки модели из ОЗУ (0 - не выгружать)"
               />
             </div>
             
             <div class="flex flex-col gap-1.5">
-              <label class="text-xs text-[var(--arc-text-muted)]">Контекст (токенов)</label>
+              <label class="text-xs font-sans text-[var(--arc-text-muted)]">Контекст (токенов)</label>
               <input 
                 v-model.number="settingsStore.llmMaxContextSize" 
                 type="number" min="512" max="16384" step="512"
-                class="bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[8px] px-2.5 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] tabular-nums" 
+                class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[8px] px-2.5 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]" 
               />
             </div>
           </div>
 
           <div
             class="grid gap-3"
-            :class="settingsStore.llmGpuOffloadMode === 'split' ? 'grid-cols-2' : 'grid-cols-1'"
+            :class="settingsStore.llmGpuOffloadMode === 'split' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'"
           >
             <div class="flex flex-col gap-1.5">
-              <label class="text-xs text-[var(--arc-text-muted)]">Режим рендеринга</label>
+              <label class="text-xs font-sans text-[var(--arc-text-muted)]">Режим рендеринга</label>
               <ArcSelect
                 size="sm"
                 :model-value="settingsStore.llmGpuOffloadMode"
@@ -201,11 +196,11 @@
             </div>
             
             <div class="flex flex-col gap-1.5" v-if="settingsStore.llmGpuOffloadMode === 'split'">
-              <label class="text-xs text-[var(--arc-text-muted)]">GPU Слои</label>
+              <label class="text-xs font-sans text-[var(--arc-text-muted)]">GPU Слои</label>
               <input 
                 v-model.number="settingsStore.llmGpuLayers" 
                 type="number" min="-1" max="128" step="1"
-                class="bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[8px] px-2.5 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)] transition-colors" 
+                class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[8px] px-2.5 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)] transition-colors" 
               />
             </div>
           </div>
@@ -253,12 +248,13 @@
         </div>
 
         <!-- Interactive Test Model Section -->
-        <div v-if="isBuiltinDownloaded" class="border-t border-[var(--arc-hairline)] pt-3.5 flex flex-col gap-2" @click.stop>
-          <span class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">{{ translations.testTitle }}</span>
+        <div v-if="isBuiltinDownloaded" class="border-t border-[var(--arc-divider)] pt-3.5 flex flex-col gap-2" @click.stop>
+          <span class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">{{ translations.testTitle }}</span>
           <button 
+            type="button"
             @click.stop="runTestInference"
             :disabled="isRunningTestInference"
-            class="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-[10px] border border-[var(--status-ok)]/30 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] font-mono text-xs font-bold tracking-wider uppercase transition duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            class="w-full min-h-[44px] sm:min-h-[38px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-[10px] border border-[var(--status-ok)]/30 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] font-sans text-xs font-semibold transition duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Loader2 v-if="isRunningTestInference" class="w-3.5 h-3.5 animate-spin text-[var(--status-ok)]" />
             <Zap v-else class="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -285,7 +281,7 @@
       v-if="!(settingsStore.useLocalLLM && settingsStore.localLLMModel === 'builtin')"
       type="button"
       @click.stop="() => { settingsStore.useLocalLLM = true; settingsStore.localLLMModel = 'builtin'; }"
-      class="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-[10px] border border-[rgba(var(--accent-rgb),0.35)] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--accent)] font-mono text-xs font-bold tracking-wider uppercase transition duration-200 cursor-pointer"
+      class="w-full min-h-[44px] sm:min-h-[38px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-[10px] border border-[rgba(var(--accent-rgb),0.35)] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--accent)] font-sans text-xs font-semibold transition duration-150 cursor-pointer"
     >
       <Check class="w-3.5 h-3.5" />
       <span>{{ translations.useThisEngine }}</span>

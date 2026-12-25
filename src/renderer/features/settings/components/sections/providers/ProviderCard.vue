@@ -190,10 +190,7 @@ const saveButtonLabel = computed(() => {
 </script>
 
 <template>
-  <div 
-    class="rounded-[16px] border border-[var(--arc-hairline)] transition-colors duration-150 overflow-hidden bg-[var(--arc-block)] min-w-0 w-full"
-    :style="{ background: 'var(--arc-block-gradient, linear-gradient(180deg, #161616 0%, #0F0F0F 100%))', boxShadow: 'var(--arc-block-elevation, inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.65))' }"
-  >
+  <div class="rounded-[14px] border border-[var(--arc-hairline)] transition-colors duration-150 overflow-hidden bg-[var(--arc-block)] min-w-0 w-full">
     <!-- MATTE SWITCH CONFIRMATION BAR (when switching provider with dirty draft) -->
     <div
       v-if="pendingSwitchTargetName"
@@ -206,58 +203,55 @@ const saveButtonLabel = computed(() => {
         <span>Несохранённые правки в профиле «{{ provider.name }}». Перейти к «{{ pendingSwitchTargetName }}»?</span>
       </div>
       <div class="flex items-center gap-2 shrink-0 flex-wrap">
-        <button type="button" :disabled="saveState === 'saving'" @click="emit('confirm-save-switch')" class="px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/40 uppercase cursor-pointer disabled:opacity-50">Сохранить и перейти</button>
-        <button type="button" :disabled="saveState === 'saving'" @click="emit('discard-switch')" class="px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-err)] border border-[var(--status-err)]/40 uppercase cursor-pointer disabled:opacity-50">Сбросить правки</button>
-        <button type="button" :disabled="saveState === 'saving'" @click="emit('cancel-switch')" class="px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] border border-[var(--arc-hairline)] uppercase cursor-pointer disabled:opacity-50">Остаться</button>
+        <button type="button" :disabled="saveState === 'saving'" @click="emit('confirm-save-switch')" class="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/40 font-sans font-medium cursor-pointer disabled:opacity-50">Сохранить и перейти</button>
+        <button type="button" :disabled="saveState === 'saving'" @click="emit('discard-switch')" class="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-err)] border border-[var(--status-err)]/40 font-sans font-medium cursor-pointer disabled:opacity-50">Сбросить правки</button>
+        <button type="button" :disabled="saveState === 'saving'" @click="emit('cancel-switch')" class="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] border border-[var(--arc-hairline)] font-sans font-medium cursor-pointer disabled:opacity-50">Остаться</button>
       </div>
     </div>
 
     <!-- INSPECTOR HEADER -->
-    <div 
-      class="p-4 sm:p-5 flex flex-col gap-3 border-b border-[var(--arc-hairline)]"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
-    >
+    <div class="p-4 sm:p-5 flex flex-col gap-3 border-b border-[var(--arc-divider)]">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <button type="button" :aria-pressed="Boolean(enabled)" @click.stop="emit('toggle-enabled')" class="px-2.5 py-1 rounded-[8px] border transition cursor-pointer flex items-center gap-2 text-xs font-mono uppercase" :class="enabled ? 'bg-[var(--arc-well)] border-[var(--status-ok)]/30 text-[var(--arc-text-primary)]' : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)]'" title="Включить или отключить шлюз в ротации">
+        <div class="flex items-center gap-2.5 flex-wrap min-w-0">
+          <button type="button" :aria-pressed="Boolean(enabled)" @click.stop="emit('toggle-enabled')" class="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-[8px] border transition cursor-pointer flex items-center gap-2 text-xs font-sans font-medium" :class="enabled ? 'bg-[var(--arc-well)] border-[var(--status-ok)]/30 text-[var(--arc-text-primary)]' : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)]'" title="Включить или отключить шлюз в ротации">
             <span class="w-2 h-2 rounded-full transition-colors" :class="statusBadge.dot"></span><span>{{ enabled ? 'В ротации' : 'Отключён' }}</span>
           </button>
-          <span class="text-base font-bold text-[var(--arc-text-primary)] tracking-wide font-mono">{{ provider.name }}</span>
+          <span class="text-base font-sans font-bold text-[var(--arc-text-primary)] truncate">{{ provider.name }}</span>
           <span class="text-xs font-mono tracking-wider font-semibold px-2.5 py-0.5 rounded-[6px] border uppercase bg-[var(--arc-well)]" :class="statusBadge.cls">{{ statusBadge.label }}</span>
           <span v-if="isDirtyOrError" class="text-xs font-mono px-2 py-0.5 rounded-[6px] bg-[var(--arc-well)] text-[var(--status-warn)] border border-[var(--status-warn)]/35 uppercase font-semibold">ЧЕРНОВИК</span>
           <span v-if="provider.isExclusive" class="text-xs font-mono px-2 py-0.5 rounded-[6px] bg-[var(--arc-well)] text-[var(--status-warn)] border border-[var(--status-warn)]/30 uppercase font-semibold">ЭКСКЛЮЗИВ</span>
           <span v-if="isQuarantined" class="text-xs font-mono px-2 py-0.5 rounded-[6px] bg-[var(--arc-well)] text-[var(--status-err)] border border-[var(--status-err)]/30 uppercase font-semibold tabular-nums">{{ quarantineMinsLeft }} МИН</span>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
-          <button v-if="isDirtyOrError" type="button" :disabled="saveState === 'saving'" @click.stop="emit('reset-draft')" class="text-xs font-mono px-2.5 py-1.5 rounded-[8px] transition uppercase border border-[var(--arc-hairline)] cursor-pointer disabled:opacity-50 flex items-center gap-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]" title="Отменить несохранённые изменения">
-            <RotateCcw class="w-3.5 h-3.5" /><span>СБРОСИТЬ</span>
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button v-if="isDirtyOrError" type="button" :disabled="saveState === 'saving'" @click.stop="emit('reset-draft')" class="min-h-[44px] sm:min-h-[34px] text-xs font-sans font-medium px-2.5 py-1.5 rounded-[8px] transition border border-[var(--arc-hairline)] cursor-pointer disabled:opacity-50 flex items-center gap-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]" title="Отменить несохранённые изменения">
+            <RotateCcw class="w-3.5 h-3.5" /><span>Сбросить</span>
           </button>
-          <button type="button" @click.stop="emit('test-provider')" class="text-xs font-mono px-3 py-1.5 rounded-[8px] transition tracking-wider uppercase border cursor-pointer disabled:opacity-50 flex items-center gap-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)]" :class="testResult?.status === 'success' ? 'text-[var(--status-ok)] border-[var(--status-ok)]/30' : (testResult?.status === 'error' ? 'text-[var(--status-err)] border-[var(--status-err)]/30' : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border-[var(--arc-hairline)]')" :disabled="testResult?.status === 'loading' || !endpointValidation.valid">
-            <RefreshCw v-if="testResult?.status === 'loading'" class="w-3.5 h-3.5 animate-spin text-[var(--accent)]" /><span>{{ testResult?.status === 'loading' ? 'ТЕСТ...' : 'ТЕСТ СВЯЗИ' }}</span>
+          <button type="button" @click.stop="emit('test-provider')" class="min-h-[44px] sm:min-h-[34px] text-xs font-sans font-semibold px-3 py-1.5 rounded-[8px] transition border cursor-pointer disabled:opacity-50 flex items-center gap-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)]" :class="testResult?.status === 'success' ? 'text-[var(--status-ok)] border-[var(--status-ok)]/30' : (testResult?.status === 'error' ? 'text-[var(--status-err)] border-[var(--status-err)]/30' : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border-[var(--arc-hairline)]')" :disabled="testResult?.status === 'loading' || !endpointValidation.valid">
+            <RefreshCw v-if="testResult?.status === 'loading'" class="w-3.5 h-3.5 animate-spin text-[var(--accent)]" /><span>{{ testResult?.status === 'loading' ? 'Тест...' : 'Тест связи' }}</span>
           </button>
-          <button type="button" @click.stop="emit('save-draft')" :disabled="!endpointValidation.valid || saveState === 'saving'" class="text-xs font-mono px-3.5 py-1.5 rounded-[8px] transition tracking-wider uppercase border cursor-pointer disabled:opacity-50 flex items-center gap-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)]" :class="saveState === 'saved' ? 'text-[var(--status-ok)] border-[var(--status-ok)]/40' : isDirtyOrError ? 'text-[var(--status-warn)] border-[var(--status-warn)]/40' : 'text-[var(--accent)] border-[var(--accent)]/35'" title="Сохранить настройки профиля">
+          <button type="button" @click.stop="emit('save-draft')" :disabled="!endpointValidation.valid || saveState === 'saving'" class="min-h-[44px] sm:min-h-[34px] text-xs font-sans font-semibold px-3.5 py-1.5 rounded-[8px] transition border cursor-pointer disabled:opacity-50 flex items-center gap-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)]" :class="saveState === 'saved' ? 'text-[var(--status-ok)] border-[var(--status-ok)]/40' : isDirtyOrError ? 'text-[var(--status-warn)] border-[var(--status-warn)]/40' : 'text-[var(--accent)] border-[var(--accent)]/35'" title="Сохранить настройки профиля">
             <RefreshCw v-if="saveState === 'saving'" class="w-3.5 h-3.5 animate-spin text-[var(--accent)]" /><Check v-else-if="saveState === 'saved'" class="w-3.5 h-3.5 text-[var(--status-ok)]" /><Save v-else class="w-3.5 h-3.5" /><span>{{ saveButtonLabel }}</span>
           </button>
         </div>
       </div>
 
       <!-- Quick Telemetry Strip -->
-      <div class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+      <div class="px-3.5 py-2 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2 min-w-0 flex-wrap">
-          <span class="text-[var(--arc-text-hint)]">Модель:</span>
-          <span class="font-semibold text-[var(--arc-text-primary)] truncate">{{ provider.model || (provider.selectedModels && provider.selectedModels[0]) || 'Не выбрана' }}</span>
+          <span class="font-sans text-[var(--arc-text-hint)]">Модель:</span>
+          <span class="font-mono font-semibold text-[var(--arc-text-primary)] truncate">{{ provider.model || (provider.selectedModels && provider.selectedModels[0]) || 'Не выбрана' }}</span>
           <span class="text-[var(--arc-text-hint)]">·</span>
-          <span class="text-[var(--arc-text-secondary)]">{{ provider.routingStrategy === 'fallback' ? 'Цепочка отказа' : provider.routingStrategy === 'ensemble' ? 'Прямой вызов' : 'Умный маршрут' }}</span>
+          <span class="font-sans text-[var(--arc-text-secondary)]">{{ provider.routingStrategy === 'fallback' ? 'Цепочка отказа' : provider.routingStrategy === 'ensemble' ? 'Прямой вызов' : 'Умный маршрут' }}</span>
         </div>
-        <div class="flex items-center gap-3 text-[var(--arc-text-muted)] tabular-nums"><span>Приоритет: #{{ provider.priority ?? 1 }}</span><span>·</span><span>{{ provider.maxTokens ?? 2048 }} tok</span><span>·</span><span>T={{ provider.temperature ?? 0.7 }}</span></div>
+        <div class="flex items-center gap-3 font-mono text-[var(--arc-text-muted)] tabular-nums"><span>Приоритет: #{{ provider.priority ?? 1 }}</span><span>·</span><span>{{ provider.maxTokens ?? 2048 }} tok</span><span>·</span><span>T={{ provider.temperature ?? 0.7 }}</span></div>
       </div>
 
       <!-- Internal Segmented Inspector Tabs -->
-      <div class="grid grid-cols-3 gap-1.5 p-1 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)]">
-        <button type="button" @click="activeTab = 'access'" class="py-2 px-3 rounded-[8px] text-xs font-mono font-semibold transition flex items-center justify-center gap-2 cursor-pointer" :class="activeTab === 'access' ? 'bg-[var(--arc-block-elevated)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"><KeyRound class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'access' ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'" /><span class="truncate">01. Доступ и адрес</span></button>
-        <button type="button" @click="activeTab = 'models'" class="py-2 px-3 rounded-[8px] text-xs font-mono font-semibold transition flex items-center justify-center gap-2 cursor-pointer" :class="activeTab === 'models' ? 'bg-[var(--arc-block-elevated)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"><Layers class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'models' ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'" /><span class="truncate">02. Модели и маршрут</span></button>
-        <button type="button" @click="activeTab = 'params'" class="py-2 px-3 rounded-[8px] text-xs font-mono font-semibold transition flex items-center justify-center gap-2 cursor-pointer" :class="activeTab === 'params' ? 'bg-[var(--arc-block-elevated)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"><Sliders class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'params' ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'" /><span class="truncate">03. Лимиты генерации</span></button>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)]">
+        <button type="button" :aria-pressed="activeTab === 'access'" @click="activeTab = 'access'" class="min-h-[44px] sm:min-h-[36px] py-2 px-3 rounded-[8px] text-xs font-sans font-semibold transition flex items-center justify-center gap-2 cursor-pointer" :class="activeTab === 'access' ? 'bg-[var(--arc-block-elevated)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"><KeyRound class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'access' ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'" /><span class="truncate">01. Доступ и адрес</span></button>
+        <button type="button" :aria-pressed="activeTab === 'models'" @click="activeTab = 'models'" class="min-h-[44px] sm:min-h-[36px] py-2 px-3 rounded-[8px] text-xs font-sans font-semibold transition flex items-center justify-center gap-2 cursor-pointer" :class="activeTab === 'models' ? 'bg-[var(--arc-block-elevated)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"><Layers class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'models' ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'" /><span class="truncate">02. Модели и маршрут</span></button>
+        <button type="button" :aria-pressed="activeTab === 'params'" @click="activeTab = 'params'" class="min-h-[44px] sm:min-h-[36px] py-2 px-3 rounded-[8px] text-xs font-sans font-semibold transition flex items-center justify-center gap-2 cursor-pointer" :class="activeTab === 'params' ? 'bg-[var(--arc-block-elevated)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"><Sliders class="w-3.5 h-3.5 shrink-0" :class="activeTab === 'params' ? 'text-[var(--accent)]' : 'text-[var(--arc-text-hint)]'" /><span class="truncate">03. Лимиты генерации</span></button>
       </div>
     </div>
 
@@ -268,7 +262,7 @@ const saveButtonLabel = computed(() => {
           <ShieldAlert class="w-4 h-4 shrink-0" />
           <span>Провайдер заблокирован карантином (осталось {{ quarantineMinsLeft }} мин).</span>
         </div>
-        <button type="button" @click="handleResetQuarantine" class="px-2.5 py-1 text-xs font-mono uppercase bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-err)] border border-[var(--status-err)]/35 rounded shrink-0 transition-colors cursor-pointer">СБРОСИТЬ КАРАНТИН</button>
+        <button type="button" @click="handleResetQuarantine" class="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 text-xs font-sans font-semibold bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-err)] border border-[var(--status-err)]/35 rounded-[8px] shrink-0 transition-colors cursor-pointer">Сбросить карантин</button>
       </div>
 
       <div v-if="saveError" role="alert" class="text-xs font-mono px-3.5 py-2 rounded-lg border border-[var(--status-err)]/30 bg-[var(--arc-well)] text-[var(--status-err)]">{{ saveError }}</div>
@@ -290,7 +284,7 @@ const saveButtonLabel = computed(() => {
               <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">Имя профиля</span>
               <span class="text-xs font-mono text-[var(--arc-text-hint)]">ID: {{ provider.id }}</span>
             </div>
-            <input v-model="provider.name" class="bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-2 text-xs text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors" placeholder="например FreeLLMAPI, OpenRouter" />
+            <input v-model="provider.name" class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-2 text-xs text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--accent)] transition-colors" placeholder="например FreeLLMAPI, OpenRouter" />
           </div>
 
           <div class="flex flex-col gap-1.5">
@@ -298,14 +292,14 @@ const saveButtonLabel = computed(() => {
             <ArcSelect :model-value="provider.type" :options="[{ label: 'Локальный сетевой шлюз (Local)', value: 'local' }, { label: 'Облачный API (Cloud)', value: 'cloud' }]" @update:model-value="handleTypeChange" />
           </div>
 
-          <div class="flex flex-col gap-1.5 sm:col-span-2 pt-2 border-t border-[var(--arc-hairline)]">
+          <div class="flex flex-col gap-1.5 sm:col-span-2 pt-2 border-t border-[var(--arc-divider)]">
             <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">Адрес эндпоинта (Endpoint URL)</span>
-            <input v-model="provider.endpoint" @blur="normalizeInputEndpoint" placeholder="http://127.0.0.1:3067/v1/chat/completions" class="bg-[var(--arc-input)] border rounded-[10px] px-3 py-2 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none" :class="endpointValidation.valid ? 'border-[var(--arc-hairline)] focus:border-[var(--accent)]' : 'border-[var(--status-err)]/60'" />
-            <span v-if="!endpointValidation.valid" class="text-xs font-mono text-[var(--status-err)]">{{ endpointValidation.error }}</span>
+            <input v-model="provider.endpoint" @blur="normalizeInputEndpoint" placeholder="http://127.0.0.1:3067/v1/chat/completions" class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-input)] border rounded-[10px] px-3 py-2 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none" :class="endpointValidation.valid ? 'border-[var(--arc-hairline)] focus:border-[var(--accent)]' : 'border-[var(--status-err)]/60'" />
+            <span v-if="!endpointValidation.valid" class="text-xs font-sans text-[var(--status-err)]">{{ endpointValidation.error }}</span>
 
             <div v-if="provider.type === 'local'" class="flex flex-wrap items-center gap-1.5 pt-1">
-              <button v-for="chip in LOCAL_ENDPOINT_PRESETS" :key="chip.host" type="button" @click="applyEndpointPreset(chip.endpoint)" class="px-2.5 py-1 rounded-[6px] text-xs font-mono border transition-colors cursor-pointer" :class="provider.endpoint && provider.endpoint.includes(chip.host.split(':')[1]) ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] font-bold' : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'">{{ chip.label }}</button>
-              <button type="button" @click="scanFreeLlmPort" :disabled="isScanningPort" class="px-2.5 py-1 rounded-[6px] text-xs font-mono border border-[var(--arc-hairline)] hover:border-[var(--status-ok)] bg-[var(--arc-block)] text-[var(--status-ok)] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50" title="Найти запущенный FreeLLM на портах 31415..31422">
+              <button v-for="chip in LOCAL_ENDPOINT_PRESETS" :key="chip.host" type="button" @click="applyEndpointPreset(chip.endpoint)" class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-[6px] text-xs font-mono border transition-colors cursor-pointer" :class="provider.endpoint && provider.endpoint.includes(chip.host.split(':')[1]) ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] font-bold' : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'">{{ chip.label }}</button>
+              <button type="button" @click="scanFreeLlmPort" :disabled="isScanningPort" class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-[6px] text-xs font-sans font-medium border border-[var(--arc-hairline)] hover:border-[var(--status-ok)] bg-[var(--arc-block)] text-[var(--status-ok)] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50" title="Найти запущенный FreeLLM на портах 31415..31422">
                 <RefreshCw v-if="isScanningPort" class="w-3 h-3 animate-spin" /><Search v-else class="w-3 h-3" />
                 <span>{{ isScanningPort ? 'Поиск...' : 'Автопоиск FreeLLM' }}</span>
               </button>
@@ -332,12 +326,12 @@ const saveButtonLabel = computed(() => {
           </div>
 
           <div class="relative flex items-center">
-            <input v-model="provider.apiKey" @input="onApiKeyInput" :type="showKey ? 'text' : 'password'" class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-2 text-xs font-mono text-[var(--arc-text-primary)] pr-24 focus:outline-none focus:border-[var(--accent)]" :placeholder="provider.type === 'local' ? 'sk-... (или пусто для локальных)' : 'sk-or-v1-...'" />
-            <div class="absolute right-2 flex items-center gap-1">
-              <button type="button" @click="triggerAutoDetect" class="px-2 py-0.5 text-xs font-mono bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] rounded border border-[var(--arc-hairline)] transition-colors flex items-center gap-1 cursor-pointer" title="Автоопределить модели">
-                <Sparkles class="w-3 h-3 text-[var(--accent)]" /> АВТО
+            <input v-model="provider.apiKey" @input="onApiKeyInput" :type="showKey ? 'text' : 'password'" class="w-full min-h-[44px] sm:min-h-[38px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-2 text-xs font-mono text-[var(--arc-text-primary)] pr-32 sm:pr-24 focus:outline-none focus:border-[var(--accent)]" :placeholder="provider.type === 'local' ? 'sk-... (или пусто для локальных)' : 'sk-or-v1-...'" />
+            <div class="absolute right-1 flex items-center gap-1">
+              <button type="button" @click="triggerAutoDetect" class="min-h-[44px] sm:min-h-[30px] px-2 text-xs font-sans font-medium bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] rounded-[7px] border border-[var(--arc-hairline)] transition-colors flex items-center gap-1 cursor-pointer" title="Автоопределить модели">
+                <Sparkles class="w-3 h-3 text-[var(--accent)]" /> Авто
               </button>
-              <button @click="showKey = !showKey" class="px-1.5 text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer" type="button">
+              <button @click="showKey = !showKey" :aria-label="showKey ? 'Скрыть ключ' : 'Показать ключ'" class="min-h-[44px] min-w-[44px] sm:min-h-[30px] sm:min-w-[30px] flex items-center justify-center text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] cursor-pointer rounded-[7px]" type="button">
                 <Eye v-if="showKey" class="w-3.5 h-3.5" /><EyeOff v-else class="w-3.5 h-3.5" />
               </button>
             </div>
@@ -370,19 +364,19 @@ const saveButtonLabel = computed(() => {
       </div>
 
       <!-- INSPECTOR FOOTER -->
-      <div class="flex justify-between items-center pt-3 border-t border-[var(--arc-hairline)]">
-        <button type="button" :disabled="!endpointValidation.valid || saveState === 'saving'" @click="emit('save-draft')" class="px-3.5 py-1.5 rounded-[8px] border transition shrink-0 flex items-center gap-1.5 text-xs font-mono cursor-pointer bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] uppercase disabled:opacity-50" :class="saveState === 'saved' ? 'text-[var(--status-ok)] border-[var(--status-ok)]/40' : isDirtyOrError ? 'text-[var(--status-warn)] border-[var(--status-warn)]/40' : 'text-[var(--accent)] border-[var(--accent)]/35'">
+      <div class="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-[var(--arc-divider)]">
+        <button type="button" :disabled="!endpointValidation.valid || saveState === 'saving'" @click="emit('save-draft')" class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[8px] border transition shrink-0 flex items-center gap-1.5 text-xs font-sans font-semibold cursor-pointer bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] disabled:opacity-50" :class="saveState === 'saved' ? 'text-[var(--status-ok)] border-[var(--status-ok)]/40' : isDirtyOrError ? 'text-[var(--status-warn)] border-[var(--status-warn)]/40' : 'text-[var(--accent)] border-[var(--accent)]/35'">
           <RefreshCw v-if="saveState === 'saving'" class="w-3.5 h-3.5 animate-spin text-[var(--accent)]" /><Check v-else-if="saveState === 'saved'" class="w-3.5 h-3.5 text-[var(--status-ok)]" /><Save v-else class="w-3.5 h-3.5" />
-          <span>{{ saveState === 'saving' ? 'СОХРАНЕНИЕ...' : saveState === 'saved' ? 'СОХРАНЕНО' : isDirtyOrError ? 'СОХРАНИТЬ ПРОФИЛЬ*' : 'СОХРАНИТЬ ПРОФИЛЬ' }}</span>
+          <span>{{ saveState === 'saving' ? 'Сохранение...' : saveState === 'saved' ? 'Сохранено' : isDirtyOrError ? 'Сохранить профиль*' : 'Сохранить профиль' }}</span>
         </button>
 
-        <div v-if="showDeleteConfirm" class="flex items-center gap-2">
-          <span class="text-xs font-mono text-[var(--status-err)]">Удалить профиль?</span>
-          <button type="button" @click="emit('delete-provider')" class="text-xs font-mono px-2.5 py-1 bg-[var(--arc-well)] text-[var(--status-err)] hover:text-[var(--arc-text-primary)] border border-[var(--status-err)]/40 rounded transition uppercase cursor-pointer">ДА</button>
-          <button type="button" @click="showDeleteConfirm = false" class="text-xs font-mono px-2.5 py-1 bg-[var(--arc-well)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] rounded transition uppercase cursor-pointer">НЕТ</button>
+        <div v-if="showDeleteConfirm" class="flex items-center gap-2 flex-wrap">
+          <span class="text-xs font-sans text-[var(--status-err)]">Удалить профиль?</span>
+          <button type="button" @click="emit('delete-provider')" class="min-h-[44px] sm:min-h-[34px] text-xs font-sans font-semibold px-3 py-1 bg-[var(--arc-well)] text-[var(--status-err)] hover:text-[var(--arc-text-primary)] border border-[var(--status-err)]/40 rounded-[8px] transition cursor-pointer">Да</button>
+          <button type="button" @click="showDeleteConfirm = false" class="min-h-[44px] sm:min-h-[34px] text-xs font-sans font-semibold px-3 py-1 bg-[var(--arc-well)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] rounded-[8px] transition cursor-pointer">Нет</button>
         </div>
-        <button v-else type="button" @click="showDeleteConfirm = true" class="text-xs font-mono px-3 py-1.5 bg-[var(--arc-well)] text-[var(--status-err)] hover:bg-[var(--arc-hover)] border border-[var(--status-err)]/30 rounded-[8px] transition uppercase flex items-center gap-1.5 cursor-pointer">
-          <Trash2 class="w-3.5 h-3.5" /> УДАЛИТЬ ПРОФИЛЬ
+        <button v-else type="button" @click="showDeleteConfirm = true" class="min-h-[44px] sm:min-h-[36px] text-xs font-sans font-semibold px-3 py-1.5 bg-[var(--arc-well)] text-[var(--status-err)] hover:bg-[var(--arc-hover)] border border-[var(--status-err)]/30 rounded-[8px] transition flex items-center gap-1.5 cursor-pointer">
+          <Trash2 class="w-3.5 h-3.5" /> Удалить профиль
         </button>
       </div>
     </div>

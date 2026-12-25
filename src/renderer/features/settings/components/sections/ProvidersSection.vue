@@ -223,51 +223,51 @@ onMounted(loadProviders);
 </script>
 
 <template>
-  <section id="section-providers" class="flex flex-col gap-10 text-[var(--arc-text-primary)] scroll-mt-14">
+  <section id="section-providers" class="flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans scroll-mt-14">
     <SettingsSectionHeader variant="workspace" categoryLabel="Интеллект" title="Облачные провайдеры" description="Подключение внешних API-сервисов, безопасное хранение ключей и локальные серверы по IP." :statusLabel="providersHeaderStatus.label" :statusTone="providersHeaderStatus.tone" :blockCountText="`${aiStore.providers.length} подключено`" :compactOnMobile="true" :icon="Cloud">
       <template #summary>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] font-mono text-xs tabular-nums" :style="{ boxShadow: 'var(--arc-well-shadow)' }">
-          <div class="flex flex-col gap-1 px-2.5">
-            <span class="text-[var(--arc-text-hint)]">Всего провайдеров</span>
-            <span class="text-sm font-semibold text-[var(--arc-text-primary)]">{{ aiStore.providers.length }} <span class="text-xs font-normal text-[var(--arc-text-hint)]">({{ cloudGatewaysCount }} обл. / {{ localGatewaysCount }} лок.)</span></span>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs">
+          <div class="flex flex-col gap-1 px-2.5 min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Всего провайдеров</span>
+            <span class="text-sm font-mono font-semibold tabular-nums text-[var(--arc-text-primary)]">{{ aiStore.providers.length }} <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">({{ cloudGatewaysCount }} обл. / {{ localGatewaysCount }} лок.)</span></span>
           </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Проверка связи</span>
-            <span class="text-sm font-semibold" :class="verifiedProvidersCount > 0 ? 'text-[var(--status-ok)]' : configuredProvidersCount > 0 ? 'text-[var(--status-warn)]' : 'text-[var(--arc-text-muted)]'">{{ verifiedProvidersCount }} проверено <span class="text-xs font-normal text-[var(--arc-text-hint)]">из {{ enabledProvidersCount }} вкл.</span></span>
+          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Проверка связи</span>
+            <span class="text-sm font-mono font-semibold tabular-nums" :class="verifiedProvidersCount > 0 ? 'text-[var(--status-ok)]' : configuredProvidersCount > 0 ? 'text-[var(--status-warn)]' : 'text-[var(--arc-text-muted)]'">{{ verifiedProvidersCount }} проверено <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">из {{ enabledProvidersCount }} вкл.</span></span>
           </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Google Gemini</span>
-            <span class="text-sm font-semibold" :class="hasGeminiKey ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ hasGeminiKey ? 'Ключ задан' : 'Не настроен' }}</span>
+          <div class="flex flex-col gap-1 px-2.5 lg:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Google Gemini</span>
+            <span class="text-sm font-sans font-semibold" :class="hasGeminiKey ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'">{{ hasGeminiKey ? 'Ключ задан' : 'Не настроен' }}</span>
           </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Временно отключены</span>
-            <span class="text-sm font-semibold" :class="activeQuarantineCount > 0 ? 'text-[var(--status-err)]' : 'text-[var(--arc-text-secondary)]'">{{ activeQuarantineCount > 0 ? `${activeQuarantineCount} на паузе` : '0 (норма)' }}</span>
+          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Временно отключены</span>
+            <span class="text-sm font-mono font-semibold tabular-nums" :class="activeQuarantineCount > 0 ? 'text-[var(--status-err)]' : 'text-[var(--arc-text-secondary)]'">{{ activeQuarantineCount > 0 ? `${activeQuarantineCount} на паузе` : '0 (норма)' }}</span>
           </div>
         </div>
       </template>
     </SettingsSectionHeader>
 
     <SettingsGroup indexLabel="01" title="Добавить провайдера" description="Выберите готовый шаблон, задайте ключ Google Gemini или подключите локальный сервер по IP.">
-      <div class="p-4 sm:p-5 rounded-[16px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] flex flex-col lg:flex-row lg:items-center justify-between gap-3.5" :style="{ boxShadow: 'var(--arc-block-elevation)' }">
-        <div class="flex flex-col gap-1">
+      <div class="py-3.5 border-y border-[var(--arc-divider)] flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div class="flex flex-col gap-1 min-w-0">
           <span class="text-[13.5px] font-sans font-semibold text-[var(--arc-text-primary)]">Подключение API и локальных серверов</span>
-          <span class="text-xs text-[var(--arc-text-hint)]">OpenRouter, OpenAI, DeepSeek, Anthropic, Groq, FreeLLMAPI и LM Studio.</span>
+          <span class="text-xs font-sans text-[var(--arc-text-hint)]">OpenRouter, OpenAI, DeepSeek, Anthropic, Groq, FreeLLMAPI и LM Studio.</span>
         </div>
 
         <div class="flex items-center gap-2 flex-wrap shrink-0">
           <PresetCatalogComp @select-preset="addProvider" />
-          <button id="providers.gemini_key" type="button" data-setting-id="providers.gemini_key" data-compact-visibility="always" data-search="ключ google gemini api key облако провайдеры" @click="showGeminiModal = true" class="px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-mono text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Настройка Google Gemini API ключа">
+          <button id="providers.gemini_key" type="button" data-setting-id="providers.gemini_key" data-compact-visibility="always" data-search="ключ google gemini api key облако провайдеры" @click="showGeminiModal = true" class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-sans font-medium text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Настройка Google Gemini API ключа">
             <Sparkles class="w-3.5 h-3.5" :class="hasGeminiKey ? 'text-[var(--status-ok)]' : 'text-[var(--status-warn)]'" />
-            <span>GEMINI КЛЮЧ</span>
+            <span>Ключ Gemini</span>
             <span class="w-1.5 h-1.5 rounded-full" :class="hasGeminiKey ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'"></span>
           </button>
-          <button id="providers.manual_ip" type="button" data-setting-id="providers.manual_ip" @click="showManualIpModal = true" class="px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Ручной ввод IP для FreeAPILLM (127.0.0.1:3067) или локального шлюза" data-search="freeapillm локальный шлюз по ip 127.0.0.1:3067 ввести ip">
+          <button id="providers.manual_ip" type="button" data-setting-id="providers.manual_ip" @click="showManualIpModal = true" class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Ручной ввод IP для FreeAPILLM (127.0.0.1:3067) или локального шлюза" data-search="freeapillm локальный шлюз по ip 127.0.0.1:3067 ввести ip">
             <Globe class="w-3.5 h-3.5 text-[var(--arc-text-muted)]" />
-            <span>ВВЕСТИ IP</span>
+            <span>Ввести IP</span>
           </button>
-          <button type="button" @click="loadProviders" class="px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Обновить список провайдеров">
+          <button type="button" @click="loadProviders" class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] rounded-[10px] text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Обновить список провайдеров">
             <RefreshCw class="w-3.5 h-3.5 text-[var(--arc-text-muted)]" :class="{ 'animate-spin': aiStore.isLoading }" />
-            <span>ОБНОВИТЬ</span>
+            <span>Обновить</span>
           </button>
         </div>
       </div>
@@ -275,45 +275,45 @@ onMounted(loadProviders);
       <SettingsNotice v-if="!hasGeminiKey" tone="warn" title="Ключ Google Gemini не указан">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <span>Укажите ключ для облачных ответов по умолчанию и работы с изображениями.</span>
-          <button type="button" @click="showGeminiModal = true" class="text-xs font-mono text-[var(--status-warn)] hover:text-[var(--arc-text-primary)] uppercase tracking-wider px-3 py-1.5 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition shrink-0 cursor-pointer whitespace-nowrap self-start sm:self-center">Ввести ключ</button>
+          <button type="button" @click="showGeminiModal = true" class="min-h-[44px] sm:min-h-[34px] text-xs font-sans font-semibold text-[var(--status-warn)] hover:text-[var(--arc-text-primary)] px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition shrink-0 cursor-pointer whitespace-nowrap self-start sm:self-center">Ввести ключ</button>
         </div>
       </SettingsNotice>
     </SettingsGroup>
 
     <SettingsGroup indexLabel="02" title="Реестр шлюзов и инспектор провайдера" description="Выберите шлюз в списке слева для настройки авторизации, моделей и параметров генерации в инспекторе справа." :badgeText="`Всего: ${aiStore.providers.length}`">
-      <div v-if="aiStore.isLoading && aiStore.providers.length === 0" class="py-8 px-4 border border-[var(--arc-hairline)] rounded-[16px] text-center flex flex-col items-center gap-2 bg-[var(--arc-block)]">
+      <div v-if="aiStore.isLoading && aiStore.providers.length === 0" class="py-8 px-4 border border-[var(--arc-hairline)] rounded-[14px] text-center flex flex-col items-center gap-2 bg-[var(--arc-plane)]">
         <RefreshCw class="w-5 h-5 text-[var(--accent)] animate-spin mb-1" />
-        <span class="text-xs font-mono text-[var(--arc-text-primary)]">Загрузка конфигурации провайдеров...</span>
+        <span class="text-xs font-sans text-[var(--arc-text-primary)]">Загрузка конфигурации провайдеров...</span>
       </div>
 
-      <div v-else-if="aiStore.providers.length === 0" class="py-9 px-4 border border-dashed border-[var(--arc-hairline)] rounded-[16px] text-center flex flex-col items-center gap-2.5 bg-[var(--arc-well)]">
+      <div v-else-if="aiStore.providers.length === 0" class="py-9 px-4 border border-dashed border-[var(--arc-hairline)] rounded-[14px] text-center flex flex-col items-center gap-2.5 bg-[var(--arc-plane)]">
         <Cpu class="w-5 h-5 text-[var(--arc-text-muted)]" />
-        <span class="text-xs font-mono font-semibold text-[var(--arc-text-primary)] uppercase">Зарегистрированные шлюзы отсутствуют</span>
-        <span class="text-xs text-[var(--arc-text-hint)] max-w-md">В системе не настроен ни один внешний провайдер. Добавьте профиль из каталога пресетов выше или подключите локальный сервер по IP.</span>
+        <span class="text-sm font-sans font-semibold text-[var(--arc-text-primary)]">Зарегистрированные шлюзы отсутствуют</span>
+        <span class="text-xs font-sans text-[var(--arc-text-hint)] max-w-md">В системе не настроен ни один внешний провайдер. Добавьте профиль из каталога пресетов выше или подключите локальный сервер по IP.</span>
       </div>
 
       <!-- MASTER-DETAIL WORKSPACE -->
       <div v-else class="grid grid-cols-1 lg:grid-cols-[296px_minmax(0,1fr)] gap-5 items-start">
-        <div class="p-2.5 rounded-[16px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] flex flex-col gap-2 min-w-0" :style="{ boxShadow: 'var(--arc-well-shadow)' }">
-          <div class="px-2.5 py-1.5 flex items-center justify-between border-b border-[var(--arc-hairline)] text-xs font-mono">
-            <span class="text-[var(--arc-text-hint)] uppercase">Список шлюзов</span>
-            <span class="text-[var(--arc-text-secondary)] tabular-nums">{{ enabledProvidersCount }} / {{ aiStore.providers.length }} вкл.</span>
+        <div class="p-2.5 rounded-[14px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] flex flex-col gap-2 min-w-0">
+          <div class="px-2.5 py-1.5 flex items-center justify-between border-b border-[var(--arc-divider)] text-xs">
+            <span class="font-sans font-medium text-[var(--arc-text-hint)]">Список шлюзов</span>
+            <span class="font-mono text-[var(--arc-text-secondary)] tabular-nums">{{ enabledProvidersCount }} / {{ aiStore.providers.length }} вкл.</span>
           </div>
 
           <div class="flex flex-col gap-1.5 max-h-[540px] overflow-y-auto pr-0.5" role="list" aria-label="Список шлюзов провайдеров">
-            <div v-for="p in aiStore.providers" :key="p.id" role="listitem" class="p-2.5 rounded-[12px] border transition-colors flex items-center gap-2 select-none" :class="selectedProvider?.id === p.id ? 'bg-[var(--arc-block-elevated)] border-[var(--accent)]/45' : 'bg-[var(--arc-block)] border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))]'">
-              <button type="button" :disabled="Boolean(togglingIds[p.id])" :aria-pressed="Boolean(p.enabled)" :aria-label="`${p.enabled ? 'Отключить' : 'Включить'} шлюз ${p.name}`" @click="toggleProviderEnabled(p)" class="w-7 h-7 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] flex items-center justify-center shrink-0 cursor-pointer transition-colors focus:outline-none focus:border-[var(--accent)] disabled:opacity-50" :title="p.enabled ? 'Шлюз включён в ротации (нажмите для отключения)' : 'Шлюз отключён (нажмите для включения)'">
+            <div v-for="p in aiStore.providers" :key="p.id" role="listitem" class="p-2 rounded-[10px] border transition-colors flex items-center gap-2 select-none" :class="selectedProvider?.id === p.id ? 'bg-[var(--arc-block-elevated)] border-[var(--accent)]/45' : 'bg-[var(--arc-block)] border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'">
+              <button type="button" :disabled="Boolean(togglingIds[p.id])" :aria-pressed="Boolean(p.enabled)" :aria-label="`${p.enabled ? 'Отключить' : 'Включить'} шлюз ${p.name}`" @click="toggleProviderEnabled(p)" class="min-h-[44px] min-w-[44px] sm:min-h-[30px] sm:min-w-[30px] rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] flex items-center justify-center shrink-0 cursor-pointer transition-colors focus:outline-none focus:border-[var(--accent)] disabled:opacity-50" :title="p.enabled ? 'Шлюз включён в ротации (нажмите для отключения)' : 'Шлюз отключён (нажмите для включения)'">
                 <span class="w-2 h-2 rounded-full" :class="getListStatus(p).dot"></span>
               </button>
 
-              <button type="button" :aria-pressed="selectedProvider?.id === p.id" :aria-label="`Выбрать шлюз ${p.name}, статус: ${getListStatus(p).label}`" @click="selectProvider(p)" class="flex-1 min-w-0 text-left flex flex-col gap-1.5 px-1.5 py-0.5 rounded-[8px] cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+              <button type="button" :aria-pressed="selectedProvider?.id === p.id" :aria-label="`Выбрать шлюз ${p.name}, статус: ${getListStatus(p).label}`" @click="selectProvider(p)" class="min-h-[44px] sm:min-h-[40px] flex-1 min-w-0 text-left flex flex-col justify-center gap-1 px-1.5 py-1 rounded-[8px] cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-mono font-bold text-[var(--arc-text-primary)] truncate">{{ p.name }}</span>
+                  <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)] truncate">{{ p.name }}</span>
                   <span class="text-xs font-mono font-semibold shrink-0" :class="getListStatus(p).text">{{ getListStatus(p).label }}</span>
                 </div>
-                <div class="flex items-center justify-between gap-2 text-xs font-mono text-[var(--arc-text-hint)]">
-                  <span class="truncate">{{ p.model || (p.selectedModels && p.selectedModels[0]) || 'Модель не выбрана' }}</span>
-                  <span class="px-1.5 py-0.5 rounded bg-[var(--arc-well)] border border-[var(--arc-hairline)] uppercase shrink-0">{{ p.type === 'local' ? 'LOC' : 'API' }}</span>
+                <div class="flex items-center justify-between gap-2 text-xs text-[var(--arc-text-hint)]">
+                  <span class="font-mono truncate">{{ p.model || (p.selectedModels && p.selectedModels[0]) || 'Модель не выбрана' }}</span>
+                  <span class="font-mono px-1.5 py-0.5 rounded bg-[var(--arc-well)] border border-[var(--arc-hairline)] uppercase shrink-0">{{ p.type === 'local' ? 'LOC' : 'API' }}</span>
                 </div>
               </button>
             </div>
@@ -347,8 +347,8 @@ onMounted(loadProviders);
         />
       </div>
 
-      <div class="px-4 py-3 rounded-[14px] border border-[var(--arc-hairline)] bg-[var(--arc-well)] flex flex-wrap items-center justify-between gap-3">
-        <span class="text-xs font-mono text-[var(--arc-text-hint)]">Связанные разделы:</span>
+      <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
+        <span class="text-xs font-sans text-[var(--arc-text-hint)]">Связанные разделы:</span>
         <div class="flex flex-wrap items-center gap-4">
           <CrossLink label="Маршрутизация и потоковый вывод" tab="intelligence" sectionId="section-routing" />
           <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local-ai" />

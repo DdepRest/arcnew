@@ -215,49 +215,41 @@ const handleSave = async () => {
     @close="handleClose"
   >
     <template #title-prefix>
-      <div class="p-1 rounded bg-[var(--arc-plane)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)]">
+      <div class="p-1 rounded bg-[var(--arc-plane)] border border-[var(--status-ok)]/30 text-[var(--status-ok)]">
         <Sparkles class="w-3.5 h-3.5" />
       </div>
     </template>
 
-    <div class="flex flex-col gap-4 text-[var(--arc-text-primary)]">
+    <div class="flex flex-col gap-4 text-[var(--arc-text-primary)] font-sans">
       <!-- Status & Security Badges -->
-      <div 
-        class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-[14px] bg-[var(--arc-block)] border border-[var(--arc-hairline)]"
-        :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
-      >
-        <div class="flex items-center gap-2">
-          <div class="w-2 h-2 rounded-full" :class="existingKeyMasked ? 'bg-[var(--status-ok)] shadow-[0_0_8px_rgba(var(--status-ok-rgb,34,197,94),0.8)]' : 'bg-[var(--status-warn)] shadow-[0_0_8px_rgba(var(--status-warn-rgb,234,179,8),0.8)]'"></div>
-          <span class="text-xs font-mono tracking-wider uppercase text-[var(--arc-text-primary)]">
+      <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)]">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-2 h-2 rounded-full shrink-0" :class="existingKeyMasked ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'"></div>
+          <span class="text-xs font-mono text-[var(--arc-text-primary)] truncate">
             {{ existingKeyMasked ? `Ключ установлен: ${existingKeyMasked}` : 'Ключ не настроен' }}
           </span>
         </div>
-        
-        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--arc-plane)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)] text-xs font-mono tracking-wider uppercase">
+        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] text-xs font-mono tracking-wider uppercase shrink-0">
           <ShieldCheck class="w-3 h-3" />
           <span>{{ isEncryptedVault ? 'OS DPAPI AES-256' : 'SafeStorage' }}</span>
         </div>
       </div>
 
       <!-- Quick AI Studio Banner -->
-      <div 
-        class="p-3.5 rounded-[14px] bg-[var(--arc-block)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.25)] flex items-center justify-between gap-3"
-        :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
-      >
-        <div class="flex items-center gap-2.5">
-          <div class="p-2 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)] shrink-0">
+      <div class="p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--status-ok)]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="p-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] shrink-0">
             <Key class="w-4 h-4" />
           </div>
-          <div class="flex flex-col">
-            <span class="text-xs font-medium text-[var(--arc-text-primary)]">Бесплатный ключ Gemini API</span>
-            <span class="text-xs text-[var(--arc-text-secondary)]">Мгновенная генерация без привязки карты в Google AI Studio.</span>
+          <div class="flex flex-col min-w-0">
+            <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">Бесплатный ключ Gemini API</span>
+            <span class="text-xs font-sans text-[var(--arc-text-secondary)]">Мгновенная генерация без привязки карты в Google AI Studio.</span>
           </div>
         </div>
         <button
           type="button"
           @click="openAiStudio"
-          class="shrink-0 px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.35)] text-xs font-mono tracking-wide transition flex items-center gap-1.5 cursor-pointer outline-none"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
+          class="min-h-[44px] sm:min-h-[34px] shrink-0 px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/35 text-xs font-sans font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer outline-none"
         >
           <span>Получить ключ</span>
           <ExternalLink class="w-3 h-3" />
@@ -266,64 +258,56 @@ const handleSave = async () => {
 
       <!-- Key Input Field -->
       <div class="flex flex-col gap-1.5">
-        <div class="flex items-center justify-between">
-          <label class="text-xs font-mono text-[var(--arc-text-secondary)] tracking-wider uppercase">API Ключ (Gemini Key)</label>
-          <span class="text-xs text-[var(--arc-text-muted)] font-mono">Шифруется в SafeStorage</span>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="text-xs font-sans font-semibold text-[var(--arc-text-secondary)]">API-ключ (Gemini Key)</label>
+          <span class="text-xs font-sans text-[var(--arc-text-muted)]">Шифруется в SafeStorage</span>
         </div>
-
         <div class="relative flex items-center">
           <input
             :type="showKey ? 'text' : 'password'"
             v-model="apiKey"
             placeholder="AIzaSy..."
-            class="w-full h-11 pl-4 pr-24 rounded-[12px] bg-[var(--arc-input)] hover:bg-[var(--arc-hover)] focus:bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] text-sm font-mono text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-hint)] transition duration-200 outline-none"
-            :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.03)' }"
+            class="w-full min-h-[44px] pl-4 pr-14 rounded-[12px] bg-[var(--arc-input)] hover:bg-[var(--arc-hover)] focus:bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] text-sm font-mono text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-hint)] transition duration-150 outline-none"
           />
-
-          <div class="absolute right-2 flex items-center gap-1">
-            <button
-              type="button"
-              @click="showKey = !showKey"
-              class="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition cursor-pointer"
-              title="Показать / скрыть ключ"
-            >
-              <EyeOff v-if="showKey" class="w-4 h-4" />
-              <Eye v-else class="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            :aria-label="showKey ? 'Скрыть ключ' : 'Показать ключ'"
+            @click="showKey = !showKey"
+            class="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] absolute right-1 rounded-[8px] flex items-center justify-center text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition cursor-pointer"
+            title="Показать / скрыть ключ"
+          >
+            <EyeOff v-if="showKey" class="w-4 h-4" />
+            <Eye v-else class="w-4 h-4" />
+          </button>
         </div>
       </div>
 
       <!-- Model Selection -->
       <div class="flex flex-col gap-2 pt-1">
-        <label class="text-xs font-mono text-[var(--arc-text-secondary)] tracking-wider uppercase">Основная модель Gemini</label>
+        <label class="text-xs font-sans font-semibold text-[var(--arc-text-secondary)]">Основная модель Gemini</label>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             v-for="model in GEMINI_MODELS"
             :key="model.id"
             type="button"
+            :aria-pressed="selectedModel === model.id"
             @click="selectedModel = model.id"
-            class="p-3 rounded-[14px] border text-left transition flex flex-col gap-1 cursor-pointer outline-none"
+            class="min-h-[44px] p-3 rounded-[12px] border text-left transition flex flex-col gap-1 cursor-pointer outline-none"
             :class="selectedModel === model.id 
-              ? 'bg-[var(--arc-selected)] border-[var(--accent)] shadow-[0_0_12px_rgba(var(--accent-rgb),0.15)]' 
-              : 'bg-[var(--arc-block)] border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] hover:bg-[var(--arc-hover)]'"
-            :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
+              ? 'bg-[var(--arc-selected)] border-[var(--accent)]' 
+              : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)] hover:bg-[var(--arc-hover)]'"
           >
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-medium text-[var(--arc-text-primary)]">{{ model.name }}</span>
-              <span v-if="selectedModel === model.id" class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-sans font-semibold text-[var(--arc-text-primary)]">{{ model.name }}</span>
+              <span v-if="selectedModel === model.id" class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"></span>
             </div>
-            <span class="text-xs text-[var(--arc-text-muted)] leading-tight">{{ model.desc }}</span>
+            <span class="text-xs font-sans text-[var(--arc-text-muted)] leading-tight">{{ model.desc }}</span>
           </button>
         </div>
       </div>
 
       <!-- Priority Router Option -->
-      <div 
-        class="p-3.5 rounded-[14px] bg-[var(--arc-block)] border transition-colors"
-        :class="makePrimaryInRouter ? 'border-[rgba(var(--accent-rgb),0.45)]' : 'border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'"
-        :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
-      >
+      <div class="p-3.5 rounded-[12px] bg-[var(--arc-plane)] border transition-colors" :class="makePrimaryInRouter ? 'border-[rgba(var(--accent-rgb),0.45)]' : 'border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'">
         <ArcToggle
           v-model="makePrimaryInRouter"
           size="sm"
@@ -336,11 +320,11 @@ const handleSave = async () => {
       <!-- Test Status Box -->
       <div 
         v-if="testStatus.status !== 'idle'" 
-        class="p-3 rounded-[14px] text-xs flex items-center gap-2.5 transition bg-[var(--arc-block)] border"
+        class="p-3 rounded-[12px] text-xs flex items-center gap-2.5 transition bg-[var(--arc-plane)] border"
         :class="{
           'border-[var(--arc-hairline)] text-[var(--arc-text-secondary)]': testStatus.status === 'loading',
-          'border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)]': testStatus.status === 'success',
-          'border-[rgba(var(--status-err-rgb,239,68,68),0.3)] text-[var(--status-err)]': testStatus.status === 'error'
+          'border-[var(--status-ok)]/30 text-[var(--status-ok)]': testStatus.status === 'success',
+          'border-[var(--status-err)]/30 text-[var(--status-err)]': testStatus.status === 'error'
         }"
       >
         <RefreshCw v-if="testStatus.status === 'loading'" class="w-4 h-4 animate-spin shrink-0 text-[var(--arc-text-muted)]" />
@@ -352,32 +336,30 @@ const handleSave = async () => {
 
     <!-- Modal Footer Actions -->
     <template #footer>
-      <div class="w-full flex items-center justify-between gap-3">
+      <div class="w-full flex flex-wrap items-center justify-between gap-2.5">
         <button
           type="button"
           @click="testCurrentKey"
           :disabled="!hasValidInput || isTesting || isSaving"
-          class="px-4 py-2 rounded-[10px] border border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] text-xs font-mono tracking-wider uppercase transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
+          class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-[10px] border border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] text-xs font-sans font-semibold transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isTesting }" />
           <span>{{ isTesting ? 'Проверка...' : 'Проверить ключ' }}</span>
         </button>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
             @click="handleClose"
-            class="px-4 py-2 rounded-[10px] border border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] bg-transparent text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] text-xs font-mono tracking-wider uppercase transition cursor-pointer outline-none"
+            class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-[10px] border border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)] bg-transparent text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] text-xs font-sans font-medium transition cursor-pointer outline-none"
           >
             Отмена
           </button>
-
           <button
             type="button"
             @click="handleSave"
             :disabled="!hasValidInput || isSaving"
-            class="px-5 py-2 rounded-[10px] bg-[var(--accent)] hover:opacity-90 text-white text-xs font-mono tracking-wider uppercase transition shadow-[0_0_16px_rgba(var(--accent-rgb),0.3)] flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none"
+            class="min-h-[44px] sm:min-h-[38px] px-5 py-2 rounded-[10px] bg-[var(--accent)] hover:opacity-90 text-[var(--arc-text-primary)] text-xs font-sans font-semibold transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none"
           >
             <Check class="w-3.5 h-3.5" />
             <span>{{ isSaving ? 'Сохранение...' : 'Сохранить и активировать' }}</span>

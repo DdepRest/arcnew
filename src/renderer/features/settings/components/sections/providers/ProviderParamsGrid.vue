@@ -152,7 +152,7 @@ const onManualTokensInput = (e: Event) => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3.5 min-w-0" :style="{ fontFamily: 'var(--font-ui)' }">
+  <div class="flex flex-col gap-3.5 min-w-0 font-sans">
     <!-- Header with Global Auto-Calculate Button -->
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
@@ -165,8 +165,7 @@ const onManualTokensInput = (e: Event) => {
       <button
         type="button"
         @click="applyAutoAll"
-        class="px-3 py-1.5 rounded-[8px] text-xs font-mono bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
+        class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-[8px] text-xs font-sans font-medium bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
         title="Автоматически подобрать оптимальный приоритет, температуру и лимит токенов под выбранную модель"
       >
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -174,19 +173,16 @@ const onManualTokensInput = (e: Event) => {
       </button>
     </div>
 
-    <!-- 3 Horizontal Instrument Wells (Zero Overflow, Aligned Presets) -->
+    <!-- 3 Horizontal Instrument Wells -->
     <div class="flex flex-col gap-3 min-w-0">
       <!-- 1. Priority (1–99) -->
-      <div
-        class="flex flex-col gap-3 p-3.5 sm:p-4 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] min-w-0 overflow-hidden"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
-      >
+      <div class="flex flex-col gap-3 p-3.5 sm:p-4 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] min-w-0">
         <div class="flex items-center justify-between gap-3 min-w-0">
           <div class="flex flex-col gap-0.5 min-w-0">
             <label class="text-[13px] font-semibold text-[var(--arc-text-primary)] truncate" title="Приоритет маршрутизации (1 — высший)">
               Приоритет маршрутизации
             </label>
-            <span class="text-xs text-[var(--arc-text-hint)] truncate">Очередь выбора шлюза в роутере (1 — высший, 99 — резерв)</span>
+            <span class="text-xs text-[var(--arc-text-hint)]">Очередь выбора шлюза в роутере (1 — высший, 99 — резерв)</span>
           </div>
           <input
             type="number"
@@ -195,7 +191,7 @@ const onManualTokensInput = (e: Event) => {
             step="1"
             :value="modelValue.priority"
             @input="onManualPriorityInput"
-            class="w-24 shrink-0 bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] focus:border-[var(--accent)] rounded-[8px] px-2.5 py-1.5 text-right text-xs font-mono font-bold text-[var(--arc-text-primary)] tabular-nums focus:outline-none transition-colors"
+            class="min-h-[44px] sm:min-h-[36px] w-24 shrink-0 bg-[var(--arc-input)] border border-[var(--arc-edge-strong)] focus:border-[var(--accent)] rounded-[8px] px-2.5 py-1.5 text-right text-xs font-mono font-bold text-[var(--arc-text-primary)] tabular-nums focus:outline-none transition-colors"
             title="Ручной ввод приоритета (1–99)"
           />
         </div>
@@ -214,8 +210,9 @@ const onManualTokensInput = (e: Event) => {
             v-for="preset in PRIORITY_PRESETS"
             :key="preset.value"
             type="button"
+            :aria-pressed="!isAutoPriority && modelValue.priority === preset.value"
             @click="updateField('priority', preset.value, false)"
-            class="px-2.5 py-1 rounded-[7px] text-xs font-mono tabular-nums border transition-colors cursor-pointer"
+            class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-[7px] text-xs font-mono tabular-nums border transition-colors cursor-pointer"
             :class="!isAutoPriority && modelValue.priority === preset.value
               ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] font-semibold'
               : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'"
@@ -226,16 +223,13 @@ const onManualTokensInput = (e: Event) => {
       </div>
 
       <!-- 2. Temperature (0.0–2.0) -->
-      <div
-        class="flex flex-col gap-3 p-3.5 sm:p-4 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] min-w-0 overflow-hidden"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
-      >
+      <div class="flex flex-col gap-3 p-3.5 sm:p-4 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] min-w-0">
         <div class="flex items-center justify-between gap-3 min-w-0">
           <div class="flex flex-col gap-0.5 min-w-0">
             <label class="text-[13px] font-semibold text-[var(--arc-text-primary)] truncate" title="Температура генерации (0.0 — точность, 2.0 — креативность)">
               Температура (Temperature)
             </label>
-            <span class="text-xs text-[var(--arc-text-hint)] truncate">Вариативность ответа: от строгого анализа (0.2) до креатива (1.2+)</span>
+            <span class="text-xs text-[var(--arc-text-hint)]">Вариативность ответа: от строгого анализа (0.2) до креатива (1.2+)</span>
           </div>
           <input
             type="number"
@@ -244,7 +238,7 @@ const onManualTokensInput = (e: Event) => {
             step="0.05"
             :value="modelValue.temperature"
             @input="onManualTempInput"
-            class="w-24 shrink-0 bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] focus:border-[var(--accent)] rounded-[8px] px-2.5 py-1.5 text-right text-xs font-mono font-bold text-[var(--arc-text-primary)] tabular-nums focus:outline-none transition-colors"
+            class="min-h-[44px] sm:min-h-[36px] w-24 shrink-0 bg-[var(--arc-input)] border border-[var(--arc-edge-strong)] focus:border-[var(--accent)] rounded-[8px] px-2.5 py-1.5 text-right text-xs font-mono font-bold text-[var(--arc-text-primary)] tabular-nums focus:outline-none transition-colors"
             title="Ручной ввод температуры (0.0–2.0)"
           />
         </div>
@@ -263,8 +257,9 @@ const onManualTokensInput = (e: Event) => {
             v-for="preset in TEMP_PRESETS"
             :key="preset.value"
             type="button"
+            :aria-pressed="!isAutoTemp && modelValue.temperature === preset.value"
             @click="updateField('temperature', preset.value, false)"
-            class="px-2.5 py-1 rounded-[7px] text-xs font-mono tabular-nums border transition-colors cursor-pointer"
+            class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-[7px] text-xs font-mono tabular-nums border transition-colors cursor-pointer"
             :class="!isAutoTemp && modelValue.temperature === preset.value
               ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] font-semibold'
               : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'"
@@ -275,17 +270,14 @@ const onManualTokensInput = (e: Event) => {
       </div>
 
       <!-- 3. Max Tokens (256–1M, Logarithmic Slider + Manual Input) -->
-      <div
-        class="flex flex-col gap-3 p-3.5 sm:p-4 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] min-w-0 overflow-hidden"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
-      >
+      <div class="flex flex-col gap-3 p-3.5 sm:p-4 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] min-w-0">
         <div class="flex items-center justify-between gap-3 min-w-0">
           <div class="flex flex-col gap-0.5 min-w-0">
             <label class="text-[13px] font-semibold text-[var(--arc-text-primary)] truncate" title="Максимальное число токенов ответа">
               Макс. токенов ответа (Max Tokens)
             </label>
-            <span class="text-xs font-mono text-[var(--arc-text-hint)] tabular-nums truncate">
-              Текущий лимит: {{ formatTokens(modelValue.maxTokens) }} ({{ modelValue.maxTokens }} tok)
+            <span class="text-xs font-sans text-[var(--arc-text-hint)]">
+              Текущий лимит: <span class="font-mono tabular-nums">{{ formatTokens(modelValue.maxTokens) }} ({{ modelValue.maxTokens }} tok)</span>
             </span>
           </div>
           <input
@@ -295,7 +287,7 @@ const onManualTokensInput = (e: Event) => {
             step="256"
             :value="modelValue.maxTokens"
             @input="onManualTokensInput"
-            class="w-24 shrink-0 bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] focus:border-[var(--accent)] rounded-[8px] px-2.5 py-1.5 text-right text-xs font-mono font-bold text-[var(--arc-text-primary)] tabular-nums focus:outline-none transition-colors"
+            class="min-h-[44px] sm:min-h-[36px] w-24 shrink-0 bg-[var(--arc-input)] border border-[var(--arc-edge-strong)] focus:border-[var(--accent)] rounded-[8px] px-2.5 py-1.5 text-right text-xs font-mono font-bold text-[var(--arc-text-primary)] tabular-nums focus:outline-none transition-colors"
             title="Ручной ввод точного количества токенов"
           />
         </div>
@@ -314,8 +306,9 @@ const onManualTokensInput = (e: Event) => {
             v-for="preset in TOKEN_PRESETS"
             :key="preset.value"
             type="button"
+            :aria-pressed="!isAutoTokens && modelValue.maxTokens === preset.value"
             @click="updateField('maxTokens', preset.value, false)"
-            class="px-2.5 py-1 rounded-[7px] text-xs font-mono tabular-nums border transition-colors cursor-pointer"
+            class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-[7px] text-xs font-mono tabular-nums border transition-colors cursor-pointer"
             :class="!isAutoTokens && modelValue.maxTokens === preset.value
               ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] font-semibold'
               : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'"

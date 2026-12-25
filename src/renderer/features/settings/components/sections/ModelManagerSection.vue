@@ -1,7 +1,7 @@
 <template>
   <section 
     id="section-models" 
-    class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)] font-sans"
+    class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans"
   >
     <!-- Уровень 1: Workspace Header + Аппаратный профиль памяти -->
     <SettingsSectionHeader
@@ -20,66 +20,65 @@
           id="models.hub"
           data-setting-id="models.hub"
           data-search="model hub модели загрузки веса vram озу квантование"
-          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] font-mono text-xs tabular-nums"
-          :style="{
-            boxShadow: 'var(--arc-well-shadow)'
-          }"
+          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs"
         >
           <!-- Колонка 1: ОЗУ системы -->
-          <div class="flex flex-col gap-1 px-2.5">
-            <span class="text-[var(--arc-text-hint)]">Оперативная память (ОЗУ)</span>
-            <span v-if="systemRamGb !== null" class="text-sm font-semibold text-[var(--status-ok)]">
-              {{ systemRamGb }} ГБ <span class="text-xs font-normal text-[var(--arc-text-hint)]">Установлено ОЗУ</span>
+          <div class="flex flex-col gap-1 px-2.5 min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Оперативная память (ОЗУ)</span>
+            <span v-if="systemRamGb !== null" class="text-sm font-mono font-semibold tabular-nums text-[var(--status-ok)]">
+              {{ systemRamGb }} ГБ <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">Установлено ОЗУ</span>
             </span>
-            <span v-else class="text-sm font-semibold text-[var(--arc-text-muted)]">
-              — <span class="text-xs font-normal text-[var(--arc-text-hint)]">Установлено ОЗУ</span>
+            <span v-else class="text-sm font-mono font-semibold text-[var(--arc-text-muted)]">
+              — <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">Установлено ОЗУ</span>
             </span>
           </div>
 
           <!-- Колонка 2: Видеопамять (VRAM) -->
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Видеопамять (VRAM)</span>
-            <span class="text-sm font-semibold" :class="systemVramGb && systemVramGb > 0 ? 'text-[var(--arc-text-primary)]' : 'text-[var(--arc-text-muted)]'">
+          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Видеопамять (VRAM)</span>
+            <span class="text-sm font-mono font-semibold tabular-nums" :class="systemVramGb && systemVramGb > 0 ? 'text-[var(--arc-text-primary)]' : 'text-[var(--arc-text-muted)]'">
               {{ systemVramGb && systemVramGb > 0 ? `${systemVramGb} ГБ GPU` : (systemRamGb !== null ? 'Общий пул ОЗУ' : 'Не определено') }}
             </span>
           </div>
 
           <!-- Колонка 3: Установленные веса -->
-          <div class="flex flex-col gap-1 px-2.5 lg:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Установлено на диске</span>
-            <span class="text-sm font-semibold" :class="diskCheckStatus === 'ERROR' ? 'text-[var(--status-err)]' : diskCheckStatus === 'UNAVAILABLE' ? 'text-[var(--status-warn)]' : 'text-[var(--arc-text-primary)]'">
+          <div class="flex flex-col gap-1 px-2.5 lg:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Установлено на диске</span>
+            <span class="text-sm font-mono font-semibold tabular-nums" :class="diskCheckStatus === 'ERROR' ? 'text-[var(--status-err)]' : diskCheckStatus === 'UNAVAILABLE' ? 'text-[var(--status-warn)]' : 'text-[var(--arc-text-primary)]'">
               <template v-if="diskCheckStatus === 'UNAVAILABLE'">IPC недоступен</template>
               <template v-else-if="diskCheckStatus === 'ERROR'">Ошибка чтения</template>
               <template v-else-if="diskCheckStatus === 'CHECKING'">Проверка...</template>
-              <template v-else>{{ installedQuantsCount }} <span class="text-xs font-normal text-[var(--arc-text-hint)]">проверено на диске</span></template>
+              <template v-else>{{ installedQuantsCount }} <span class="text-xs font-sans font-normal text-[var(--arc-text-hint)]">проверено на диске</span></template>
             </span>
           </div>
 
           <!-- Колонка 4: Профиль расчёта совместимости -->
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Целевой контур расчёта</span>
-            <div v-if="systemVramGb && systemVramGb > 0" class="flex items-center gap-1.5">
+          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Целевой контур расчёта</span>
+            <div v-if="systemVramGb && systemVramGb > 0" class="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                :aria-pressed="useGpuCalc"
                 @click="useGpuCalc = true"
                 :class="useGpuCalc ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)]' : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'"
-                class="px-2 py-0.5 rounded-[6px] text-xs font-mono font-semibold border transition-colors cursor-pointer"
+                class="min-h-[44px] sm:min-h-[30px] px-2.5 py-0.5 rounded-[6px] text-xs font-mono font-semibold border transition-colors cursor-pointer"
               >
                 ГП ({{ systemVramGb }} ГБ)
               </button>
               <button
                 type="button"
+                :aria-pressed="!useGpuCalc"
                 @click="useGpuCalc = false"
                 :class="!useGpuCalc ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)]' : 'bg-[var(--arc-block)] text-[var(--arc-text-muted)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)]'"
-                class="px-2 py-0.5 rounded-[6px] text-xs font-mono font-semibold border transition-colors cursor-pointer"
+                class="min-h-[44px] sm:min-h-[30px] px-2.5 py-0.5 rounded-[6px] text-xs font-mono font-semibold border transition-colors cursor-pointer"
               >
                 ЦП ({{ systemRamGb !== null ? `${systemRamGb} ГБ` : '—' }})
               </button>
             </div>
-            <span v-else-if="targetMemoryGb !== null" class="text-sm font-semibold text-[var(--arc-text-secondary)]">
+            <span v-else-if="targetMemoryGb !== null" class="text-sm font-mono font-semibold tabular-nums text-[var(--arc-text-secondary)]">
               ЦП / ОЗУ ({{ targetMemoryGb }} ГБ)
             </span>
-            <span v-else class="text-sm font-semibold text-[var(--arc-text-muted)]">
+            <span v-else class="text-sm font-sans font-semibold text-[var(--arc-text-muted)]">
               Профиль не определён
             </span>
           </div>
@@ -96,23 +95,23 @@
       <!-- Активная панель скачивания или проверки SHA-256 (LLM или STT) -->
       <div
         v-if="hasAnyActiveDownload || activeSttVerification"
-        class="p-4 rounded-[16px] bg-[var(--arc-block)] border flex flex-col gap-2.5"
+        class="p-4 rounded-[14px] bg-[var(--arc-plane)] border flex flex-col gap-2.5"
         :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'border-[var(--status-warn)]/40' : 'border-[var(--status-ok)]/35'"
       >
-        <div class="flex items-center justify-between gap-2 text-xs font-mono tabular-nums">
-          <span :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0 font-sans">
             <Loader2 class="w-4 h-4 shrink-0" :class="hasAnyActiveDownload && isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'animate-spin'" />
-            <span v-if="!hasAnyActiveDownload && activeSttVerification" class="font-semibold text-[var(--arc-text-primary)] truncate">Проверка SHA-256: {{ activeDownloadLabel }}</span>
+            <span v-if="!hasAnyActiveDownload && activeSttVerification" class="font-semibold text-[var(--arc-text-primary)] truncate">Проверка SHA-256: <span class="font-mono">{{ activeDownloadLabel }}</span></span>
             <span v-else-if="isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice" class="font-bold text-[var(--status-warn)] truncate">Загрузка приостановлена: активен голосовой ввод</span>
-            <span v-else class="font-semibold text-[var(--arc-text-primary)] truncate">Загрузка файла: {{ activeDownloadLabel }}</span>
+            <span v-else class="font-semibold text-[var(--arc-text-primary)] truncate">Загрузка файла: <span class="font-mono">{{ activeDownloadLabel }}</span></span>
           </span>
           <div class="flex items-center gap-2.5 shrink-0">
             <template v-if="hasAnyActiveDownload">
-              <span class="text-[var(--arc-text-primary)] font-bold">{{ activeDownloadPercent }}%</span>
+              <span class="font-mono tabular-nums text-[var(--arc-text-primary)] font-bold">{{ activeDownloadPercent }}%</span>
               <button
                 type="button"
                 @click="cancelActiveDownload()"
-                class="px-2.5 py-0.5 rounded-[7px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-mono uppercase transition cursor-pointer"
+                class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-sans font-medium transition cursor-pointer"
               >
                 Отменить
               </button>
@@ -121,7 +120,7 @@
               v-else-if="activeSttVerification?.isCancellable"
               type="button"
               @click="cancelActiveDownload(activeSttVerification.id)"
-              class="px-2.5 py-0.5 rounded-[7px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-mono uppercase transition cursor-pointer"
+              class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-sans font-medium transition cursor-pointer"
             >
               Отменить
             </button>
@@ -136,7 +135,7 @@
           ></div>
         </div>
 
-        <div v-if="hasAnyActiveDownload && isActiveDownloadTelemetryOwned" class="flex justify-between items-center text-xs font-mono text-[var(--arc-text-muted)] tabular-nums">
+        <div v-if="hasAnyActiveDownload && isActiveDownloadTelemetryOwned" class="flex flex-wrap justify-between items-center gap-2 text-xs font-mono text-[var(--arc-text-muted)] tabular-nums">
           <span>Скорость: {{ downloadStore.isPausedForVoice ? '0 КБ/с (Пауза)' : downloadStore.downloadSpeedFormatted }}</span>
           <span>{{ downloadStore.isPausedForVoice ? 'Приоритет канала: Голос' : `Осталось: ${downloadStore.estimatedTimeFormatted}` }}</span>
         </div>
@@ -145,8 +144,7 @@
       <!-- Панель статуса хранилища весов (когда нет активных загрузок) -->
       <div
         v-else
-        class="p-4 rounded-[16px] bg-[var(--arc-block)] border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        :class="diskCheckStatus === 'ERROR' ? 'border-[var(--status-err)]/40' : diskCheckStatus === 'UNAVAILABLE' ? 'border-[var(--status-warn)]/35' : 'border-[var(--arc-hairline)]'"
+        class="py-3.5 border-y border-[var(--arc-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
       >
         <div class="flex items-center gap-3 min-w-0">
           <div class="p-2 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] shrink-0" :class="diskBannerStyle.iconCls">
@@ -155,10 +153,10 @@
             <Cpu v-else class="w-4 h-4" />
           </div>
           <div class="flex flex-col gap-0.5 min-w-0">
-            <span class="text-xs font-mono font-semibold text-[var(--arc-text-primary)] uppercase">
+            <span class="text-[13.5px] font-sans font-semibold text-[var(--arc-text-primary)]">
               {{ diskBannerStyle.title }}
             </span>
-            <span class="text-xs text-[var(--arc-text-hint)]">
+            <span class="text-xs font-sans text-[var(--arc-text-hint)]">
               {{ diskBannerStyle.subtitle }}
             </span>
           </div>
@@ -169,20 +167,20 @@
             type="button"
             @click="checkAllStatuses"
             :disabled="diskCheckStatus === 'CHECKING'"
-            class="px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-[10px] bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
           >
             <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': diskCheckStatus === 'CHECKING' }" />
-            <span>{{ diskCheckStatus === 'CHECKING' ? 'ПРОВЕРКА...' : 'ПРОВЕРИТЬ ДИСК' }}</span>
+            <span>{{ diskCheckStatus === 'CHECKING' ? 'Проверка...' : 'Проверить диск' }}</span>
           </button>
           <button
             v-if="canOpenDataFolder"
             type="button"
             @click="openDataFolder"
-            class="px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-1.5 transition cursor-pointer"
+            class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-[10px] bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-1.5 transition cursor-pointer"
             title="Открыть каталог данных приложения"
           >
             <FolderOpen class="w-3.5 h-3.5" />
-            <span>ПАПКА ДАННЫХ</span>
+            <span>Папка данных</span>
           </button>
           <CrossLink
             label="Рантаймы (Локальный ИИ)"
@@ -205,18 +203,17 @@
       :badgeText="`Показано: ${filteredModels.length} из ${totalModelsCount}`"
     >
       <!-- Панель фильтрации и поиска -->
-      <div
-        class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between p-3.5 rounded-[16px] bg-[var(--arc-block)] border border-[var(--arc-hairline)]"
-      >
+      <div class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between py-3.5 border-y border-[var(--arc-divider)]">
         <!-- Табы типов моделей + Поиск -->
-        <div class="flex flex-wrap items-center gap-2.5">
-          <div class="flex gap-1 bg-[var(--arc-plane)] p-1 rounded-[10px] border border-[var(--arc-hairline)] overflow-x-auto max-w-full">
+        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+          <div class="flex flex-wrap gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)] max-w-full">
             <button
               v-for="f in filters"
               :key="f.id"
               type="button"
+              :aria-pressed="activeFilter === f.id"
               @click="activeFilter = f.id"
-              class="px-3 py-1 rounded-[7px] text-xs font-mono font-bold tracking-wide uppercase transition shrink-0 cursor-pointer"
+              class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-[7px] text-xs font-sans font-semibold transition shrink-0 cursor-pointer"
               :class="activeFilter === f.id
                 ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border border-[var(--accent)]/40'
                 : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] border border-transparent'"
@@ -229,7 +226,7 @@
             v-model="searchQuery"
             type="text"
             placeholder="Поиск модели или вендора..."
-            class="bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-1.5 text-xs text-[var(--arc-text-primary)] font-mono focus:outline-none focus:border-[var(--accent)] w-full sm:w-64"
+            class="min-h-[44px] sm:min-h-[38px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-1.5 text-xs text-[var(--arc-text-primary)] font-mono focus:outline-none focus:border-[var(--accent)] w-full sm:w-64"
           />
         </div>
 
@@ -264,19 +261,19 @@
           </div>
 
           <label
-            class="flex items-center gap-2 bg-[var(--arc-input)] px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] transition select-none"
-            :class="targetMemoryGb === null ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:border-[var(--arc-border-focus,var(--arc-hairline))]'"
+            class="min-h-[44px] sm:min-h-[36px] flex items-center gap-2 bg-[var(--arc-input)] px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] transition select-none"
+            :class="targetMemoryGb === null ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:border-[var(--arc-edge-strong)]'"
             :title="targetMemoryGb === null ? 'Недостаточно данных о памяти устройства для фильтрации' : 'Показать только совместимые по памяти модели'"
           >
             <input type="checkbox" v-model="onlyCompatible" :disabled="targetMemoryGb === null" class="hidden" />
             <div
-              class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center transition"
+              class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center transition shrink-0"
               :class="onlyCompatible && targetMemoryGb !== null ? 'bg-[var(--arc-selected)] border-[var(--status-ok)] text-[var(--status-ok)]' : 'border-[var(--arc-hairline)] text-transparent'"
             >
               <CheckCircle class="w-2.5 h-2.5" />
             </div>
-            <span class="text-xs font-mono text-[var(--arc-text-secondary)] uppercase tabular-nums">
-              {{ compatibleCount !== null ? `Совместимые (${compatibleCount}/${totalModelsCount})` : `Совместимые (—/${totalModelsCount})` }}
+            <span class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">
+              Совместимые <span class="font-mono tabular-nums">{{ compatibleCount !== null ? `(${compatibleCount}/${totalModelsCount})` : `(—/${totalModelsCount})` }}</span>
             </span>
           </label>
         </div>
@@ -285,18 +282,18 @@
       <!-- Пустое состояние фильтрации -->
       <div
         v-if="filteredModels.length === 0"
-        class="py-9 px-4 rounded-[16px] border border-dashed border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-center flex flex-col items-center gap-2.5"
+        class="py-9 px-4 rounded-[14px] border border-dashed border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-center flex flex-col items-center gap-2.5"
       >
-        <span class="text-xs font-mono font-semibold text-[var(--arc-text-primary)] uppercase">
+        <span class="text-sm font-sans font-semibold text-[var(--arc-text-primary)]">
           Модели по заданным фильтрам не найдены
         </span>
-        <span class="text-xs text-[var(--arc-text-hint)]">
+        <span class="text-xs font-sans text-[var(--arc-text-hint)]">
           Попробуйте изменить поисковый запрос, категорию или отключить фильтр строгой совместимости по памяти.
         </span>
         <button
           type="button"
           @click="resetFilters"
-          class="mt-1 px-3 py-1.5 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] uppercase cursor-pointer transition"
+          class="min-h-[44px] sm:min-h-[36px] mt-1 px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-sans font-semibold text-[var(--arc-text-primary)] cursor-pointer transition"
         >
           Сбросить фильтры
         </button>

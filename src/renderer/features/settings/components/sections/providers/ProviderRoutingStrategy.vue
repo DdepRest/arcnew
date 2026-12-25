@@ -27,7 +27,7 @@ const toggleExclusive = (val: boolean) => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3" :style="{ fontFamily: 'var(--font-ui)' }">
+  <div class="flex flex-col gap-3 font-sans">
     <!-- Header -->
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2">
@@ -43,14 +43,14 @@ const toggleExclusive = (val: boolean) => {
       <!-- Smart Route -->
       <button 
         type="button"
+        :aria-pressed="modelValue === 'smart_route'"
         @click="selectStrategy('smart_route')"
-        class="p-3 rounded-[10px] border text-left flex flex-col gap-1 transition cursor-pointer"
+        class="min-h-[44px] p-3 rounded-[10px] border text-left flex flex-col gap-1 transition cursor-pointer"
         :class="modelValue === 'smart_route' 
           ? 'bg-[var(--arc-selected)] border-[rgba(var(--accent-rgb),0.45)] text-[var(--arc-text-primary)]' 
-          : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
+          : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
       >
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <span class="text-[13px] font-semibold flex items-center gap-1.5">
             <Zap class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             Умный маршрут
@@ -65,14 +65,14 @@ const toggleExclusive = (val: boolean) => {
       <!-- Fallback Chain -->
       <button 
         type="button"
+        :aria-pressed="modelValue === 'fallback'"
         @click="selectStrategy('fallback')"
-        class="p-3 rounded-[10px] border text-left flex flex-col gap-1 transition cursor-pointer"
+        class="min-h-[44px] p-3 rounded-[10px] border text-left flex flex-col gap-1 transition cursor-pointer"
         :class="modelValue === 'fallback' 
-          ? 'bg-[var(--arc-selected)] border-[rgba(var(--status-warn-rgb,234,179,8),0.45)] text-[var(--arc-text-primary)]' 
-          : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
+          ? 'bg-[var(--arc-selected)] border-[var(--status-warn)]/45 text-[var(--arc-text-primary)]' 
+          : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
       >
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <span class="text-[13px] font-semibold flex items-center gap-1.5">
             <RefreshCw class="w-3.5 h-3.5 text-[var(--status-warn)] shrink-0" />
             Фолбек цепочка
@@ -87,14 +87,14 @@ const toggleExclusive = (val: boolean) => {
       <!-- First Available / Ensemble -->
       <button 
         type="button"
+        :aria-pressed="modelValue === 'ensemble'"
         @click="selectStrategy('ensemble')"
-        class="p-3 rounded-[10px] border text-left flex flex-col gap-1 transition cursor-pointer"
+        class="min-h-[44px] p-3 rounded-[10px] border text-left flex flex-col gap-1 transition cursor-pointer"
         :class="modelValue === 'ensemble' 
           ? 'bg-[var(--arc-selected)] border-[rgba(var(--accent-rgb),0.45)] text-[var(--arc-text-primary)]' 
-          : 'bg-[var(--arc-well)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-        :style="{ boxShadow: 'var(--arc-well-shadow)' }"
+          : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
       >
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <span class="text-[13px] font-semibold flex items-center gap-1.5">
             <Crosshair class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             Первая доступная
@@ -108,12 +108,9 @@ const toggleExclusive = (val: boolean) => {
     </div>
 
     <!-- Exclusive Mode Toggle Strip -->
-    <div 
-      class="py-3 px-4 bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] flex items-center justify-between gap-3"
-      :style="{ boxShadow: 'var(--arc-well-shadow)' }"
-    >
+    <div class="py-3 px-4 bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[10px] flex items-center justify-between gap-3">
       <div class="flex flex-col gap-0.5 min-w-0">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <span class="text-[13px] font-semibold text-[var(--arc-text-primary)]">
             Эксклюзивный режим
           </span>
@@ -124,7 +121,7 @@ const toggleExclusive = (val: boolean) => {
             · Активен
           </span>
         </div>
-        <span class="text-xs text-[var(--arc-text-hint)] truncate">
+        <span class="text-xs text-[var(--arc-text-hint)]">
           Запросы отправляются только этому шлюзу без фолбеков
         </span>
       </div>

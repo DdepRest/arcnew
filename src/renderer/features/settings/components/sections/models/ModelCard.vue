@@ -114,24 +114,15 @@ const getReadyBadgeTone = (quantId: string): 'ok' | 'warn' => {
 </script>
 
 <template>
-  <div 
-    class="flex flex-col bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[16px] overflow-hidden transition duration-200 hover:border-[var(--arc-border-focus,var(--arc-hairline))]"
-    :style="{
-      background: 'var(--arc-block-gradient, linear-gradient(180deg, #161616 0%, #0F0F0F 100%))',
-      boxShadow: 'var(--arc-block-elevation)'
-    }"
-  >
+  <div class="flex flex-col bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[14px] overflow-hidden transition-colors duration-150 hover:border-[var(--arc-edge-strong)] min-w-0">
     <!-- Card Header -->
-    <div 
-      class="p-4 border-b border-[var(--arc-hairline)] flex flex-col gap-3"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
-    >
+    <div class="p-4 border-b border-[var(--arc-divider)] flex flex-col gap-3">
       <div class="flex items-start justify-between gap-3">
         <div class="flex flex-col gap-1 min-w-0">
           <span class="text-xs font-mono tracking-wider text-[var(--arc-text-muted)] uppercase">
             {{ model.vendor }} · {{ model.type.toUpperCase() }}
           </span>
-          <h3 class="text-base font-bold text-[var(--arc-text-primary)] leading-tight truncate">{{ model.name }}</h3>
+          <h3 class="text-base font-sans font-bold text-[var(--arc-text-primary)] leading-tight truncate">{{ model.name }}</h3>
         </div>
         <div class="flex items-center gap-3 shrink-0 font-mono text-xs text-[var(--arc-text-muted)] tabular-nums">
           <div class="flex items-center gap-1" title="Качество">
@@ -152,12 +143,12 @@ const getReadyBadgeTone = (quantId: string): 'ok' | 'warn' => {
         </template>
       </div>
 
-      <p class="text-xs text-[var(--arc-text-muted)] leading-relaxed min-h-[34px]">{{ model.description }}</p>
+      <p class="text-xs font-sans text-[var(--arc-text-muted)] leading-relaxed min-h-[34px]">{{ model.description }}</p>
     </div>
 
     <!-- Card Body / Quants -->
     <div class="p-4 flex flex-col gap-2.5">
-      <div class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">Доступные квантизации</div>
+      <div class="text-xs font-sans font-medium text-[var(--arc-text-hint)]">Доступные квантизации</div>
       <div class="flex flex-col gap-2 max-h-[196px] overflow-y-auto pr-1">
         <div 
           v-for="q in model.quants" 
@@ -168,8 +159,8 @@ const getReadyBadgeTone = (quantId: string): 'ok' | 'warn' => {
           <div class="flex items-center justify-between gap-3">
             <div class="flex flex-col gap-1 min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-semibold text-xs text-[var(--arc-text-primary)] truncate">{{ q.name }}</span>
-                <span class="text-xs font-mono" :class="compatMeta(q.minRamGb, targetMemoryGb).textCls">
+                <span class="font-mono font-semibold text-xs text-[var(--arc-text-primary)] truncate">{{ q.name }}</span>
+                <span class="text-xs font-sans" :class="compatMeta(q.minRamGb, targetMemoryGb).textCls">
                   · {{ compatMeta(q.minRamGb, targetMemoryGb).label }}
                 </span>
               </div>
@@ -221,7 +212,7 @@ const getReadyBadgeTone = (quantId: string): 'ok' | 'warn' => {
                 type="button"
                 @click="downloadQuant(model.type, q.id)"
                 :disabled="isQuantDownloading(q.id)"
-                class="px-3 py-1.5 bg-[var(--arc-hover)] hover:bg-[var(--arc-selected)] border border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] text-[var(--arc-text-primary)] text-xs font-mono font-semibold rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 min-w-[96px] tabular-nums"
+                class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 bg-[var(--arc-hover)] hover:bg-[var(--arc-selected)] border border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)] text-[var(--arc-text-primary)] text-xs font-sans font-semibold rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 min-w-[96px] tabular-nums"
                 :title="getIntegrityMeta(q.id)?.status === 'tampered' || getQuantSnapshot(q.id)?.setupState === 'failed' ? (getQuantSnapshot(q.id)?.detail || getIntegrityMeta(q.id)?.detail || 'Перекачать повреждённую модель') : getQuantSnapshot(q.id)?.setupState === 'cancelled' ? 'Загрузка отменена — нажмите чтобы повторить' : compatMeta(q.minRamGb, targetMemoryGb).status === 'INCOMPATIBLE' && !confirmLowRam.has(q.id) ? 'Нажмите для подтверждения загрузки на устройстве с меньшим объёмом памяти' : 'Скачать модель'"
               >
                 <template v-if="isQuantDownloading(q.id)">

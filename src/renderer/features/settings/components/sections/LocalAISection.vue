@@ -104,7 +104,7 @@ const engineReadinessDisplay = computed(() => {
 </script>
 
 <template>
-  <section id="section-local-ai" class="scroll-mt-14 flex flex-col gap-10 text-[var(--arc-text-primary)]">
+  <section id="section-local-ai" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans">
     <!-- Уровень 1: Workspace Header + Сводка локального контура -->
     <SettingsSectionHeader 
       variant="workspace"
@@ -118,31 +118,28 @@ const engineReadinessDisplay = computed(() => {
       :icon="Cpu" 
     >
       <template #summary>
-        <div 
-          class="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] font-mono text-xs tabular-nums"
-          :style="{ boxShadow: 'var(--arc-well-shadow)' }"
-        >
-          <div class="flex flex-col gap-1 px-2.5">
-            <span class="text-[var(--arc-text-hint)]">Локальный контур</span>
-            <span class="text-sm font-semibold" :class="settingsStore.useLocalLLM ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs">
+          <div class="flex flex-col gap-1 px-2.5 min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Локальный контур</span>
+            <span class="text-sm font-mono font-semibold" :class="settingsStore.useLocalLLM ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
               {{ settingsStore.useLocalLLM ? 'АКТИВЕН' : 'ОТКЛЮЧЕН' }}
             </span>
           </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Выбранный движок</span>
-            <span class="text-sm font-semibold text-[var(--arc-text-primary)] truncate">
+          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Выбранный движок</span>
+            <span class="text-sm font-sans font-semibold text-[var(--arc-text-primary)] truncate">
               {{ isBuiltinSelected ? 'Встроенный GGUF' : 'Внешний Ollama' }}
             </span>
           </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Активная модель</span>
-            <span class="text-sm font-semibold text-[var(--arc-text-primary)] truncate" :title="selectedModelDisplay">
+          <div class="flex flex-col gap-1 px-2.5 lg:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Активная модель</span>
+            <span class="text-sm font-mono font-semibold text-[var(--arc-text-primary)] truncate" :title="selectedModelDisplay">
               {{ selectedModelDisplay }}
             </span>
           </div>
-          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-hairline)]">
-            <span class="text-[var(--arc-text-hint)]">Готовность рантайма</span>
-            <span class="text-sm font-semibold truncate" :class="engineReadinessDisplay.cls">
+          <div class="flex flex-col gap-1 px-2.5 sm:border-l border-[var(--arc-divider)] min-w-0">
+            <span class="font-sans text-[var(--arc-text-hint)]">Готовность рантайма</span>
+            <span class="text-sm font-sans font-semibold truncate" :class="engineReadinessDisplay.cls">
               {{ engineReadinessDisplay.text }}
             </span>
           </div>
@@ -155,8 +152,8 @@ const engineReadinessDisplay = computed(() => {
       title="Управление локальным ИИ"
       description="Включение обработки запросов на вашем ПК и разрешение фоновой загрузки моделей."
     >
-      <SettingsBlock>
-        <div class="flex flex-col divide-y divide-[var(--arc-hairline)]">
+      <SettingsBlock variant="plain">
+        <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="localai.master"
             label="Включить локальный ИИ"
@@ -185,8 +182,8 @@ const engineReadinessDisplay = computed(() => {
           </SettingsRow>
         </div>
 
-        <div class="px-3.5 sm:px-5 py-3 border-t border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-plane)]">
-          <span class="text-xs text-[var(--arc-text-muted)]">
+        <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
+          <span class="text-xs font-sans text-[var(--arc-text-hint)]">
             Приоритет «Облако ↔ Локальная» и офлайн-режим задаются в маршрутизации.
           </span>
           <CrossLink 
@@ -210,7 +207,7 @@ const engineReadinessDisplay = computed(() => {
           <button
             type="button"
             @click="settingsStore.useLocalLLM = true"
-            class="px-3 py-1.5 rounded-[8px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-primary)] uppercase tracking-wider cursor-pointer shrink-0 transition"
+            class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[8px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] cursor-pointer shrink-0 transition"
           >
             Включить
           </button>
@@ -261,7 +258,7 @@ const engineReadinessDisplay = computed(() => {
       </div>
 
       <!-- Связанные разделы -->
-      <div class="px-4 py-3 rounded-[14px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] flex flex-wrap items-center justify-between gap-3">
+      <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
         <CrossLink 
           label="Подключить локальный сервер по IP (FreeAPILLM 127.0.0.1:3067)" 
           tab="intelligence" 

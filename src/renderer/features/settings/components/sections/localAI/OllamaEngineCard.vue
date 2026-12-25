@@ -1,18 +1,12 @@
 <template>
   <div 
     @click="settingsStore.useLocalLLM = true; settingsStore.localLLMModel = lastOllamaModel;"
-    class="h-full flex flex-col justify-between gap-4 p-4 sm:p-5 rounded-[16px] border transition duration-200 cursor-pointer bg-[var(--arc-block)]"
+    class="h-full flex flex-col justify-between gap-4 p-4 sm:p-5 rounded-[14px] border transition-colors duration-150 cursor-pointer min-w-0"
     :class="[
       settingsStore.useLocalLLM && settingsStore.localLLMModel !== 'builtin'
-        ? 'border-[var(--status-warn)]/45' 
-        : 'border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))]'
+        ? 'bg-[var(--arc-block-elevated)] border-[var(--status-warn)]/45'
+        : 'bg-[var(--arc-block)] border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'
     ]"
-    :style="{
-      background: settingsStore.useLocalLLM && settingsStore.localLLMModel !== 'builtin'
-        ? 'var(--arc-block-active-gradient, linear-gradient(180deg, #1C1C1C 0%, #121212 100%))'
-        : 'var(--arc-block-gradient, linear-gradient(180deg, #161616 0%, #0F0F0F 100%))',
-      boxShadow: 'var(--arc-block-elevation)'
-    }"
   >
     <div class="flex flex-col gap-3.5">
       <!-- Header Row with Inline Active Status -->
@@ -22,8 +16,8 @@
             <Zap class="w-4 h-4" />
           </div>
           <div class="flex flex-col gap-1 min-w-0">
-            <span class="text-xs font-mono font-bold tracking-wider text-[var(--arc-text-primary)] uppercase">{{ translations.ollamaEngine }}</span>
-            <span class="text-xs text-[var(--arc-text-muted)] leading-normal">{{ translations.ollamaDesc }}</span>
+            <span class="text-sm font-sans font-semibold text-[var(--arc-text-primary)]">{{ translations.ollamaEngine }}</span>
+            <span class="text-xs font-sans text-[var(--arc-text-muted)] leading-normal">{{ translations.ollamaDesc }}</span>
           </div>
         </div>
 
@@ -38,9 +32,9 @@
       </div>
 
       <!-- Ollama Service Status and selection -->
-      <div class="border-t border-[var(--arc-hairline)] pt-3 flex flex-col gap-3">
-        <div class="flex items-center justify-between" @click.stop>
-          <span class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">{{ translations.ollamaStatusTitle }}</span>
+      <div class="border-t border-[var(--arc-divider)] pt-3 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2 flex-wrap" @click.stop>
+          <span class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">{{ translations.ollamaStatusTitle }}</span>
           
           <div class="flex items-center gap-2">
             <div 
@@ -54,8 +48,9 @@
             <button 
               type="button"
               @click.stop="checkOllama" 
-              class="text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] p-1.5 rounded-[8px] transition shrink-0 cursor-pointer"
+              class="min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] flex items-center justify-center text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-well)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] p-1.5 rounded-[8px] transition shrink-0 cursor-pointer disabled:opacity-50"
               :disabled="checkingOllama"
+              :aria-label="translations.checkStatus"
               :title="translations.checkStatus"
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': checkingOllama }" />
@@ -65,13 +60,13 @@
 
         <!-- Model selection dropdown and terminal warning -->
         <div class="flex flex-col gap-2.5 p-3.5 rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-well)]" @click.stop>
-          <span class="text-xs font-mono text-[var(--arc-text-hint)] tracking-wider uppercase font-semibold">{{ translations.selectModel }}</span>
+          <span class="text-xs font-sans font-medium text-[var(--arc-text-secondary)]">{{ translations.selectModel }}</span>
           
           <div class="relative w-full">
             <select 
               :value="lastOllamaModel"
               @change="handleOllamaModelChange"
-              class="w-full h-10 bg-[var(--arc-block)] border border-[var(--arc-hairline)] hover:border-[var(--status-warn)]/30 rounded-[10px] pl-3.5 pr-9 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--status-warn)]/60 appearance-none cursor-pointer transition duration-200 font-semibold"
+              class="w-full min-h-[44px] sm:h-10 bg-[var(--arc-block)] border border-[var(--arc-hairline)] hover:border-[var(--status-warn)]/30 rounded-[10px] pl-3.5 pr-9 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none focus:border-[var(--status-warn)]/60 appearance-none cursor-pointer transition duration-150 font-semibold"
             >
               <option value="llama3.2" class="bg-[var(--arc-block)] text-[var(--arc-text-primary)]">llama3.2 (3B - Быстрая и точная)</option>
               <option value="phi3" class="bg-[var(--arc-block)] text-[var(--arc-text-primary)]">phi3 (3.80B - Высокая информативность)</option>
@@ -88,14 +83,14 @@
             </div>
           </div>
 
-          <span class="text-xs text-[var(--arc-text-hint)] leading-relaxed mt-0.5 font-mono">
+          <span class="text-xs font-sans text-[var(--arc-text-hint)] leading-relaxed mt-0.5">
             {{ translations.ollamaWarning }}
           </span>
 
           <!-- Separate Server Reachability vs Model Verification Status -->
-          <div class="flex items-center justify-between gap-2 pt-2 border-t border-[var(--arc-hairline)]">
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--arc-divider)]">
             <span
-              class="text-xs font-mono"
+              class="text-xs font-sans"
               :class="isOllamaVerified ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'"
             >
               {{ isOllamaVerified ? `Инференс проверен${verifiedTimeText ? ` · ${verifiedTimeText}` : ''}` : 'Модель выбрана · инференс не проверен' }}
@@ -105,9 +100,9 @@
               type="button"
               @click.stop="runTestInference"
               :disabled="isRunningTestInference"
-              class="px-2.5 py-1 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-xs font-mono text-[var(--arc-text-primary)] cursor-pointer disabled:opacity-50"
+              class="min-h-[44px] sm:min-h-[34px] px-3 py-1 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-xs font-sans font-medium text-[var(--arc-text-primary)] cursor-pointer disabled:opacity-50"
             >
-              {{ isRunningTestInference ? 'ТЕСТ...' : 'ТЕСТ МОДЕЛИ' }}
+              {{ isRunningTestInference ? 'Тест...' : 'Тест модели' }}
             </button>
           </div>
 
@@ -116,10 +111,10 @@
             id="localai.ollama_keep_alive"
             data-setting-id="localai.ollama_keep_alive"
             data-search="ollama keep alive удержание в памяти выгрузка таймер vram"
-            class="flex items-center justify-between gap-3 pt-2.5 mt-1 border-t border-[var(--arc-hairline)]"
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 mt-1 border-t border-[var(--arc-divider)]"
           >
-            <span class="text-xs font-mono text-[var(--arc-text-muted)]">Удержание модели в памяти (Keep-Alive)</span>
-            <div class="w-44 shrink-0">
+            <span class="text-xs font-sans text-[var(--arc-text-muted)]">Удержание модели в памяти (Keep-Alive)</span>
+            <div class="w-full sm:w-44 shrink-0">
               <ArcSelect
                 size="sm"
                 :model-value="settingsStore.ollamaKeepAlive"
@@ -143,7 +138,7 @@
       v-if="!(settingsStore.useLocalLLM && settingsStore.localLLMModel !== 'builtin')"
       type="button"
       @click.stop="() => { settingsStore.useLocalLLM = true; settingsStore.localLLMModel = lastOllamaModel; }"
-      class="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-[10px] border border-[var(--status-warn)]/35 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-warn)] font-mono text-xs font-semibold tracking-wider uppercase transition duration-200 cursor-pointer"
+      class="w-full min-h-[44px] sm:min-h-[38px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-[10px] border border-[var(--status-warn)]/35 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-warn)] font-sans text-xs font-semibold transition duration-150 cursor-pointer"
     >
       <Check class="w-3.5 h-3.5" />
       <span>{{ translations.useThisEngine }}</span>

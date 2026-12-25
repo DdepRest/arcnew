@@ -146,13 +146,10 @@ async function handleSaveAndConnect() {
 
     <div class="flex flex-col gap-4 text-xs font-sans">
       <!-- Quick Info Banner -->
-      <div 
-        class="p-3 bg-[var(--arc-block)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.25)] rounded-[14px] flex items-start gap-2.5"
-        :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
-      >
+      <div class="p-3 bg-[var(--arc-plane)] border border-[var(--status-ok)]/25 rounded-[12px] flex items-start gap-2.5">
         <Server class="w-4 h-4 text-[var(--status-ok)] shrink-0 mt-0.5" />
         <div class="flex flex-col gap-0.5">
-          <span class="text-xs font-bold font-mono text-[var(--status-ok)] uppercase tracking-wide">
+          <span class="text-xs font-sans font-semibold text-[var(--status-ok)]">
             Прямое подключение к шлюзу
           </span>
           <span class="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
@@ -163,15 +160,15 @@ async function handleSaveAndConnect() {
 
       <!-- Quick Preset Chips + Auto-scan Button -->
       <div class="flex flex-col gap-1.5">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-mono font-bold text-[var(--arc-text-muted)] uppercase tracking-wider">
-            БЫСТРЫЕ ШАБЛОНЫ IP И ПОРТОВ:
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-sans font-semibold text-[var(--arc-text-secondary)]">
+            Быстрые шаблоны IP и портов
           </span>
           <button
             type="button"
             @click="scanForFreeLlm"
             :disabled="isScanning"
-            class="px-2 py-0.5 rounded-[6px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] hover:border-[rgba(var(--status-ok-rgb,34,197,94),0.45)] text-xs font-mono text-[var(--status-ok)] flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors"
+            class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-[7px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] hover:border-[var(--status-ok)]/45 text-xs font-sans font-medium text-[var(--status-ok)] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
           >
             <RefreshCw v-if="isScanning" class="w-3 h-3 animate-spin" />
             <Search v-else class="w-3 h-3" />
@@ -183,12 +180,12 @@ async function handleSaveAndConnect() {
             v-for="preset in quickPresets"
             :key="preset.host"
             type="button"
+            :aria-pressed="inputIp === preset.host"
             @click="selectPreset(preset)"
-            class="px-3 py-1 rounded-[8px] text-xs font-mono border transition-all cursor-pointer flex items-center gap-1.5"
+            class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-[8px] text-xs font-mono border transition-colors cursor-pointer flex items-center gap-1.5"
             :class="inputIp === preset.host 
-              ? 'bg-[var(--arc-selected)] text-[var(--status-ok)] border-[rgba(var(--status-ok-rgb,34,197,94),0.45)] font-bold' 
-              : 'bg-[var(--arc-block)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border-[var(--arc-hairline)] hover:border-[var(--arc-border-focus,var(--arc-hairline))]'"
-            :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)' }"
+              ? 'bg-[var(--arc-selected)] text-[var(--status-ok)] border-[var(--status-ok)]/45 font-bold' 
+              : 'bg-[var(--arc-plane)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'"
           >
             <span>{{ preset.label }}</span>
           </button>
@@ -197,42 +194,38 @@ async function handleSaveAndConnect() {
 
       <!-- Input: IP Address / Host -->
       <div class="flex flex-col gap-1.5">
-        <label class="text-xs font-mono font-bold text-[var(--arc-text-secondary)] uppercase tracking-wider flex items-center justify-between">
-          <span>IP-АДРЕС ИЛИ ХОСТ С ПОРТОМ:</span>
-          <span class="text-[var(--status-ok)] font-normal">HTTP / WS</span>
+        <label class="text-xs font-sans font-semibold text-[var(--arc-text-secondary)] flex items-center justify-between gap-2">
+          <span>IP-адрес или хост с портом</span>
+          <span class="font-mono text-[var(--status-ok)] font-normal">HTTP / WS</span>
         </label>
         <div class="relative flex items-center">
           <input
             v-model="inputIp"
             type="text"
             placeholder="127.0.0.1:31415 или http://127.0.0.1:31415/v1"
-            class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--status-ok)] rounded-[10px] px-3.5 py-2 text-xs font-mono text-[var(--arc-text-primary)] placeholder-[var(--arc-text-hint)] focus:outline-none transition-colors"
-            :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.03)' }"
+            class="w-full min-h-[44px] sm:min-h-[38px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--status-ok)] rounded-[10px] px-3.5 py-2 text-xs font-mono text-[var(--arc-text-primary)] placeholder-[var(--arc-text-hint)] focus:outline-none transition-colors"
           />
         </div>
-        <span class="text-xs font-mono text-[var(--arc-text-muted)]">
-          Поддерживается любой IP и порт: <code class="text-[var(--arc-text-secondary)]">127.0.0.1:31415</code>, <code class="text-[var(--arc-text-secondary)]">127.0.0.1:31416</code>, сеть <code class="text-[var(--arc-text-secondary)]">192.168.x.x:31415</code>.
+        <span class="text-xs font-sans text-[var(--arc-text-muted)]">
+          Поддерживается любой IP и порт: <code class="font-mono text-[var(--arc-text-secondary)]">127.0.0.1:31415</code>, <code class="font-mono text-[var(--arc-text-secondary)]">127.0.0.1:31416</code>, сеть <code class="font-mono text-[var(--arc-text-secondary)]">192.168.x.x:31415</code>.
         </span>
       </div>
 
       <!-- Live Resulting Endpoint Preview -->
-      <div 
-        class="p-2.5 bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[12px] flex items-center justify-between gap-2 font-mono text-xs"
-        :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.5)' }"
-      >
+      <div class="p-2.5 bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[10px] flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-[var(--arc-text-muted)] shrink-0 uppercase tracking-wider">Эндпоинт:</span>
-          <span class="text-[var(--status-ok)] font-semibold truncate">{{ computedEndpoint }}</span>
+          <span class="font-sans text-[var(--arc-text-muted)] shrink-0">Эндпоинт:</span>
+          <span class="font-mono text-[var(--status-ok)] font-semibold truncate">{{ computedEndpoint }}</span>
         </div>
-        <span class="px-2 py-0.5 rounded-[6px] bg-[var(--arc-plane)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)] text-xs uppercase font-bold shrink-0">
+        <span class="px-2 py-0.5 rounded-[6px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] text-xs font-sans font-medium shrink-0">
           OpenAI-совместимый
         </span>
       </div>
 
       <!-- Input: API Key -->
       <div class="flex flex-col gap-1.5">
-        <label class="text-xs font-mono font-bold text-[var(--arc-text-secondary)] uppercase tracking-wider flex items-center justify-between">
-          <span>ЕДИНЫЙ КЛЮЧ API FREELLM (BEARER TOKEN):</span>
+        <label class="text-xs font-sans font-semibold text-[var(--arc-text-secondary)] flex items-center justify-between gap-2">
+          <span>Единый ключ API FreeLLM (Bearer Token)</span>
           <span class="text-[var(--arc-text-muted)] font-normal">Опционально</span>
         </label>
         <div class="relative flex items-center">
@@ -240,11 +233,10 @@ async function handleSaveAndConnect() {
             v-model="apiKey"
             type="password"
             placeholder="freellmapi-72••••••••••••••••••••••••••••••••"
-            class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--status-ok)] rounded-[10px] px-3.5 py-2 text-xs font-mono text-[var(--arc-text-primary)] placeholder-[var(--arc-text-hint)] focus:outline-none transition-colors"
-            :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.03)' }"
+            class="w-full min-h-[44px] sm:min-h-[38px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--status-ok)] rounded-[10px] px-3.5 py-2 text-xs font-mono text-[var(--arc-text-primary)] placeholder-[var(--arc-text-hint)] focus:outline-none transition-colors"
           />
         </div>
-        <span class="text-xs font-mono text-[var(--arc-text-muted)]">
+        <span class="text-xs font-sans text-[var(--arc-text-muted)]">
           Используйте единый ключ из веб-панели FreeLLM API (вкладка Keys).
         </span>
       </div>
@@ -252,35 +244,33 @@ async function handleSaveAndConnect() {
       <!-- Extra settings: Name and Model in 2 columns -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
         <div class="flex flex-col gap-1">
-          <span class="text-xs font-mono font-bold text-[var(--arc-text-muted)] uppercase tracking-wider">
-            ИМЯ ПРОФИЛЯ
+          <span class="text-xs font-sans font-semibold text-[var(--arc-text-muted)]">
+            Имя профиля
           </span>
           <input
             v-model="providerName"
             type="text"
             placeholder="FreeLLMAPI"
-            class="bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] rounded-[10px] px-3 py-1.5 text-xs text-[var(--arc-text-primary)] focus:outline-none transition-colors"
-            :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.6)' }"
+            class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] rounded-[10px] px-3 py-1.5 text-xs text-[var(--arc-text-primary)] focus:outline-none transition-colors"
           />
         </div>
 
         <div class="flex flex-col gap-1">
-          <span class="text-xs font-mono font-bold text-[var(--arc-text-muted)] uppercase tracking-wider">
-            ИМЯ МОДЕЛИ (ID)
+          <span class="text-xs font-sans font-semibold text-[var(--arc-text-muted)]">
+            Имя модели (ID)
           </span>
           <input
             v-model="modelName"
             type="text"
             placeholder="auto"
-            class="bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] rounded-[10px] px-3 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none transition-colors"
-            :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.6)' }"
+            class="min-h-[44px] sm:min-h-[36px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] rounded-[10px] px-3 py-1.5 text-xs font-mono text-[var(--arc-text-primary)] focus:outline-none transition-colors"
           />
         </div>
       </div>
 
       <!-- Toggle: Make Primary / Exclusive -->
       <div
-        class="p-3 rounded-[12px] bg-[var(--arc-block)] border transition-colors"
+        class="p-3 rounded-[12px] bg-[var(--arc-plane)] border transition-colors"
         :class="makeActive ? 'border-[rgba(var(--accent-rgb),0.45)]' : 'border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)]'"
       >
         <ArcToggle
@@ -295,10 +285,10 @@ async function handleSaveAndConnect() {
       <!-- Test Feedback Status Banner -->
       <div 
         v-if="testFeedback" 
-        class="p-3 rounded-[12px] border bg-[var(--arc-block)] text-xs font-mono flex items-start gap-2 transition"
+        class="p-3 rounded-[12px] border bg-[var(--arc-plane)] text-xs font-sans flex items-start gap-2 transition"
         :class="testFeedback.status === 'success' 
-          ? 'border-[rgba(var(--status-ok-rgb,34,197,94),0.35)] text-[var(--status-ok)]' 
-          : 'border-[rgba(var(--status-err-rgb,239,68,68),0.35)] text-[var(--status-err)]'"
+          ? 'border-[var(--status-ok)]/35 text-[var(--status-ok)]' 
+          : 'border-[var(--status-err)]/35 text-[var(--status-err)]'"
       >
         <Check v-if="testFeedback.status === 'success'" class="w-4 h-4 text-[var(--status-ok)] shrink-0 mt-0.5" />
         <span v-else class="text-[var(--status-err)] font-bold shrink-0">!</span>
@@ -308,25 +298,24 @@ async function handleSaveAndConnect() {
 
     <!-- Modal Actions -->
     <template #footer>
-      <div class="flex items-center justify-between w-full">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 w-full">
         <button
           type="button"
           @click="emit('update:show', false)"
-          class="px-3 py-1.5 text-xs font-mono text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer"
+          class="min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 text-xs font-sans font-medium text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer"
         >
-          ОТМЕНА
+          Отмена
         </button>
 
         <button
           type="button"
           @click="handleSaveAndConnect"
           :disabled="isTesting"
-          class="px-4 py-2 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[rgba(var(--status-ok-rgb,34,197,94),0.45)] text-xs font-mono font-bold tracking-wider uppercase transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 14px rgba(var(--status-ok-rgb,34,197,94),0.15)' }"
+          class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/45 text-xs font-sans font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw v-if="isTesting" class="w-3.5 h-3.5 animate-spin" />
           <Zap v-else class="w-3.5 h-3.5" />
-          <span>{{ isTesting ? 'ПРОВЕРКА СВЯЗИ...' : 'ПОДКЛЮЧИТЬ И СОХРАНИТЬ' }}</span>
+          <span>{{ isTesting ? 'Проверка связи...' : 'Подключить и сохранить' }}</span>
         </button>
       </div>
     </template>
