@@ -103,9 +103,27 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
       components: {
         Cpu: StubIcon,
         ArrowRight: StubIcon,
-        ArrowLeft: StubIcon,
         Search: StubIcon,
         RefreshCw: StubIcon,
+        WorkspaceHeader: defineComponent({
+          props: ['title', 'subtitle', 'icon', 'exitTestId'],
+          setup(props, { slots }) {
+            return () => VueRuntime.h('header', { 'data-testid': 'workspace-header', 'data-exit-testid': props.exitTestId }, [
+              VueRuntime.h('h1', props.title),
+              VueRuntime.h('p', props.subtitle),
+              slots.actions?.(),
+              slots.tabs?.()
+            ]);
+          }
+        }),
+        WorkspaceTabStrip: defineComponent({
+          props: ['tabs', 'modelValue', 'ariaLabel', 'idPrefix'],
+          setup(props) {
+            return () => VueRuntime.h('div', { role: 'tablist', 'aria-label': props.ariaLabel },
+              (props.tabs || []).map((t: any) => VueRuntime.h('button', { role: 'tab', 'data-testid': t.testId, 'aria-selected': String(props.modelValue === t.id) }, `${t.label} (${t.count})`))
+            );
+          }
+        }),
         ModulesPinnedSection: defineComponent({ render: () => VueRuntime.h('section', { 'data-testid': 'modules-pinned-section' }) })
       },
       setup() {
@@ -115,17 +133,26 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
         const attentionCount = computed(() =>
           snapshot.value.capabilities.filter((cap) => isAttentionRequired(cap)).length
         );
+        const filterTabs = computed(() => [
+          { id: 'all', label: 'Все', count: snapshot.value.summary.total, testId: 'modules-filter-all' },
+          { id: 'implemented', label: 'Реализованные', count: snapshot.value.summary.implemented, dotClass: 'bg-[var(--status-ok)]', testId: 'modules-filter-implemented' },
+          { id: 'attention', label: 'Внимание', count: attentionCount.value, dotClass: 'bg-[var(--status-warn)]', testId: 'modules-filter-attention' },
+          { id: 'planned', label: 'Запланировано в v1.1', count: snapshot.value.summary.planned, dotClass: 'bg-[var(--arc-text-muted)]', testId: 'modules-filter-planned' }
+        ]);
         const filtered = computed(() =>
           filterCapabilities(snapshot.value, activeFilter.value, searchFilter.value)
         );
         const formattedSnapshotTime = computed(() => formatCheckedAt(snapshot.value.checkedAt));
         return {
+          Cpu: StubIcon,
           uiStore: { setActiveTab: vi.fn() },
           systemStore: store,
           activeFilter,
           searchFilter,
           snapshot,
           attentionCount,
+          filterTabs,
+          setFilter: (v: string) => { activeFilter.value = v as ModulesViewFilter; },
           filtered,
           formattedSnapshotTime,
           badgeFor: (cap: any) => getCapabilityBadge(cap.lifecycleState, cap.health),
@@ -140,6 +167,13 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
 
     const html = await renderToString(createSSRApp(Harness));
 
+    expect(html).toContain('data-testid="workspace-header"');
+    expect(html).toContain('data-exit-testid="modules-exit-to-core"');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('data-testid="modules-filter-all"');
+    expect(html).toContain('data-testid="modules-filter-implemented"');
+    expect(html).toContain('data-testid="modules-filter-attention"');
+    expect(html).toContain('data-testid="modules-filter-planned"');
     expect(html).toContain('ДЕГРАДАЦИЯ');
     expect(html).toContain('DB_SAFE_MODE (только чтение)');
     expect(html).toContain('НЕДОСТУПЕН');

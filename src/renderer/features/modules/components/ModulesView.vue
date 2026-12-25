@@ -1,40 +1,13 @@
 <template>
   <div class="h-full flex flex-col relative z-10 w-full select-none overflow-hidden bg-[var(--arc-plane)] text-[var(--arc-text-primary)]">
     <!-- Header -->
-    <header
-      class="flex flex-wrap items-center justify-between px-4 sm:px-8 py-4 border-b border-[var(--arc-hairline)] shrink-0 gap-4 bg-[var(--arc-plane)]"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
+    <WorkspaceHeader
+      title="Архитектура модулей"
+      :subtitle="`Единый реестр подсистем · проверка: ${formattedSnapshotTime}`"
+      :icon="Cpu"
+      exit-test-id="modules-exit-to-core"
     >
-      <div class="flex items-center gap-3.5 min-w-[200px]">
-        <button
-          type="button"
-          @click="uiStore.setActiveTab('core')"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer text-xs font-mono font-semibold uppercase tracking-wider shrink-0 group"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.55)' }"
-          title="Вернуться к 3D-Ядру (Esc)"
-          data-testid="modules-exit-to-core"
-        >
-          <ArrowLeft class="w-3.5 h-3.5 text-[var(--accent)] group-hover:-translate-x-0.5 transition-transform" />
-          <span>К Ядру</span>
-        </button>
-        <div
-          class="w-9 h-9 rounded-[12px] flex items-center justify-center p-2 shrink-0 bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-[var(--accent)] relative overflow-hidden"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.65)' }"
-        >
-          <Cpu class="w-4 h-4 relative z-10" />
-        </div>
-        <div class="min-w-0">
-          <h1 class="font-sans font-semibold text-[15px] text-[var(--arc-text-primary)] tracking-normal truncate">
-            Архитектура модулей
-          </h1>
-          <p class="font-mono text-xs text-[var(--arc-text-muted)] tracking-normal mt-0.5 truncate tabular-nums">
-            Единый реестр подсистем · проверка: {{ formattedSnapshotTime }}
-          </p>
-        </div>
-      </div>
-
-      <!-- Search, Refresh & Segment Filter Tabs -->
-      <div class="flex flex-wrap items-center gap-4">
+      <template #actions>
         <div class="relative w-48 sm:w-56">
           <Search class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--arc-text-muted)]" />
           <input
@@ -58,62 +31,18 @@
           <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="{ 'animate-spin': systemStore.modulesRefreshing }" />
           <span>{{ systemStore.modulesRefreshing ? 'Проверка…' : 'Обновить' }}</span>
         </button>
+      </template>
 
-        <!-- Segment Filter Tabs -->
-        <div class="flex items-center gap-5 border-b border-transparent shrink-0 px-1">
-          <button
-            type="button"
-            @click="activeFilter = 'all'"
-            data-testid="modules-filter-all"
-            class="relative pb-1.5 text-xs font-mono font-semibold uppercase tracking-[0.10em] transition-colors cursor-pointer focus:outline-none"
-            :class="activeFilter === 'all' ? 'text-[var(--arc-text-primary)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-          >
-            Все
-            <span class="text-xs font-mono text-[var(--arc-text-muted)] ml-1 tabular-nums">({{ snapshot.summary.total }})</span>
-            <div v-if="activeFilter === 'all'" class="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)] rounded-full"></div>
-          </button>
-
-          <button
-            type="button"
-            @click="activeFilter = 'implemented'"
-            data-testid="modules-filter-implemented"
-            class="relative pb-1.5 text-xs font-mono font-semibold uppercase tracking-[0.10em] transition-colors cursor-pointer focus:outline-none flex items-center gap-1.5"
-            :class="activeFilter === 'implemented' ? 'text-[var(--arc-text-primary)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-ok)]"></span>
-            Реализованные
-            <span class="text-xs font-mono text-[var(--arc-text-muted)] ml-1 tabular-nums">({{ snapshot.summary.implemented }})</span>
-            <div v-if="activeFilter === 'implemented'" class="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)] rounded-full"></div>
-          </button>
-
-          <button
-            type="button"
-            @click="activeFilter = 'attention'"
-            data-testid="modules-filter-attention"
-            class="relative pb-1.5 text-xs font-mono font-semibold uppercase tracking-[0.10em] transition-colors cursor-pointer focus:outline-none flex items-center gap-1.5"
-            :class="activeFilter === 'attention' ? 'text-[var(--arc-text-primary)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-warn)]"></span>
-            Внимание
-            <span class="text-xs font-mono text-[var(--arc-text-muted)] ml-1 tabular-nums">({{ attentionCount }})</span>
-            <div v-if="activeFilter === 'attention'" class="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)] rounded-full"></div>
-          </button>
-
-          <button
-            type="button"
-            @click="activeFilter = 'planned'"
-            data-testid="modules-filter-planned"
-            class="relative pb-1.5 text-xs font-mono font-semibold uppercase tracking-[0.10em] transition-colors cursor-pointer focus:outline-none flex items-center gap-1.5"
-            :class="activeFilter === 'planned' ? 'text-[var(--arc-text-primary)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--arc-text-muted)]"></span>
-            Запланировано в v1.1
-            <span class="text-xs font-mono text-[var(--arc-text-muted)] ml-1 tabular-nums">({{ snapshot.summary.planned }})</span>
-            <div v-if="activeFilter === 'planned'" class="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)] rounded-full"></div>
-          </button>
-        </div>
-      </div>
-    </header>
+      <template #tabs>
+        <WorkspaceTabStrip
+          :model-value="activeFilter"
+          :tabs="filterTabs"
+          aria-label="Фильтр модулей"
+          id-prefix="modules-filter-tab"
+          @update:model-value="setFilter"
+        />
+      </template>
+    </WorkspaceHeader>
 
     <!-- Content Area: Modules Grid -->
     <div class="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-8 space-y-8">
@@ -302,11 +231,14 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { Cpu, ArrowRight, ArrowLeft, Search, RefreshCw } from 'lucide-vue-next';
+import { Cpu, ArrowRight, Search, RefreshCw } from 'lucide-vue-next';
 import { useUIStore } from '../../../stores/ui.store';
 import { useSystemStore } from '../../../stores/system.store';
 import type { TabName } from '../../../../shared/types/ui';
 import type { ModuleCapability } from '../../../../shared/config/modules-capability.registry';
+import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
+import WorkspaceTabStrip from '../../../components/workspace/WorkspaceTabStrip.vue';
+import type { WorkspaceTabItem } from '../../../components/workspace/workspace-helpers';
 import {
   getCapabilityIcon,
   getCapabilityBadge,
@@ -328,6 +260,17 @@ const snapshot = computed(() => systemStore.capabilitiesSnapshot);
 const attentionCount = computed(() =>
   snapshot.value.capabilities.filter((cap) => isAttentionRequired(cap)).length
 );
+
+const filterTabs = computed<WorkspaceTabItem[]>(() => [
+  { id: 'all', label: 'Все', count: snapshot.value.summary.total, testId: 'modules-filter-all' },
+  { id: 'implemented', label: 'Реализованные', count: snapshot.value.summary.implemented, dotClass: 'bg-[var(--status-ok)]', testId: 'modules-filter-implemented' },
+  { id: 'attention', label: 'Внимание', count: attentionCount.value, dotClass: 'bg-[var(--status-warn)]', testId: 'modules-filter-attention' },
+  { id: 'planned', label: 'Запланировано в v1.1', count: snapshot.value.summary.planned, dotClass: 'bg-[var(--arc-text-muted)]', testId: 'modules-filter-planned' }
+]);
+
+const setFilter = (value: string) => {
+  activeFilter.value = value as ModulesViewFilter;
+};
 
 const filtered = computed(() =>
   filterCapabilities(snapshot.value, activeFilter.value, searchFilter.value)
