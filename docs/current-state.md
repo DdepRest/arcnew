@@ -1228,3 +1228,38 @@
   - Ленивая аллокация `BokehPass` (только при `dofEnabled`), dirty-check в `syncTargetsAndPasses` и фильтрации текстур/материалов/среды, сохранение автоматического обновления shadow map по умолчанию (`autoUpdate = true`) с opt-in механизмом ручного кэширования (`setManualShadowCaching` + `invalidateShadowMap`, выключено до аппаратного профилирования), кэш бюджета частиц, early-out потока частиц при `stageRings <= 0.001`, сохранение индексных буферов в `mergeGeometryBatch` (при сохранении `uv2`), устранение 250ms записей `localStorage` в `useRenderBottleneckDiag.ts`.
 - **Границы верификации**: юнит-тесты ARC-097 (`perf-config`, `display-frequency.service`, `reactor-frame-scheduler`, `reactor-runtime-profiler`, `reactor-bottleneck-classifier`, `settings-graphics.slice`), регрессионные тесты `graphics-presets`/`reactor-core-hierarchy`/`system.ipc`, `npm run lint`, `npm run lint:strict`, `npm run check-sizes`, `npm run check-visual-constitution` пройдены в Linux-контейнере. Живые замеры на Windows / Electron 34.3.0 / RTX 5070 (и на профилях Intel HD 530/610, GTX 1050 Ti/1650) требуют локального прогона владельцем и честно отмечены как `NOT RUN` в контейнере.
 
+### 41. ARC-142 — Глобальная архитектура навигации, общие примитивы рабочих пространств, TitleBar и аудит слоёв (P0–P5)
+- **P0 — Реестр навигации и единый Escape-слой**:
+  - Добавлены `src/renderer/config/navigation.registry.ts`, `navigation.icons.ts`, `navigation.registry.test.ts`, `src/renderer/composables/useEscapeLayer.ts` (единый bubble-phase диспетчер с приоритетами `MODAL_CRITICAL` / `OVERLAY` / `POPOVER` / `SEARCH_CLEAR` / `WORKSPACE_EXIT`) и `useEscapeLayer.test.ts`.
+  - На `useEscapeLayer` мигрированы 8 обработчиков (`App.vue`, `FirstRunWizardModal.vue`, `ApprovalDialog.vue`, `ArcModal.vue`, `SpotlightSearch.vue`, `SettingsMenu.vue`, `TabBar.vue`, `useCommandCenter.ts`).
+- **P1 — Глобальная навигация вне Core**:
+  - Добавлены `GlobalNavRail.vue` (`lg:` и выше, `w-[56px]`, `left-0`), `MobileNavBar.vue` (`< lg`, `h-[56px]`, `bottom-0`) и `ModulesPinnedSection.vue`; `resolveGlobalRailActiveId` вынесен в `navigation.registry.ts`.
+  - В `CommandCenter.vue` верхний `TabBar` ограничен режимом Core (`&& !isCanvasActive`), в `HolographicProjectionPanel.vue` добавлены отступы `top-[38px] right-0 left-0 lg:left-[56px] bottom-[56px] lg:bottom-0`, в `SettingsMenu.vue` скорректирована ширина на `1024–1199px` (`lg:w-[220px] min-[1200px]:w-[248px]`). Композиция экрана Core, док и виджеты сохранены без изменений.
+- **P2 — Компактный TitleBar (38px) и честная GPU-метрика**:
+  - Выделены `titlebar-presentation.ts`, `TitleBarBreadcrumb.vue` и `titlebar-presentation.test.ts`; высота `TitleBar.vue` приведена к `38px`, хлебные крошки показываются только при `activeTab !== 'core'`, метрика `GPU` выводится только при конечном значении `gpuLoad`.
+  - Устранён TDZ `ReferenceError: Cannot access 'hasGpuLoad' before initialization` (блок `hardwareMetrics` перенесён выше вызова `useTitleBarCenter`).
+- **P3.0–P3.7 — Общие примитивы и миграция 7 не-Core рабочих пространств**:
+  - Создан набор `src/renderer/components/workspace/` (`workspace-helpers.ts`, `WorkspaceHeader.vue`, `WorkspaceTabStrip.vue` с ARIA/`tablist`/roving `tabindex`/клавиатурной навигацией, `WorkspaceStatusPill.vue`, `workspace-primitives.test.ts`); переиспользован существующий `EmptyState.vue`.
+  - На общие примитивы переведены все 7 не-Core экранов с сохранением бизнес-логики, контрактов и `data-testid`: `ModulesView` (P3.1), `CommandsView` (P3.2), `ObjectivesHeaderNav` (P3.3), `FilesTabView` (P3.4), `MemoryToolbar` (P3.5), `VisionTabView` (P3.6), `TranscriptionView` (P3.7; также устранён долг `text-[11px]` в шапке).
+- **P4 — Аудит оверлеев, z-index и measure-first производительности**:
+  - `ApprovalDialog.vue`: `z-[50]` → `z-[100050]` и вынесен из анимируемого `<main>` (`transition-opacity duration-1000`) в корневой слой `App.vue`, чтобы stacking context перехода прозрачности не запирал критический диалог; обновлён `ApprovalDialog.test.ts`.
+  - `SyncToast.vue`: `z-[200000]` → `z-[99950]` (ниже `TitleBar` `100000` и `ApprovalDialog` `100050`, выше `ArcModal`/`SpotlightSearch` `50000`, `DownloadNotificationDock` `9990`, `CommandCenter` toast `999`); на `< lg` позиция поднята до `bottom-[68px] right-4 max-w-[calc(100vw-2rem)]`.
+  - `CommandCenter.vue`: контейнер системных тостов (`z-[999]`) при `isCanvasActive` сдвинут на `bottom-[68px] lg:bottom-6 left-4 right-4 sm:right-auto lg:left-[72px]` (Core сохранён: `bottom-6 left-6`).
+  - `MacroEditorView.vue`: `fixed inset-0` → `fixed top-[38px] right-0 bottom-0 left-0` (устранено перекрытие заголовка шапкой `TitleBar` 38px).
+  - Сохранены `<KeepAlive :max="8">` и все защищённые зоны. Добавлен регрессионный тест `src/renderer/components/ui/overlay-stacking.test.ts` (5 проверок).
+  - Замеры `analyze:bundle`: `62` файла, `raw=10914.9 KB | gzip=2696.39 KB | brotli=2467.14 KB`, `Lazy chunks check: PASS`, `Dead assets guard: PASS`. Лимит активных `backdrop-filter ≤ 6` соблюдается.
+- **P5 — Финальная верификация (Linux-контейнер)**:
+  - `node scripts/check-visual-constitution.js` — `PASS` (`605` файлов проверено, `191` защищённый исключён, все 9 счётчиков = `0`).
+  - `npm run check-sizes` — `PASS`.
+  - `npm run lint` (`tsc --noEmit`) и `npm run lint:strict` (`tsc -p tsconfig.strict.json --noEmit`) — `PASS`.
+  - `compile_applet` / `lint_applet` — `PASS`.
+  - Целевой Vitest (последовательные прогоны): `21` файл / `103` теста `PASS` (включая изолированный `unified-gpu-diagnostics-corrective.test.ts` — `8/8 PASS`; при раннем перегруженном параллельном прогоне с `lint:strict` один раз наблюдался сбой `Suite I`).
+  - Браузерный DOM snapshot + console (`playwright-cli`, `1440×900`): `TitleBar`, Core, виджеты, `FirstRunWizardModal` и WebGL2 (SwiftShader) инициализировались; из ошибок консоли — только ожидаемый `ERR_CONNECTION_REFUSED` к `http://localhost:11434/api/tags`. Интерактивный скриншот через SwiftShader завершился по таймауту (`exit 124`), поэтому визуальная приёмка скриншотами остаётся `NOT RUN`.
+  - `npm run check-boundaries` — предсуществующий `FAIL` из-за отсутствующих в контейнере `build/icon.ico` и `build/icon.png` (вне области ARC-142).
+- **Открытый технический долг (отдельные задачи)**:
+  - Регистрация `FpsDetailsModal.vue`, модального окна очистки в `MemoryView.vue` и `ReactorTerminalOverlay.vue` в `useEscapeLayer`.
+  - Безопасное ленивое разделение `litegraph.js` (~1.1 MB raw / 480 KB min) из основного чанка (требует изменения защищённого `useMacroEditor.ts`, где `watch(isOpen, ...)` не имеет `{ immediate: true }`).
+  - Неиспользуемый дубль `src/renderer/components/HolographicProjectionPanel.vue` (упомянут только в `HolographicProjectionPanel.lazy.test.ts`).
+  - Пустой `resize`-обработчик в `App.vue:128`.
+  - Визуальная проверка мобильного `SyncToast` совместно с открытым `VoiceQuickPanel` и проверка всех экранов P1–P4 в обычном браузере / Windows Electron (без SwiftShader).
+  - Унаследованные градиенты/стили в `FilesTabView.vue`, `VisionTabView.vue` и `<style scoped>` нативного `<audio>` в `TranscriptionView.vue`.
