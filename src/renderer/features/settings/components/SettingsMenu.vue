@@ -1,6 +1,6 @@
 <template>
   <div 
-    class="flex flex-col w-full md:w-[248px] lg:w-[220px] min-[1200px]:w-[248px] bg-[var(--arc-rail)] md:border-r border-[var(--arc-hairline)] relative h-full shrink-0 select-none"
+    class="flex flex-col w-full md:w-[220px] lg:w-[220px] min-[1200px]:w-[248px] bg-[var(--arc-rail)] md:border-r border-[var(--arc-hairline)] relative h-full shrink-0 select-none"
   >
     <!-- Sidebar Header with Compact Mode Toggle -->
     <div class="px-3.5 py-3 border-b border-[var(--arc-hairline)] shrink-0">
@@ -104,7 +104,7 @@
           :aria-controls="`submenu-${cat.id}`"
           @click="handleCategoryClick(cat.id)"
           @keydown="onCategoryKeydown(catIdx, $event)"
-          class="flex items-center justify-between w-full min-h-[40px] px-3 py-2 rounded-[10px] text-xs font-sans font-medium transition text-left cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] group"
+          class="flex items-center justify-between w-full min-h-[44px] md:min-h-[40px] px-3 py-2 rounded-[10px] text-xs font-sans font-medium transition text-left cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] group"
           :class="cat.id === activeTab
             ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)]' 
             : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
@@ -145,7 +145,7 @@
             type="button"
             :aria-current="isSectionActive(cat.id, sec.id) ? 'page' : undefined"
             @click="handleSectionClick(cat.id, sec.id)"
-            class="flex items-center justify-between w-full min-h-[34px] py-1.5 px-2.5 text-xs font-sans transition text-left group cursor-pointer relative rounded-[8px] outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            class="flex items-center justify-between w-full min-h-[44px] md:min-h-[34px] py-1.5 px-2.5 text-xs font-sans transition text-left group cursor-pointer relative rounded-[8px] outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             :class="isSectionActive(cat.id, sec.id) 
               ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] font-medium' 
               : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] font-normal'"

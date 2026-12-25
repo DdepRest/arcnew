@@ -459,3 +459,28 @@
 .aic-recording-dot {
   animation: aicPulseDot 1.2s infinite ease-in-out;
 }
+
+@media (max-width: 1023px) {
+  .aic-composer-card {
+    padding: 12px 12px 10px 12px;
+    border-radius: 18px;
+  }
+  .aic-pill-control,
+  .aic-submit-btn,
+  .aic-model-trigger-btn,
+  .aic-auto-trigger-btn {
+    min-height: 44px;
+    height: 44px;
+  }
+  .aic-add-files-btn,
+  .aic-record-btn,
+  .aic-submit-btn {
+    min-width: 44px;
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .aic-glass-popover {
+    max-width: calc(100vw - 24px);
+  }
+}

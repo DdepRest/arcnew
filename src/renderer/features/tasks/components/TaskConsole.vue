@@ -53,10 +53,12 @@
 
         <!-- Templates Dropdown Trigger (Integrated inside the right side of the input row) -->
         <div class="relative shrink-0">
-          <button 
+          <button
             type="button"
+            data-testid="task-templates-toggle"
             @click.stop="showTemplatesDropdown = !showTemplatesDropdown"
-            class="px-2.5 py-1 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] text-xs font-mono rounded-[var(--radius-control,8px)] transition-colors cursor-pointer flex items-center gap-1.5"
+            :aria-expanded="showTemplatesDropdown"
+            class="px-2.5 py-1 min-h-[40px] sm:min-h-0 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] text-xs font-mono rounded-[var(--radius-control,8px)] transition-colors cursor-pointer flex items-center gap-1.5"
             title="Готовые шаблоны задач"
           >
             <Sparkles class="w-3 h-3 text-[var(--accent)]" />
@@ -64,30 +66,31 @@
             <ChevronDown class="w-3 h-3 text-[var(--arc-text-hint)]" />
           </button>
 
-          <div 
+          <div
             v-if="showTemplatesDropdown"
-            class="absolute right-0 top-full mt-1.5 w-44 bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[var(--radius-card,12px)] shadow-2xl py-1 z-50 text-xs font-mono"
+            data-testid="task-templates-menu"
+            class="absolute right-0 top-full mt-1.5 w-44 max-w-[calc(100vw-24px)] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[var(--radius-card,12px)] shadow-2xl py-1 z-50 text-xs font-mono"
           >
-            <button 
+            <button
               type="button"
               @click="selectTemplate('audit')"
-              class="w-full text-left px-3 py-2 hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+              class="w-full text-left px-3 py-2 min-h-[44px] sm:min-h-0 hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
             >
               <Zap class="w-3 h-3 text-[var(--accent)]" />
               <span>Аудит систем</span>
             </button>
-            <button 
+            <button
               type="button"
               @click="selectTemplate('refactor')"
-              class="w-full text-left px-3 py-2 hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+              class="w-full text-left px-3 py-2 min-h-[44px] sm:min-h-0 hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
             >
               <Zap class="w-3 h-3 text-[var(--accent)]" />
               <span>Рефакторинг</span>
             </button>
-            <button 
+            <button
               type="button"
               @click="selectTemplate('backup')"
-              class="w-full text-left px-3 py-2 hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+              class="w-full text-left px-3 py-2 min-h-[44px] sm:min-h-0 hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
             >
               <Zap class="w-3 h-3 text-[var(--accent)]" />
               <span>Бэкап данных</span>
@@ -107,7 +110,7 @@
         class="flex flex-wrap items-center justify-between gap-2 pt-2 mt-1.5 border-t border-[var(--arc-divider)] text-xs font-mono animate-in fade-in duration-150"
       >
         <!-- Left: Priority, Quick Dates, Date Picker -->
-        <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap w-full sm:w-auto">
           <!-- Segmented Priority Control -->
           <div class="flex items-center rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] p-0.5">
             <button
@@ -115,7 +118,7 @@
               :key="p.value"
               type="button"
               @click="$emit('update:newTaskPriority', p.value)"
-              class="px-2 py-0.5 rounded-[6px] text-[10px] font-mono transition cursor-pointer"
+              class="px-2 py-0.5 min-h-[34px] sm:min-h-0 rounded-[6px] text-[10px] font-mono transition cursor-pointer"
               :class="[
                 newTaskPriority === p.value
                   ? p.activeClass
@@ -131,7 +134,7 @@
           <button
             type="button"
             @click="setQuickDate('today')"
-            class="px-2.5 py-1 rounded-[var(--radius-control,8px)] border text-[10px] font-mono transition cursor-pointer"
+            class="px-2.5 py-1 min-h-[36px] sm:min-h-0 rounded-[var(--radius-control,8px)] border text-[10px] font-mono transition cursor-pointer"
             :class="isTodayActive
               ? 'bg-[var(--arc-selected)] text-[var(--accent)] border-[var(--accent)] font-semibold'
               : 'border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-plane)]'"
@@ -141,7 +144,7 @@
           <button
             type="button"
             @click="setQuickDate('tomorrow')"
-            class="px-2.5 py-1 rounded-[var(--radius-control,8px)] border text-[10px] font-mono transition cursor-pointer"
+            class="px-2.5 py-1 min-h-[36px] sm:min-h-0 rounded-[var(--radius-control,8px)] border text-[10px] font-mono transition cursor-pointer"
             :class="isTomorrowActive
               ? 'bg-[var(--arc-selected)] text-[var(--accent)] border-[var(--accent)] font-semibold'
               : 'border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-plane)]'"
@@ -150,8 +153,8 @@
           </button>
 
           <!-- Custom Date Picker -->
-          <div class="w-32">
-            <ArcDatePicker 
+          <div class="flex-1 min-w-[120px] sm:flex-none sm:w-32">
+            <ArcDatePicker
               :model-value="newTaskDueDate"
               @update:model-value="$emit('update:newTaskDueDate', $event || '')"
               placeholder="Срок..."
@@ -161,8 +164,8 @@
         </div>
 
         <!-- Right: Category, Recurrence, and Submit Action -->
-        <div class="flex items-center gap-2 ml-auto">
-          <div class="w-36">
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          <div class="flex-1 min-w-[130px] sm:flex-none sm:w-36">
             <ArcSelect
               :model-value="newTaskCategory"
               @update:model-value="onCategorySelect"
@@ -174,7 +177,7 @@
           <button
             type="button"
             @click="$emit('openRecurrenceModal')"
-            class="h-8 px-2.5 rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] text-[10px] font-mono transition flex items-center gap-1 cursor-pointer bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)]"
+            class="min-h-[40px] sm:min-h-8 sm:h-8 px-2.5 rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] text-[10px] font-mono transition flex items-center gap-1 cursor-pointer bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)]"
             :class="newTaskRecurrence && newTaskRecurrence.type !== 'none' ? 'text-[var(--accent)] border-[var(--accent)] bg-[var(--arc-selected)] font-semibold' : 'text-[var(--arc-text-secondary)]'"
             :title="getRecurrenceHumanText(newTaskRecurrence)"
           >
@@ -186,9 +189,9 @@
             type="button"
             :disabled="!newTaskText.trim()"
             @click="handleAddTask"
-            class="h-8 px-3.5 rounded-[var(--radius-control,8px)] border text-xs font-mono font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
-            :class="newTaskText.trim() 
-              ? 'bg-[var(--accent)] hover:bg-[var(--accent)]/90 border-[var(--accent)] text-[var(--accent-ink,#0A0A0A)]' 
+            class="min-h-[40px] sm:min-h-8 sm:h-8 px-3.5 rounded-[var(--radius-control,8px)] border text-xs font-mono font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 flex-1 sm:flex-none"
+            :class="newTaskText.trim()
+              ? 'bg-[var(--accent)] hover:bg-[var(--accent)]/90 border-[var(--accent)] text-[var(--accent-ink,#0A0A0A)]'
               : 'bg-[var(--arc-plane)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] cursor-not-allowed'"
           >
             <Plus class="w-3.5 h-3.5" />
@@ -227,6 +230,7 @@ import ArcDatePicker from '../../../components/ui/ArcDatePicker.vue';
 import SearchFiltersPanel from './SearchFiltersPanel.vue';
 import { getRecurrenceHumanText, getRecurrenceBadgeLabel } from '../composables/useRecurrenceHelpers';
 import { useTaskNLP } from '../composables/useTaskNLP';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
 
 const props = defineProps<{
   translations: any;
@@ -266,6 +270,13 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const isInputFocused = ref(false);
 const isMetaInteracting = ref(false);
 const showTemplatesDropdown = ref(false);
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.POPOVER,
+  isActive: () => showTemplatesDropdown.value,
+  onEscape: () => { showTemplatesDropdown.value = false; },
+  label: 'TaskConsoleTemplates'
+});
 
 const isExpanded = computed(() => {
   return isInputFocused.value || isMetaInteracting.value || Boolean(props.newTaskText.trim());

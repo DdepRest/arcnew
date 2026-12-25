@@ -139,8 +139,10 @@ const {
 } = useSettingsNav();
 const { isCompactMode } = useSettingsVisibility();
 
-const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false);
+const MOBILE_MEDIA_QUERY = '(max-width: 767px)';
+const isMobile = ref(typeof window !== 'undefined' ? window.matchMedia(MOBILE_MEDIA_QUERY).matches : false);
 const mobileView = ref<'menu' | 'content'>('menu');
+let mobileMediaList: MediaQueryList | null = null;
 
 const currentActiveCategoryLabel = computed(() => {
   const cat = SETTINGS_MENU.find((c) => c.id === activeTab.value);
@@ -151,8 +153,8 @@ const currentActiveCategoryLabel = computed(() => {
 let sectionObserver: IntersectionObserver | null = null;
 let currentScrollContainer: HTMLElement | null = null;
 
-const handleResize = () => {
-  isMobile.value = window.innerWidth < 768;
+const handleMediaChange = (e: MediaQueryListEvent) => {
+  isMobile.value = e.matches;
 };
 
 function setupIntersectionObserver() {
@@ -209,7 +211,11 @@ onMounted(() => {
     console.log(`[PERF] SettingsPanel:first-rail-paint: ${elapsed.toFixed(2)}ms`);
     (window as any).__arcLastSettingsOpenMs = elapsed;
   }
-  window.addEventListener('resize', handleResize);
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mobileMediaList = window.matchMedia(MOBILE_MEDIA_QUERY);
+    isMobile.value = mobileMediaList.matches;
+    mobileMediaList.addEventListener('change', handleMediaChange);
+  }
   if (!SETTINGS_MENU.some(c => c.id === activeTab.value)) {
     activeTab.value = 'core';
   }
@@ -222,7 +228,10 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  window.removeEventListener('resize', handleResize);
+  if (mobileMediaList) {
+    mobileMediaList.removeEventListener('change', handleMediaChange);
+    mobileMediaList = null;
+  }
   if (!isSplitNavigationTab(activeTab.value) && currentScrollContainer) {
     saveTabScroll(activeTab.value, currentScrollContainer.scrollTop);
     if (activeSection.value) {

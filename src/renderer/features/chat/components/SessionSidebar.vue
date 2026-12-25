@@ -1,12 +1,31 @@
 <template>
-  <div class="flex flex-col h-full bg-[var(--arc-rail)] border-r border-[var(--arc-hairline)] w-[260px] shrink-0 font-mono transition duration-300 relative select-none">
+  <div
+    :class="[
+      'flex flex-col h-full bg-[var(--arc-rail)] border-r border-[var(--arc-hairline)] w-[min(86vw,300px)] lg:w-[260px] shrink-0 font-mono select-none transition-transform duration-200 ease-out absolute inset-y-0 left-0 z-50 lg:relative lg:z-auto lg:translate-x-0',
+      mobileOpen ? 'translate-x-0 shadow-2xl visible' : '-translate-x-full pointer-events-none invisible lg:visible lg:pointer-events-auto'
+    ]"
+  >
+    <!-- Mobile Drawer Header -->
+    <div class="flex lg:hidden items-center justify-between px-3 py-2 border-b border-[var(--arc-divider)] shrink-0">
+      <span class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--arc-text-primary)]">Диалоги</span>
+      <button
+        type="button"
+        data-testid="chat-close-sessions-drawer"
+        aria-label="Закрыть список диалогов"
+        @click="emit('close-drawer')"
+        class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[10px] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+      >
+        <X class="w-4 h-4" />
+      </button>
+    </div>
+
     <!-- Top Action Bar -->
     <div class="p-2.5 border-b border-[var(--arc-divider)] flex flex-col gap-2">
       <!-- New Dialog Button (Capsule) -->
       <button
         type="button"
         @click="createNew"
-        class="w-full bg-white/5 hover:bg-[var(--arc-hover)] active:scale-[0.98] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] rounded-full py-1.5 px-3 text-xs flex items-center justify-center gap-2 transition font-sans font-medium cursor-pointer shadow-sm group"
+        class="w-full min-h-[44px] lg:min-h-0 bg-white/5 hover:bg-[var(--arc-hover)] active:scale-[0.98] text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] rounded-full py-1.5 px-3 text-xs flex items-center justify-center gap-2 transition font-sans font-medium cursor-pointer shadow-sm group"
       >
         <Plus class="w-3.5 h-3.5 text-[var(--accent)] transition-colors" />
         <span>Новый диалог</span>
@@ -20,7 +39,7 @@
         <button
           type="button"
           @click="sessionsStore.toggleSelectionMode()"
-          class="shrink-0 w-7 h-7 rounded-full border flex items-center justify-center transition cursor-pointer"
+          class="shrink-0 w-10 h-10 lg:w-7 lg:h-7 rounded-full border flex items-center justify-center transition cursor-pointer"
           :class="sessionsStore.isSelectionMode ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] shadow-sm' : 'bg-white/5 text-[var(--arc-text-hint)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
           :aria-pressed="sessionsStore.isSelectionMode"
           :title="sessionsStore.isSelectionMode ? 'Выйти из режима выбора' : 'Выбрать несколько диалогов'"
@@ -31,7 +50,7 @@
         <button
           type="button"
           @click="toggleArchiveView"
-          class="shrink-0 w-7 h-7 rounded-full border flex items-center justify-center transition cursor-pointer"
+          class="shrink-0 w-10 h-10 lg:w-7 lg:h-7 rounded-full border flex items-center justify-center transition cursor-pointer"
           :class="isArchiveView ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] shadow-sm' : 'bg-white/5 text-[var(--arc-text-hint)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
           :aria-pressed="isArchiveView"
           :title="isArchiveView ? 'Вернуться к диалогам' : 'Открыть архив диалогов'"
@@ -42,7 +61,7 @@
         <button
           type="button"
           @click="toggleTrashView"
-          class="shrink-0 w-7 h-7 rounded-full border flex items-center justify-center transition cursor-pointer"
+          class="shrink-0 w-10 h-10 lg:w-7 lg:h-7 rounded-full border flex items-center justify-center transition cursor-pointer"
           :class="isTrashView ? 'bg-[var(--arc-selected)] text-[var(--status-err)] border-[var(--status-err)] shadow-sm' : 'bg-white/5 text-[var(--arc-text-hint)] border-[var(--arc-hairline)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
           :aria-pressed="isTrashView"
           :title="isTrashView ? 'Вернуться к диалогам' : 'Открыть корзину'"
@@ -213,11 +232,15 @@ import SessionListItem from './SessionListItem.vue';
 import SessionContextMenu from './SessionContextMenu.vue';
 import SessionBulkBar from './SessionBulkBar.vue';
 import SessionBulkModals from './SessionBulkModals.vue';
-import { Plus, Archive, Trash2, Loader2, MessageSquarePlus, ArrowLeft, ListChecks, SearchX } from 'lucide-vue-next';
+import { Plus, Archive, Trash2, Loader2, MessageSquarePlus, ArrowLeft, ListChecks, SearchX, X } from 'lucide-vue-next';
 import { useSessionsStore, type Session, type BulkSessionOpResult } from '../stores/sessions.store';
 import { useSettingsStore } from '../../settings/stores/settings.store';
 import { useChatStore } from '../stores/chat.store';
 import { useUIStore } from '../../../stores/ui.store';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
+
+withDefaults(defineProps<{ mobileOpen?: boolean }>(), { mobileOpen: false });
+const emit = defineEmits<{ (e: 'close-drawer'): void; (e: 'session-selected'): void }>();
 
 const sessionsStore = useSessionsStore();
 const chatStore = useChatStore();
@@ -333,6 +356,7 @@ const createNew = async () => {
     const session = await sessionsStore.createSession('Новый диалог');
     chatStore.clearMessages();
     sessionsStore.switchSession(session.id);
+    emit('session-selected');
   } catch (e: any) {
     uiStore.showToast(e?.message || 'Не удалось создать диалог', 'error', 4000);
   }
@@ -342,6 +366,7 @@ const onSelectSession = (id: number) => {
   if (sessionsStore.activeSessionId !== id) {
     sessionsStore.switchSession(id);
   }
+  emit('session-selected');
 };
 
 const contextMenu = ref({ isOpen: false, x: 0, y: 0, session: null as Session | null });
@@ -513,6 +538,24 @@ const executeRename = async () => {
     }
   }
 };
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.POPOVER,
+  isActive: () => contextMenu.value.isOpen,
+  onEscape: closeContextMenu,
+  label: 'SessionContextMenu'
+});
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.OVERLAY,
+  isActive: () => trashModalOpen.value || permanentModalOpen.value || isRenameModalOpen.value,
+  onEscape: () => {
+    trashModalOpen.value = false;
+    permanentModalOpen.value = false;
+    isRenameModalOpen.value = false;
+  },
+  label: 'SessionBulkModals'
+});
 
 onMounted(() => {
   void sessionsStore.loadSessions();

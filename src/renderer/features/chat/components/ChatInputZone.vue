@@ -36,7 +36,7 @@
       <div
         ref="contextPopoverRef"
         @click.stop
-        :class="['aic-glass-popover absolute left-4 bottom-[calc(100%+8px)] w-60 rounded-[16px] p-1.5 z-50', contextMenuOpen ? 'aic-popover-visible' : 'aic-popover-hidden']"
+        :class="['aic-glass-popover absolute left-0 sm:left-4 bottom-[calc(100%+8px)] w-60 max-w-[calc(100vw-24px)] rounded-[16px] p-1.5 z-50', contextMenuOpen ? 'aic-popover-visible' : 'aic-popover-hidden']"
       >
         <div class="px-2.5 py-1 text-xs font-mono uppercase tracking-wider text-[var(--arc-text-secondary)]">Контекст директивы</div>
         <button
@@ -111,7 +111,7 @@
             <!-- Mode Popover Menu -->
             <div
               @click.stop
-              :class="['aic-glass-popover absolute left-0 bottom-[calc(100%+8px)] w-[188px] rounded-[18px] p-1.5 z-50', modeMenuOpen ? 'aic-popover-visible' : 'aic-popover-hidden']"
+              :class="['aic-glass-popover absolute left-0 bottom-[calc(100%+8px)] w-[188px] max-w-[calc(100vw-24px)] rounded-[18px] p-1.5 z-50', modeMenuOpen ? 'aic-popover-visible' : 'aic-popover-hidden']"
               role="menu"
             >
               <div class="flex flex-col gap-0.5">
@@ -214,6 +214,7 @@ import ComposerModelSelector from './ComposerModelSelector.vue';
 import './composer.css';
 import { useComposerModels, ALL_MODES, MODE_META, CONTEXT_OPTIONS, type ComposerMode } from '../composables/useComposerModels';
 import { useComposerAttachments } from '../composables/useComposerAttachments';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
 
 const props = defineProps<{ modelValue: string; files: FileAttachment[] }>();
 const emit = defineEmits<{
@@ -297,19 +298,15 @@ function handleGlobalPointerDown(e: PointerEvent) {
   if (contextMenuOpen.value && contextPopoverRef.value && !contextPopoverRef.value.contains(target)) contextMenuOpen.value = false;
 }
 
-function handleGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeAllMenus();
-}
-
-onMounted(() => {
-  window.addEventListener('pointerdown', handleGlobalPointerDown, true);
-  window.addEventListener('keydown', handleGlobalKeydown);
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.POPOVER,
+  isActive: () => modeMenuOpen.value || modelMenuOpen.value || contextMenuOpen.value,
+  onEscape: closeAllMenus,
+  label: 'ChatComposerPopover'
 });
 
-onUnmounted(() => {
-  window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
-  window.removeEventListener('keydown', handleGlobalKeydown);
-});
+onMounted(() => { window.addEventListener('pointerdown', handleGlobalPointerDown, true); });
+onUnmounted(() => { window.removeEventListener('pointerdown', handleGlobalPointerDown, true); });
 
 const onTextInput = (e: Event) => {
   const val = (e.target as HTMLTextAreaElement).value;

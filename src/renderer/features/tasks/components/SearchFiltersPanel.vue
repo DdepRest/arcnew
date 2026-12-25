@@ -9,7 +9,7 @@
         :key="tab.id"
         type="button"
         @click="$emit('update:activeFilter', tab.id)"
-        class="relative flex items-center gap-1 px-2 py-1 rounded-[var(--radius-control,8px)] text-xs font-mono transition cursor-pointer shrink-0 whitespace-nowrap"
+        class="relative flex items-center gap-1 px-2 py-1 min-h-[40px] sm:min-h-0 rounded-[var(--radius-control,8px)] text-xs font-mono transition cursor-pointer shrink-0 whitespace-nowrap"
         :class="[
           activeFilter === tab.id
             ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] font-semibold'
@@ -57,10 +57,10 @@
       </button>
     </div>
 
-    <!-- Right: Compact Search + Hotkey Badge + Sort + Clear Completed on the SAME row -->
-    <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+    <!-- Right: Compact Search + Hotkey Badge + Sort + Clear Completed -->
+    <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full lg:w-auto lg:ml-auto">
       <!-- Compact Search Input with "/" Hotkey Hint -->
-      <div class="relative flex items-center w-36 xl:w-44">
+      <div class="relative flex items-center flex-1 min-w-[130px] lg:flex-none lg:w-36 xl:w-44">
         <Search class="w-3.5 h-3.5 text-[var(--arc-text-muted)] absolute left-2.5 pointer-events-none" />
         <input
           ref="searchInputRef"
@@ -69,20 +69,20 @@
           @keydown.esc.prevent="clearAndBlurSearch"
           type="text"
           :placeholder="translations?.searchPlaceholder || 'Поиск...'"
-          class="w-full h-8 pl-7 pr-7 rounded-[var(--radius-control,8px)] bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] text-xs font-sans text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] outline-none transition"
+          class="w-full h-10 sm:h-8 pl-7 pr-7 rounded-[var(--radius-control,8px)] bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] text-xs font-sans text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] outline-none transition"
         />
-        <button 
+        <button
           v-if="searchQuery"
           type="button"
           @click="$emit('update:searchQuery', '')"
-          class="absolute right-2 text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer"
+          class="absolute right-2 p-1 text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer"
           aria-label="Очистить поиск"
         >
           <X class="w-3 h-3" />
         </button>
         <kbd
           v-else
-          class="absolute right-2 px-1 py-0.2 text-[10px] font-mono text-[var(--arc-text-machine)] bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[4px] pointer-events-none leading-tight"
+          class="hidden lg:inline-flex absolute right-2 px-1 py-0.2 text-[10px] font-mono text-[var(--arc-text-machine)] bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[4px] pointer-events-none leading-tight"
           title="Нажмите «/» для быстрого поиска"
         >
           /
@@ -90,7 +90,7 @@
       </div>
 
       <!-- Sort Dropdown -->
-      <div class="w-[136px] shrink-0">
+      <div class="w-[132px] sm:w-[136px] shrink-0">
         <ArcSelect
           :model-value="sortBy"
           @update:model-value="$emit('update:sortBy', String($event))"
@@ -104,7 +104,7 @@
         v-if="completedCount > 0"
         type="button"
         @click="$emit('clearCompleted')"
-        class="flex items-center gap-1 h-8 px-2 bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] hover:border-[var(--status-err)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-mono rounded-[var(--radius-control,8px)] transition cursor-pointer shrink-0"
+        class="flex items-center gap-1 h-10 sm:h-8 px-2 bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] hover:border-[var(--status-err)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-mono rounded-[var(--radius-control,8px)] transition cursor-pointer shrink-0"
         :title="`Очистить завершенные задачи (${completedCount})`"
       >
         <Trash class="w-3 h-3" />

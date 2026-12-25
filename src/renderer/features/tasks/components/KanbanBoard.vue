@@ -1,10 +1,10 @@
 <template>
-  <!-- Full-Width 4-Column Kanban Grid -->
-  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 w-full h-full overflow-x-auto pb-2 flex-1 min-h-0 select-none">
-    <div 
-      v-for="col in columns" 
+  <!-- Full-Width 4-Column Kanban Board (scroll-snap on <768px or landscape <=500px, 2x2 on tablet, 4 cols on lg+) -->
+  <div class="kanban-board gap-3 w-full h-full pb-2 flex-1 min-h-0 select-none custom-scrollbar">
+    <div
+      v-for="col in columns"
       :key="col.id"
-      class="flex flex-col min-w-0 h-full bg-[var(--arc-plane)] border border-[var(--arc-divider)] rounded-[12px] overflow-hidden transition-colors"
+      class="kanban-column flex flex-col min-w-0 h-full bg-[var(--arc-plane)] border border-[var(--arc-divider)] rounded-[12px] overflow-hidden transition-colors"
       :class="{ 'border-[var(--accent)] bg-[rgba(var(--accent-rgb),0.05)]': dragOverColumn === col.id }"
       @dragover.prevent="dragOverColumn = col.id"
       @dragleave.prevent="dragOverColumn = null"
@@ -23,7 +23,7 @@
             v-if="col.id !== 'done'"
             type="button"
             @click="openQuickAdd(col.id)"
-            class="w-6 h-6 rounded-[var(--radius-control,8px)] bg-[var(--arc-plane)] hover:bg-[var(--arc-selected)] border border-[var(--arc-hairline)] flex items-center justify-center text-[var(--arc-text-secondary)] hover:text-[var(--accent)] transition cursor-pointer"
+            class="w-9 h-9 sm:w-6 sm:h-6 rounded-[var(--radius-control,8px)] bg-[var(--arc-plane)] hover:bg-[var(--arc-selected)] border border-[var(--arc-hairline)] flex items-center justify-center text-[var(--arc-text-secondary)] hover:text-[var(--accent)] transition cursor-pointer"
             :title="`Добавить задачу в «${col.title}»`"
           >
             <Plus class="w-3.5 h-3.5" />
@@ -87,7 +87,7 @@
 
           <div class="flex flex-col gap-1.5">
             <div class="flex items-start gap-2">
-              <div class="pt-0.5 shrink-0" @click.stop>
+              <div class="pt-0.5 shrink-0 min-w-[28px] min-h-[28px] sm:min-w-0 sm:min-h-0 flex items-start justify-center" @click.stop>
                 <button
                   type="button"
                   role="checkbox"
@@ -315,6 +315,43 @@ const getTasksForColumn = (status: TaskStatus) => {
 </script>
 
 <style scoped>
+.kanban-board {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  overflow-x: auto;
+}
+
+@media (max-width: 767px), (max-height: 500px) {
+  .kanban-board {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kanban-column {
+    flex: 0 0 min(82vw, 320px);
+    scroll-snap-align: start;
+    height: 100%;
+  }
+}
+
+@media (min-width: 768px) and (min-height: 501px) {
+  .kanban-board {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) and (min-height: 501px) {
+  .kanban-board {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .custom-scrollbar::-webkit-scrollbar {
   width: 4px;
   height: 4px;

@@ -67,9 +67,9 @@
             type="button"
             @click.stop="(e) => $emit('context-menu', e, session)"
             aria-label="Меню диалога"
-            class="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded-full hover:bg-[var(--arc-hover)] transition cursor-pointer text-[var(--arc-text-hint)] hover:text-[var(--arc-text-primary)]"
+            class="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 flex items-center justify-center p-1 lg:p-0.5 rounded-full hover:bg-[var(--arc-hover)] transition cursor-pointer text-[var(--arc-text-hint)] hover:text-[var(--arc-text-primary)]"
           >
-            <MoreVertical class="w-3.5 h-3.5" />
+            <MoreVertical class="w-4 h-4 lg:w-3.5 lg:h-3.5" />
           </button>
         </div>
       </div>

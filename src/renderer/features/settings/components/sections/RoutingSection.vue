@@ -83,7 +83,7 @@ const localRuntimeLabel = computed(() => {
 </script>
 
 <template>
-  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans">
+  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-5 md:gap-8 text-[var(--arc-text-primary)] font-sans">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Интеллект"
@@ -135,25 +135,25 @@ const localRuntimeLabel = computed(() => {
             :tech="settingsStore.forcedOfflineMode ? 'Активен принудительный офлайн-режим (облако заблокировано)' : undefined"
             data-search="приоритет локального ии local priority сначала облако сначала локальная"
           >
-            <div class="flex flex-wrap max-w-full gap-1.5 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0" data-setting-id="localai.priority">
+            <div class="grid grid-cols-2 sm:inline-flex w-full sm:w-auto max-w-full gap-1.5 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] sm:shrink-0" data-setting-id="localai.priority">
               <button
                 type="button"
                 :aria-pressed="settingsStore.localLLMPriority === 'fallback'"
-                class="min-h-[44px] sm:min-h-[36px] py-1.5 px-3.5 rounded-[7px] text-xs font-sans font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
+                class="min-h-[44px] sm:min-h-[36px] py-1.5 px-2.5 sm:px-3.5 rounded-[7px] text-xs font-sans font-medium transition cursor-pointer whitespace-normal sm:whitespace-nowrap flex items-center justify-center text-center gap-1.5 sm:gap-2 min-w-0"
                 :class="settingsStore.localLLMPriority === 'fallback' ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border border-[var(--arc-edge-strong)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
                 @click="settingsStore.localLLMPriority = 'fallback'"
               >
-                <span class="w-1.5 h-1.5 rounded-full" :class="settingsStore.localLLMPriority === 'fallback' ? 'bg-[var(--accent)]' : 'bg-[var(--arc-text-disabled)]'"></span>
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="settingsStore.localLLMPriority === 'fallback' ? 'bg-[var(--accent)]' : 'bg-[var(--arc-text-disabled)]'"></span>
                 <span>Сначала облако</span>
               </button>
               <button
                 type="button"
                 :aria-pressed="settingsStore.localLLMPriority === 'primary'"
-                class="min-h-[44px] sm:min-h-[36px] py-1.5 px-3.5 rounded-[7px] text-xs font-sans font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-2"
+                class="min-h-[44px] sm:min-h-[36px] py-1.5 px-2.5 sm:px-3.5 rounded-[7px] text-xs font-sans font-medium transition cursor-pointer whitespace-normal sm:whitespace-nowrap flex items-center justify-center text-center gap-1.5 sm:gap-2 min-w-0"
                 :class="settingsStore.localLLMPriority === 'primary' ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border border-[var(--arc-edge-strong)]' : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
                 @click="settingsStore.localLLMPriority = 'primary'"
               >
-                <span class="w-1.5 h-1.5 rounded-full" :class="settingsStore.localLLMPriority === 'primary' ? 'bg-[var(--status-ok)]' : 'bg-[var(--arc-text-disabled)]'"></span>
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="settingsStore.localLLMPriority === 'primary' ? 'bg-[var(--status-ok)]' : 'bg-[var(--arc-text-disabled)]'"></span>
                 <span>Сначала локальная</span>
               </button>
             </div>

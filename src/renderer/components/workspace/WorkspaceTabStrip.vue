@@ -2,7 +2,7 @@
   <div
     role="tablist"
     :aria-label="ariaLabel"
-    class="flex items-center gap-5 shrink-0 select-none"
+    class="flex items-center gap-3.5 sm:gap-5 pr-2 shrink-0 select-none"
   >
     <button
       v-for="(tab, idx) in tabs"
@@ -15,7 +15,7 @@
       :tabindex="modelValue === tab.id ? 0 : -1"
       @click="emit('update:modelValue', tab.id)"
       @keydown="onKeydown(idx, $event)"
-      class="relative flex items-center gap-1.5 pb-2.5 pt-1 text-xs font-mono font-semibold uppercase tracking-[0.10em] transition-colors cursor-pointer whitespace-nowrap shrink-0 outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded-sm"
+      class="relative flex items-center gap-1.5 pb-2.5 pt-1 min-h-[44px] sm:min-h-0 text-xs font-mono font-semibold uppercase tracking-[0.10em] transition-colors cursor-pointer whitespace-nowrap shrink-0 outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded-sm"
       :class="modelValue === tab.id
         ? 'text-[var(--arc-text-primary)]'
         : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]'"

@@ -1,5 +1,5 @@
 <template>
-  <aside class="w-full h-full flex flex-col bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[var(--radius-card,12px)] overflow-hidden select-none shadow-lg font-sans">
+  <aside class="w-full h-full flex flex-col bg-[var(--arc-block)] border-l lg:border border-[var(--arc-hairline)] rounded-none lg:rounded-[var(--radius-card,12px)] overflow-hidden select-none shadow-lg font-sans">
     
     <!-- Inspector Header / Mode Indicator -->
     <div class="flex items-center justify-between px-3.5 py-2 border-b border-[var(--arc-divider)] bg-[var(--arc-plane)] shrink-0">
@@ -10,20 +10,22 @@
         </span>
       </div>
       <div class="flex items-center gap-1.5">
-        <button 
+        <button
           v-if="selectedTask"
           type="button"
           @click="closeInspector"
-          class="px-2 py-0.5 rounded-[var(--radius-control,8px)] text-[10px] font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition cursor-pointer flex items-center gap-1"
+          class="px-2 py-0.5 min-h-[36px] lg:min-h-0 rounded-[var(--radius-control,8px)] text-[10px] font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition cursor-pointer flex items-center gap-1"
           title="Вернуться к сводке"
         >
           <span>Сводка</span>
         </button>
-        <button 
+        <button
           type="button"
+          data-testid="tasks-close-rail"
           @click="handleHeaderClose"
-          class="p-1 rounded-[var(--radius-control,8px)] text-[var(--arc-text-hint)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+          class="p-1 min-w-[40px] min-h-[40px] lg:min-w-0 lg:min-h-0 flex items-center justify-center rounded-[var(--radius-control,8px)] text-[var(--arc-text-hint)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
           :title="selectedTask ? 'Закрыть инспектор' : 'Скрыть боковую панель'"
+          :aria-label="selectedTask ? 'Закрыть инспектор' : 'Скрыть боковую панель'"
         >
           <X class="w-3.5 h-3.5" />
         </button>
@@ -64,22 +66,22 @@
           ></textarea>
 
           <!-- Quick Action Buttons Row -->
-          <div class="flex items-center gap-1.5">
-            <button 
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
               type="button"
               @click="tasksStore.toggleTask(selectedTask.id)"
-              class="flex-1 py-1.5 px-2 rounded-[var(--radius-control,8px)] text-[11px] font-mono font-medium border border-[var(--arc-hairline)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer flex items-center justify-center gap-1"
+              class="flex-1 min-w-[110px] py-1.5 px-2 min-h-[40px] lg:min-h-0 rounded-[var(--radius-control,8px)] text-[11px] font-mono font-medium border border-[var(--arc-hairline)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer flex items-center justify-center gap-1"
               :class="selectedTask.completed ? 'text-[var(--status-ok)]' : ''"
             >
               <CheckCircle2 class="w-3.5 h-3.5 shrink-0" />
               <span>{{ selectedTask.completed ? 'Вернуть' : 'Завершить' }}</span>
             </button>
 
-            <button 
+            <button
               v-if="!selectedTask.completed"
               type="button"
-              @click="handleFocusAction" 
-              class="py-1.5 px-2 rounded-[var(--radius-control,8px)] text-[11px] font-mono font-medium border transition cursor-pointer flex items-center gap-1"
+              @click="handleFocusAction"
+              class="py-1.5 px-2 min-h-[40px] lg:min-h-0 rounded-[var(--radius-control,8px)] text-[11px] font-mono font-medium border transition cursor-pointer flex items-center gap-1"
               :class="isSelectedTaskRunningNow || isSelectedTaskStarted
                 ? 'bg-[var(--arc-selected)] border-[var(--status-warn)] text-[var(--status-warn)] font-semibold'
                 : 'bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)]'"
@@ -90,12 +92,12 @@
               <span>{{ isSelectedTaskRunningNow ? 'Пауза' : isSelectedTaskStarted ? 'Продолжить' : 'Фокус' }}</span>
             </button>
 
-            <button 
+            <button
               v-if="!selectedTask.completed"
               type="button"
               :disabled="isDecomposingSelected || selectedDecompSource === 'llm'"
-              @click="tasksStore.decomposeTaskWithAI(selectedTask.id)" 
-              class="py-1.5 px-2 rounded-[var(--radius-control,8px)] text-[11px] font-mono font-medium border transition flex items-center gap-1"
+              @click="tasksStore.decomposeTaskWithAI(selectedTask.id)"
+              class="py-1.5 px-2 min-h-[40px] lg:min-h-0 rounded-[var(--radius-control,8px)] text-[11px] font-mono font-medium border transition flex items-center gap-1"
               :class="[
                 isDecomposingSelected || selectedDecompSource === 'llm'
                   ? 'bg-[var(--arc-block)] border-[var(--arc-hairline)] text-[var(--arc-text-muted)] opacity-55 cursor-not-allowed'
@@ -109,11 +111,12 @@
               <span>{{ aiDecompButtonLabel }}</span>
             </button>
 
-            <button 
+            <button
               type="button"
-              @click="handleDeleteSelectedTask" 
-              class="p-1.5 rounded-[var(--radius-control,8px)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--status-err)] transition cursor-pointer flex items-center justify-center shrink-0"
+              @click="handleDeleteSelectedTask"
+              class="p-1.5 min-w-[40px] min-h-[40px] lg:min-w-0 lg:min-h-0 rounded-[var(--radius-control,8px)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--status-err)] transition cursor-pointer flex items-center justify-center shrink-0"
               title="Удалить задачу"
+              aria-label="Удалить задачу"
             >
               <Trash2 class="w-3.5 h-3.5" />
             </button>

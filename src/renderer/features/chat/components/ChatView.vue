@@ -1,6 +1,6 @@
 <template>
   <div 
-    class="flex h-full w-full max-w-full mx-auto z-10 overflow-hidden relative select-none bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[16px]"
+    class="flex h-full w-full max-w-full mx-auto z-10 overflow-hidden relative select-none bg-[var(--arc-plane)] border-0 lg:border border-[var(--arc-hairline)] rounded-none lg:rounded-[16px]"
     @dragover.prevent="onDragOver"
     @dragleave.prevent="onDragLeave"
     @drop.prevent="onDrop"
@@ -17,11 +17,31 @@
       <div class="text-xs text-[var(--arc-text-hint)] font-sans">Поддерживаются исходный код, текст, изображения и технические документы</div>
     </div>
 
-    <!-- Sidebar with Date-Grouped Dialogs -->
-    <SessionSidebar />
+    <!-- Mobile Backdrop for Sessions Drawer (matte, no backdrop-filter) -->
+    <div
+      v-if="isSessionsDrawerOpen"
+      data-testid="chat-drawer-backdrop"
+      class="lg:hidden absolute inset-0 z-40 bg-black/60"
+      aria-hidden="true"
+      @click="isSessionsDrawerOpen = false"
+    />
+
+    <!-- Sidebar with Date-Grouped Dialogs (Drawer on < lg, permanent rail on lg+) -->
+    <SessionSidebar
+      :mobile-open="isSessionsDrawerOpen"
+      @close-drawer="isSessionsDrawerOpen = false"
+      @session-selected="isSessionsDrawerOpen = false"
+    />
     
     <!-- Main Chat Area -->
     <div class="flex-1 flex flex-col p-2 md:p-4 relative min-w-0 bg-[var(--arc-plane)]">
+      <ChatMobileHeader
+        :is-drawer-open="isSessionsDrawerOpen"
+        :active-session-name="activeSessionName"
+        @open-drawer="isSessionsDrawerOpen = true"
+        @exit-core="uiStore.setActiveTab('core')"
+      />
+
       <!-- Real-time Agent Status Bar (Planning -> Executing -> Validating -> Ready) -->
       <ChatStatusBar 
         :status="agentStatus"
@@ -108,11 +128,12 @@
 
 <script setup lang="ts">
 import SessionSidebar from './SessionSidebar.vue';
+import ChatMobileHeader from './ChatMobileHeader.vue';
 import ChatInputZone from './ChatInputZone.vue';
 import MessageBubble from './MessageBubble.vue';
 import ChatStatusBar from './ChatStatusBar.vue';
 import { useSessionsStore } from '../stores/sessions.store';
-import { ref, onUpdated, nextTick, computed, onMounted } from 'vue';
+import { ref, onUpdated, nextTick, computed, onMounted, onUnmounted } from 'vue';
 import { useChat } from '../composables/useChat';
 import { useChatSession } from '../composables/useChatSession';
 import { useSettingsStore } from '../../settings/stores/settings.store';
@@ -120,9 +141,15 @@ import { useUIStore } from '../../../stores/ui.store';
 import { useChatStore } from '../stores/chat.store';
 import { useAiConfigStore } from '../../../stores/aiConfig';
 import { useComposerModels } from '../composables/useComposerModels';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
 import { logger } from '../../../utils/logger';
+import { readSelectedFilesAsAttachments } from '../utils/chat-attachments';
+import { CHAT_PROMPT_CHIPS } from '../utils/chat-prompts';
 import type { FileAttachment } from '../../../../shared/types/models/chat';
-import { UploadCloud, Sparkles, Search, Zap, Cpu, FileText, Activity } from 'lucide-vue-next';
+import { UploadCloud, Sparkles, Search } from 'lucide-vue-next';
+
+const MOBILE_DRAWER_ESCAPE_PRIORITY = ESCAPE_PRIORITY.POPOVER - 1;
+const DESKTOP_CHAT_MEDIA = '(min-width: 1024px)';
 
 useChatSession();
 const { messages, sendMessage, agentStatus, agentActionText } = useChat();
@@ -137,6 +164,24 @@ const input = ref('');
 const messageContainer = ref<HTMLElement | null>(null);
 const attachedFiles = ref<FileAttachment[]>([]);
 const isDraggingOver = ref(false);
+const isSessionsDrawerOpen = ref(false);
+let desktopMediaList: MediaQueryList | null = null;
+
+const activeSessionName = computed(() => {
+  const active = sessionsStore.sessions.find((s) => s.id === sessionsStore.activeSessionId);
+  return active?.name || 'Новый диалог';
+});
+
+useEscapeLayer({
+  priority: MOBILE_DRAWER_ESCAPE_PRIORITY,
+  isActive: () => isSessionsDrawerOpen.value,
+  onEscape: () => { isSessionsDrawerOpen.value = false; },
+  label: 'ChatSessionsDrawer'
+});
+
+const handleDesktopMediaChange = (e: MediaQueryListEvent) => {
+  if (e.matches) isSessionsDrawerOpen.value = false;
+};
 
 const streamingVirtualMessage = computed(() => {
   return {
@@ -150,32 +195,7 @@ const streamingVirtualMessage = computed(() => {
   };
 });
 
-const promptChips = [
-  {
-    icon: Activity,
-    title: 'Экспресс-аудит системы',
-    subtitle: 'Анализ текущей производительности и FPS',
-    prompt: 'Проведи экспресс-аудит текущей производительности и дай рекомендации по оптимизации.'
-  },
-  {
-    icon: Cpu,
-    title: 'Анализ архитектуры',
-    subtitle: 'Структура компонентов и модулей A.R.C.',
-    prompt: 'Проанализируй архитектуру компонентов и структуру модулей A.R.C. в текущей кодовой базе.'
-  },
-  {
-    icon: Zap,
-    title: 'Оптимизация реактора',
-    subtitle: 'Улучшение энергоэффективности и шейдеров',
-    prompt: 'Предложи варианты оптимизации параметров реактора, WebGL эффектов и расхода ресурсов.'
-  },
-  {
-    icon: FileText,
-    title: 'Создание директивы',
-    subtitle: 'Формирование плана и этапов работы',
-    prompt: 'Сформируй техническую директиву с четкими этапами выполнения для следующей задачи.'
-  }
-];
+const promptChips = CHAT_PROMPT_CHIPS;
 
 const usePromptChip = (chipPrompt: string) => {
   input.value = chipPrompt;
@@ -183,9 +203,11 @@ const usePromptChip = (chipPrompt: string) => {
 };
 
 onMounted(async () => {
-  if (aiConfigStore.providers.length === 0) {
-    aiConfigStore.loadProviders();
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    desktopMediaList = window.matchMedia(DESKTOP_CHAT_MEDIA);
+    desktopMediaList.addEventListener('change', handleDesktopMediaChange);
   }
+  if (aiConfigStore.providers.length === 0) aiConfigStore.loadProviders();
   if (sessionsStore.sessions.length === 0) {
     await sessionsStore.loadSessions();
     if (sessionsStore.sessions.length === 0 && sessionsStore.dateFilter === 'all' && !sessionsStore.searchQuery.trim()) {
@@ -193,6 +215,11 @@ onMounted(async () => {
     }
   }
   nextTick(scrollToBottom);
+});
+
+onUnmounted(() => {
+  desktopMediaList?.removeEventListener('change', handleDesktopMediaChange);
+  desktopMediaList = null;
 });
 
 const activeProviderInfo = computed(() => {
@@ -211,51 +238,9 @@ const activeProviderInfo = computed(() => {
   return null;
 });
 
-const readFileAsText = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsText(file);
-  });
-};
-
-const readFileAsDataURL = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-};
-
 const processSelectedFiles = async (fileList: FileList | File[]) => {
-  for (let i = 0; i < fileList.length; i++) {
-    const file = fileList[i];
-    if (!file) continue;
-
-    const attachment: FileAttachment = {
-      name: file.name,
-      size: file.size,
-      type: file.type
-    };
-
-    if (file.type.startsWith('image/')) {
-      const dataUrl = await readFileAsDataURL(file);
-      attachment.dataUrl = dataUrl;
-    } else {
-      if (file.size <= 2 * 1024 * 1024) {
-        try {
-          const textContent = await readFileAsText(file);
-          attachment.content = textContent;
-        } catch (e) {
-          console.warn('[A.R.C] Handled silent error:', e);
-        }
-      }
-    }
-
-    attachedFiles.value.push(attachment);
-  }
+  const parsed = await readSelectedFilesAsAttachments(fileList);
+  attachedFiles.value.push(...parsed);
 };
 
 const onDragOver = (e: DragEvent) => {

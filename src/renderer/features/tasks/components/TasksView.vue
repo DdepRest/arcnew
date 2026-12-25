@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-col h-full w-full max-w-full p-2 md:p-4 z-10 overflow-hidden gap-4 relative bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[16px]">
+  <div class="flex flex-col h-full w-full max-w-full p-2 md:p-4 z-10 overflow-hidden gap-2.5 lg:gap-4 relative bg-[var(--arc-plane)] border-0 lg:border border-[var(--arc-hairline)] rounded-none lg:rounded-[16px]">
     
     <!-- Floating Rest Timer Banner -->
     <RestTimerBanner />
@@ -55,7 +55,7 @@
     </ArcModal>
 
     <!-- Main Container Layout: Active Workspace + Context Rail -->
-    <div class="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 items-stretch overflow-hidden">
+    <div class="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 items-stretch overflow-hidden relative">
       
       <!-- Primary Workspace -->
       <div class="flex-1 min-w-0 min-h-0 flex flex-col gap-3 overflow-hidden">
@@ -114,13 +114,23 @@
 
       </div>
 
-      <!-- Right Column: Context Rail (Task Inspector when selected / Operational Summary otherwise) -->
-      <div 
+      <!-- Mobile Backdrop for Context Rail Drawer (matte, no backdrop-filter) -->
+      <div
+        v-if="!isDesktopTasks && shouldShowRail"
+        data-testid="tasks-rail-backdrop"
+        class="lg:hidden absolute inset-0 z-40 bg-black/60"
+        aria-hidden="true"
+        @click="closeMobileRail"
+      />
+
+      <!-- Right Column: Context Rail (Slide-over drawer on < lg, permanent column on lg+) -->
+      <div
         v-if="shouldShowRail"
-        class="w-full lg:w-[310px] xl:w-[330px] shrink-0 min-h-0 h-full transition-all duration-200"
+        data-testid="tasks-context-rail-wrapper"
+        class="w-[min(92vw,340px)] max-w-full absolute inset-y-0 right-0 z-50 lg:static lg:z-auto lg:w-[310px] xl:w-[330px] shrink-0 min-h-0 h-full transition-transform duration-200 ease-out"
       >
-        <TaskContextRail 
-          @closeRail="isRailOpen = false"
+        <TaskContextRail
+          @closeRail="handleRailClose"
           @openCategoryModal="openCategoryModal"
         />
       </div>
@@ -131,8 +141,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { storeToRefs } from 'pinia';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
 import { useTasksStore } from '../stores/tasks.store';
 import TaskHeaderBar from './TaskHeaderBar.vue';
 import TaskConsole from './TaskConsole.vue';
@@ -183,9 +194,44 @@ const {
   deleteCategory,
 } = tasksStore;
 
+const MOBILE_DRAWER_ESCAPE_PRIORITY = ESCAPE_PRIORITY.POPOVER - 1;
+const DESKTOP_TASKS_MEDIA = '(min-width: 1024px)';
+
 const isRailOpen = ref(true);
+const isMobileRailOpen = ref(false);
+const isDesktopTasks = ref(true);
+let desktopMediaList: MediaQueryList | null = null;
+
+const handleDesktopMediaChange = (e: MediaQueryListEvent) => {
+  isDesktopTasks.value = e.matches;
+  if (e.matches) {
+    isMobileRailOpen.value = false;
+  }
+};
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    desktopMediaList = window.matchMedia(DESKTOP_TASKS_MEDIA);
+    isDesktopTasks.value = desktopMediaList.matches;
+    desktopMediaList.addEventListener('change', handleDesktopMediaChange);
+  }
+});
+
+onUnmounted(() => {
+  desktopMediaList?.removeEventListener('change', handleDesktopMediaChange);
+  desktopMediaList = null;
+});
+
+watch(expandedTaskId, (newId) => {
+  if (!isDesktopTasks.value && newId) {
+    isMobileRailOpen.value = true;
+  }
+});
 
 const shouldShowRail = computed(() => {
+  if (!isDesktopTasks.value) {
+    return isMobileRailOpen.value;
+  }
   if (expandedTaskId.value) return true;
   if (viewMode.value === 'kanban' || viewMode.value === 'sprint') {
     return false;
@@ -193,7 +239,38 @@ const shouldShowRail = computed(() => {
   return isRailOpen.value;
 });
 
+const closeMobileRail = () => {
+  isMobileRailOpen.value = false;
+  if (tasksStore.expandedTaskId) {
+    tasksStore.expandedTaskId = null;
+  }
+};
+
+const handleRailClose = () => {
+  if (!isDesktopTasks.value) {
+    closeMobileRail();
+  } else {
+    isRailOpen.value = false;
+  }
+};
+
+useEscapeLayer({
+  priority: MOBILE_DRAWER_ESCAPE_PRIORITY,
+  isActive: () => !isDesktopTasks.value && isMobileRailOpen.value,
+  onEscape: closeMobileRail,
+  label: 'TasksContextRailDrawer'
+});
+
 const toggleContextRail = () => {
+  if (!isDesktopTasks.value) {
+    if (isMobileRailOpen.value) {
+      closeMobileRail();
+    } else {
+      isMobileRailOpen.value = true;
+    }
+    return;
+  }
+
   if (expandedTaskId.value) {
     tasksStore.expandedTaskId = null;
   } else if (viewMode.value === 'sprint') {

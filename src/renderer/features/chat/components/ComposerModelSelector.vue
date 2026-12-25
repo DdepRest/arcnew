@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootRef" class="relative inline-flex items-center min-w-0">
+  <div ref="rootRef" class="lg:relative inline-flex items-center min-w-0">
     <!-- Model Trigger Button (when Auto is OFF) -->
     <button
       v-if="!autoMode"
@@ -47,7 +47,7 @@
     <!-- Model Selector Popover Menu -->
     <div
       @click.stop
-      :class="['aic-glass-popover absolute left-0 bottom-[calc(100%+8px)] w-[288px] rounded-[20px] p-2 z-50', modelMenuOpen ? 'aic-popover-visible' : 'aic-popover-hidden']"
+      :class="['aic-glass-popover absolute left-0 right-0 lg:right-auto bottom-[calc(100%+8px)] w-full lg:w-[288px] rounded-[20px] p-2 z-50', modelMenuOpen ? 'aic-popover-visible' : 'aic-popover-hidden']"
     >
       <!-- Collapsible Search Models Input + Live Ping Action at Top -->
       <div @mouseenter="clearHoveredModel" :class="['aic-search-row-wrap', searchRevealed || searchQuery.length > 0 ? 'revealed' : '']">
@@ -135,57 +135,74 @@
           </template>
         </div>
 
-        <div
-          v-for="m in visibleModels"
-          :key="m.id"
-          role="menuitem"
-          tabindex="0"
-          @click.stop="handleSelectModel(m.id)"
-          @keydown.enter.prevent="handleSelectModel(m.id)"
-          @mouseenter="onRowMouseEnter(m.id)"
-          @mouseleave="onRowMouseLeave"
-          :title="`${m.sourceLabel} · ${m.capabilityLabel}`"
-          :class="[
-            'aic-model-row',
-            m.id === hoveredModelId && searchQuery.trim().length === 0 ? 'active-hover' : '',
-            !autoMode && m.id === activeModel.id ? 'selected-row' : ''
-          ]"
-        >
-          <div class="flex items-center gap-2 min-w-0 pr-1 flex-1">
-            <ComposerProviderIcon :provider="m.provider" />
-            <span class="text-sm truncate flex items-baseline gap-1 min-w-0">
-              <span class="font-medium text-[var(--arc-text-primary)] truncate">{{ m.name }}</span>
-              <span class="font-normal text-xs text-[var(--arc-text-secondary)] shrink-0">{{ m.effort }}</span>
-            </span>
-            <button
-              type="button"
-              @click.stop="$emit('toggle-fav', m.id)"
-              :class="['aic-fav-star-btn', m.isFav ? 'starred' : '']"
-              :title="m.isFav ? 'Убрать из избранного' : 'В избранное'"
-            >
-              <svg
-                width="13.5"
-                height="13.5"
-                viewBox="0 0 16 16"
-                :fill="m.isFav ? 'var(--accent)' : 'none'"
-                :stroke="m.isFav ? 'var(--accent)' : 'currentColor'"
-                stroke-width="1.3"
-                stroke-linejoin="round"
+        <div v-for="m in visibleModels" :key="m.id" class="flex flex-col">
+          <div
+            role="menuitem"
+            tabindex="0"
+            @click.stop="handleSelectModel(m.id)"
+            @keydown.enter.prevent="handleSelectModel(m.id)"
+            @mouseenter="onRowMouseEnter(m.id)"
+            @mouseleave="onRowMouseLeave"
+            :title="`${m.sourceLabel} · ${m.capabilityLabel}`"
+            :class="[
+              'aic-model-row min-h-[44px] lg:min-h-0',
+              m.id === hoveredModelId && searchQuery.trim().length === 0 ? 'active-hover' : '',
+              !autoMode && m.id === activeModel.id ? 'selected-row' : ''
+            ]"
+          >
+            <div class="flex items-center gap-2 min-w-0 pr-1 flex-1">
+              <ComposerProviderIcon :provider="m.provider" />
+              <span class="text-sm truncate flex items-baseline gap-1 min-w-0">
+                <span class="font-medium text-[var(--arc-text-primary)] truncate">{{ m.name }}</span>
+                <span class="font-normal text-xs text-[var(--arc-text-secondary)] shrink-0">{{ m.effort }}</span>
+              </span>
+              <button
+                type="button"
+                @click.stop="$emit('toggle-fav', m.id)"
+                :class="['aic-fav-star-btn', m.isFav ? 'starred' : '']"
+                :title="m.isFav ? 'Убрать из избранного' : 'В избранное'"
               >
-                <path d="M8 1.6L9.95 5.55L14.3 6.18L11.15 9.25L11.89 13.58L8 11.53L4.11 13.58L4.85 9.25L1.7 6.18L6.05 5.55L8 1.6Z" />
-              </svg>
-            </button>
-          </div>
+                <svg
+                  width="13.5"
+                  height="13.5"
+                  viewBox="0 0 16 16"
+                  :fill="m.isFav ? 'var(--accent)' : 'none'"
+                  :stroke="m.isFav ? 'var(--accent)' : 'currentColor'"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                >
+                  <path d="M8 1.6L9.95 5.55L14.3 6.18L11.15 9.25L11.89 13.58L8 11.53L4.11 13.58L4.85 9.25L1.7 6.18L6.05 5.55L8 1.6Z" />
+                </svg>
+              </button>
+            </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span v-if="m.latencyMs" class="text-xs font-mono tabular-nums text-[var(--arc-text-machine)]">{{ m.latencyMs }}ms</span>
-            <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(m.pingStatus) }" />
-            <svg v-if="!autoMode && m.id === activeModel.id" width="15" height="15" viewBox="0 0 16 16" fill="none" class="shrink-0 text-[var(--accent)]">
-              <path d="M3.2 8.5L6.5 11.8L13 4.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" class="text-[var(--arc-text-hint)] opacity-70">
-              <path d="M6 4L10 8L6 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span v-if="m.latencyMs" class="text-xs font-mono tabular-nums text-[var(--arc-text-machine)]">{{ m.latencyMs }}ms</span>
+              <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(m.pingStatus) }" />
+              <svg v-if="!autoMode && m.id === activeModel.id" width="15" height="15" viewBox="0 0 16 16" fill="none" class="shrink-0 text-[var(--accent)]">
+                <path d="M3.2 8.5L6.5 11.8L13 4.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" class="hidden lg:block text-[var(--arc-text-hint)] opacity-70">
+                <path d="M6 4L10 8L6 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+          </div>
+          <div
+            v-if="!autoMode && m.id === activeModel.id && (m.efforts?.length || 0) > 1"
+            class="flex lg:hidden flex-wrap items-center gap-1.5 px-2 pb-2 pt-1"
+          >
+            <button
+              v-for="level in m.efforts"
+              :key="level"
+              type="button"
+              @click.stop="emit('select-effort', { modelId: m.id, effort: level }); emit('update:modelMenuOpen', false);"
+              class="min-h-[34px] px-2.5 rounded-[8px] text-xs font-mono border transition cursor-pointer"
+              :class="m.effort === level
+                ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] border-[var(--accent)] font-semibold'
+                : 'bg-[var(--arc-plane)] text-[var(--arc-text-secondary)] border-[var(--arc-hairline)]'"
+            >
+              {{ level }}
+            </button>
           </div>
         </div>
       </div>
@@ -197,7 +214,7 @@
       @mouseenter="onEffortMenuEnter"
       @mouseleave="onEffortMenuLeave"
       :style="{ bottom: `${effortBottomOffsetPx + 44}px` }"
-      :class="['aic-glass-popover aic-effort-submenu-bridge absolute left-[296px] w-[184px] rounded-[18px] p-2 z-50', isEffortMenuVisible ? 'aic-popover-visible' : 'aic-popover-hidden']"
+      :class="['hidden lg:block aic-glass-popover aic-effort-submenu-bridge absolute left-[296px] w-[184px] rounded-[18px] p-2 z-50', isEffortMenuVisible ? 'aic-popover-visible' : 'aic-popover-hidden']"
     >
       <div class="px-2.5 pt-1 pb-0.5 text-xs font-mono uppercase tracking-wider text-[var(--arc-text-secondary)]">Мышление</div>
       <div class="px-2.5 pb-1.5 text-xs text-[var(--arc-text-hint)] border-b border-[var(--arc-divider)] mb-1">
@@ -303,23 +320,15 @@ watch(() => props.modelMenuOpen, (open) => {
 });
 
 function clearHideEffortTimeout() {
-  if (hideEffortTimer !== null) {
-    clearTimeout(hideEffortTimer);
-    hideEffortTimer = null;
-  }
+  if (hideEffortTimer !== null) { clearTimeout(hideEffortTimer); hideEffortTimer = null; }
 }
-
 function scheduleHideEffortSubmenu() {
   clearHideEffortTimeout();
   hideEffortTimer = setTimeout(() => {
     if (!isHoveringEffortMenu.value && !isHoveringModelRow.value) hoveredModelId.value = null;
   }, 180);
 }
-
-function clearHoveredModel() {
-  isHoveringModelRow.value = false;
-  hoveredModelId.value = null;
-}
+function clearHoveredModel() { isHoveringModelRow.value = false; hoveredModelId.value = null; }
 
 function handleOpenModelMenu() {
   emit('open-menu');
@@ -338,10 +347,7 @@ function handleToggleAutoInMenu() {
   const nextAuto = !props.autoMode;
   emit('update:autoMode', nextAuto);
   if (nextAuto) {
-    setTimeout(() => {
-      emit('update:modelMenuOpen', false);
-      hoveredModelId.value = null;
-    }, 150);
+    setTimeout(() => { emit('update:modelMenuOpen', false); hoveredModelId.value = null; }, 150);
   }
 }
 
@@ -363,21 +369,9 @@ function onRowMouseEnter(id: string) {
   isHoveringModelRow.value = true;
   hoveredModelId.value = id;
 }
-
-function onRowMouseLeave() {
-  isHoveringModelRow.value = false;
-  scheduleHideEffortSubmenu();
-}
-
-function onEffortMenuEnter() {
-  clearHideEffortTimeout();
-  isHoveringEffortMenu.value = true;
-}
-
-function onEffortMenuLeave() {
-  isHoveringEffortMenu.value = false;
-  scheduleHideEffortSubmenu();
-}
+function onRowMouseLeave() { isHoveringModelRow.value = false; scheduleHideEffortSubmenu(); }
+function onEffortMenuEnter() { clearHideEffortTimeout(); isHoveringEffortMenu.value = true; }
+function onEffortMenuLeave() { isHoveringEffortMenu.value = false; scheduleHideEffortSubmenu(); }
 
 defineExpose({ rootRef });
 </script>

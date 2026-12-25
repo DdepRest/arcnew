@@ -8,14 +8,14 @@
       exit-test-id="modules-exit-to-core"
     >
       <template #actions>
-        <div class="relative w-48 sm:w-56">
+        <div class="relative flex-1 min-w-0 sm:flex-none sm:w-56">
           <Search class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--arc-text-muted)]" />
           <input
             v-model="searchFilter"
             type="text"
             placeholder="Поиск модуля..."
             data-testid="modules-search-input"
-            class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] rounded-[10px] pl-9 pr-3 py-1.5 text-xs text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] font-mono outline-none transition-colors"
+            class="w-full min-h-[44px] sm:min-h-0 bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--accent)] rounded-[10px] pl-9 pr-3 py-1.5 text-xs text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] font-mono outline-none transition-colors"
             :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.70)' }"
           />
         </div>
@@ -25,7 +25,7 @@
           @click="handleRefresh"
           :disabled="systemStore.modulesRefreshing"
           data-testid="modules-refresh-btn"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer text-xs font-mono font-semibold uppercase tracking-wider shrink-0"
+          class="flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-0 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer text-xs font-mono font-semibold uppercase tracking-wider shrink-0"
           title="Перепроверить состояние подсистем"
         >
           <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="{ 'animate-spin': systemStore.modulesRefreshing }" />
@@ -45,18 +45,18 @@
     </WorkspaceHeader>
 
     <!-- Content Area: Modules Grid -->
-    <div class="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-8 space-y-8">
+    <div class="flex-1 overflow-y-auto custom-scrollbar p-3 sm:p-6 lg:p-8 space-y-5 sm:space-y-8">
       <!-- IPC Error Banner (non-blocking, calm hairline) -->
       <div
         v-if="systemStore.modulesError"
         data-testid="modules-ipc-error"
-        class="px-4 py-3 rounded-[12px] border border-[var(--status-warn)] bg-[var(--arc-block)] text-xs font-mono text-[var(--status-warn)] flex items-center justify-between gap-3"
+        class="px-4 py-3 rounded-[12px] border border-[var(--status-warn)] bg-[var(--arc-block)] text-xs font-mono text-[var(--status-warn)] flex flex-wrap items-center justify-between gap-3"
       >
-        <span>Не удалось обновить статус подсистем: {{ systemStore.modulesError }}</span>
+        <span class="min-w-0 break-words">Не удалось обновить статус подсистем: {{ systemStore.modulesError }}</span>
         <button
           type="button"
           @click="handleRefresh"
-          class="px-2.5 py-1 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] cursor-pointer shrink-0"
+          class="px-3 py-1.5 min-h-[44px] sm:min-h-0 rounded-[8px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] cursor-pointer shrink-0"
         >
           Повторить
         </button>
@@ -135,7 +135,7 @@
                 v-if="cap.entrypoint"
                 type="button"
                 @click="openModuleEntrypoint(cap.entrypoint.tab)"
-                class="flex items-center gap-1.5 text-xs font-sans font-medium text-[var(--arc-text-primary)] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] px-3 py-1 rounded-[8px] transition cursor-pointer shrink-0"
+                class="flex items-center gap-1.5 text-xs font-sans font-medium text-[var(--arc-text-primary)] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] px-3 py-1.5 sm:py-1 min-h-[44px] sm:min-h-0 rounded-[8px] transition cursor-pointer shrink-0"
                 :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
               >
                 <span>{{ cap.entrypoint.label || 'Открыть модуль' }}</span>
@@ -203,12 +203,12 @@
               </div>
             </div>
 
-            <div class="mt-4 pt-3 border-t border-[var(--arc-hairline)] flex items-center justify-between gap-2 relative z-10">
-              <span class="text-xs font-mono text-[var(--arc-text-muted)] truncate max-w-[160px]">
+            <div class="mt-4 pt-3 border-t border-[var(--arc-hairline)] flex flex-wrap items-center justify-between gap-2 relative z-10">
+              <span class="text-xs font-mono text-[var(--arc-text-muted)] truncate min-w-0 flex-1">
                 {{ cap.subsystem }}
               </span>
               <span
-                class="flex items-center gap-1.5 text-xs font-mono text-[var(--arc-text-muted)] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] px-3 py-1 rounded-[8px] cursor-not-allowed select-none shrink-0"
+                class="flex items-center gap-1.5 text-xs font-mono text-[var(--arc-text-muted)] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] px-3 py-1.5 sm:py-1 min-h-[44px] sm:min-h-0 rounded-[8px] cursor-not-allowed select-none shrink-0"
                 aria-disabled="true"
               >
                 Запланировано в v1.1

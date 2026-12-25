@@ -69,7 +69,7 @@
               :class="statusTextClasses"
             >
               <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="statusDotClasses"></span>
-              <span class="truncate">{{ statusLabel }}</span>
+              <span class="leading-snug break-words">{{ statusLabel }}</span>
             </span>
 
             <!-- Standard Section Meta Text (unboxed) -->

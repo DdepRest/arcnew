@@ -20,21 +20,36 @@
           {{ label }}
         </span>
 
-        <!-- Term Help Tooltip -->
+        <!-- Term Help Tooltip (Desktop floating popover / Mobile inline disclosure) -->
         <div v-if="termTip" class="relative group/tip inline-flex">
-          <span 
-            class="w-4 h-4 rounded-full border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-[var(--arc-text-muted,#8F8F8F)] hover:text-[var(--arc-text-primary,#E8E8E8)] hover:border-[var(--arc-edge-strong)] text-xs font-mono flex items-center justify-center cursor-help transition-colors"
-            tabindex="0"
+          <button
+            type="button"
+            class="w-5 h-5 md:w-4 md:h-4 rounded-full border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-[var(--arc-text-muted,#8F8F8F)] hover:text-[var(--arc-text-primary,#E8E8E8)] hover:border-[var(--arc-edge-strong)] text-xs font-mono flex items-center justify-center cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            :aria-expanded="isTipOpen"
+            :aria-controls="tipId"
+            :aria-label="termTitle ? `Справка: ${termTitle}` : `Справка: ${label}`"
+            @click="isTipOpen = !isTipOpen"
           >
             ?
-          </span>
-          <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tip:block group-focus-within/tip:block z-50 w-64 p-3 rounded-[14px] bg-[var(--arc-popover,#161616)] border border-[var(--arc-edge-strong)] text-xs text-[var(--arc-text-secondary,#B4B4B4)] shadow-2xl leading-relaxed pointer-events-none text-left">
+          </button>
+          <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden md:group-hover/tip:block md:group-focus-within/tip:block z-50 w-64 p-3 rounded-[14px] bg-[var(--arc-popover,#161616)] border border-[var(--arc-edge-strong)] text-xs text-[var(--arc-text-secondary,#B4B4B4)] shadow-2xl leading-relaxed pointer-events-none text-left">
             <span v-if="termTitle" class="block font-semibold text-[var(--arc-text-primary,#E8E8E8)] mb-1">{{ termTitle }}</span>
             <span>{{ termTip }}</span>
           </div>
         </div>
 
         <slot name="badge" />
+      </div>
+
+      <!-- Mobile Inline Help Panel (inside row flow, never clips off viewport edge) -->
+      <div
+        v-if="termTip && isTipOpen"
+        :id="tipId"
+        role="note"
+        class="md:hidden mt-2 w-full p-3 rounded-[10px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-xs text-[var(--arc-text-secondary,#B4B4B4)] leading-relaxed break-words"
+      >
+        <span v-if="termTitle" class="block font-semibold text-[var(--arc-text-primary,#E8E8E8)] mb-1">{{ termTitle }}</span>
+        <span>{{ termTip }}</span>
       </div>
 
       <!-- Hint description (human, concise <= 68 chars per line) -->
@@ -64,6 +79,7 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue';
 import { useSettingsStore } from '../../stores/settings.store';
 import { useSettingsVisibility, type CompactVisibility } from '../../composables/useSettingsVisibility';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../../composables/useEscapeLayer';
 
 const props = withDefaults(defineProps<{
   id?: string;
@@ -82,6 +98,7 @@ const props = withDefaults(defineProps<{
 });
 
 const rowRef = ref<HTMLElement | null>(null);
+const isTipOpen = ref(false);
 const settingsStore = useSettingsStore();
 const { frequencyById, compactVisibilityById } = useSettingsVisibility();
 
@@ -90,6 +107,16 @@ const computedId = computed(() => {
 });
 
 const rowId = computed(() => props.id || computedId.value);
+const tipId = computed(() => `tip-${rowId.value}`);
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.POPOVER,
+  isActive: () => isTipOpen.value,
+  onEscape: () => {
+    isTipOpen.value = false;
+  },
+  label: 'SettingsRowTip'
+});
 const effectiveFrequency = computed(() => props.frequency ?? frequencyById.get(rowId.value));
 const effectiveCompactVisibility = computed<CompactVisibility>(
   () => props.compactVisibility ?? compactVisibilityById.get(rowId.value) ?? 'by-frequency'

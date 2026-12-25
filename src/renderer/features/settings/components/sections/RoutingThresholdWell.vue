@@ -12,7 +12,7 @@ const thresholdPercent = computed(() =>
 
 <template>
   <div
-    class="px-4 sm:px-5 py-4 flex flex-col gap-4 bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[12px]"
+    class="px-3.5 sm:px-5 py-3.5 sm:py-4 flex flex-col gap-3.5 sm:gap-4 bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[12px]"
     data-search="порог роутера router threshold уверенность лимит символов"
   >
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -68,9 +68,9 @@ const thresholdPercent = computed(() =>
           unit=" симв."
           :show-value="true"
         />
-        <div class="flex justify-between gap-2 text-xs text-[var(--arc-text-hint)] font-sans mt-1.5">
+        <div class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-[var(--arc-text-hint)] font-sans mt-1.5">
           <span><span class="font-mono tabular-nums">10</span> симв. (чаще облако)</span>
-          <span class="text-right"><span class="font-mono tabular-nums">250</span> симв. (чаще локально)</span>
+          <span class="sm:text-right"><span class="font-mono tabular-nums">250</span> симв. (чаще локально)</span>
         </div>
       </div>
     </div>

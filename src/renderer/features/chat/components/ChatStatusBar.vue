@@ -23,7 +23,7 @@
 
         <span 
           v-if="currentActionText && isProcessing" 
-          class="text-xs font-mono text-[var(--arc-text-hint)] truncate max-w-[220px] sm:max-w-[340px] border-l border-[var(--arc-divider)] pl-2 hidden xs:inline-block"
+          class="text-xs font-mono text-[var(--arc-text-hint)] truncate max-w-[200px] sm:max-w-[340px] border-l border-[var(--arc-divider)] pl-2 hidden sm:inline-block"
           :title="currentActionText"
         >
           {{ currentActionText }}
@@ -32,14 +32,14 @@
     </div>
 
     <!-- Right: Secondary Active Model Brain Badge -->
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex items-center gap-2 shrink-0 min-w-0">
       <div 
         v-if="activeModelName" 
-        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-hint)] transition-colors"
+        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-hint)] transition-colors min-w-0"
         :title="modelTooltip"
       >
-        <Cpu class="w-3 h-3 text-[var(--arc-text-machine)]" />
-        <span class="text-[10px] font-mono tracking-wider truncate max-w-[140px]">
+        <Cpu class="w-3 h-3 text-[var(--arc-text-machine)] shrink-0" />
+        <span class="text-[10px] font-mono tracking-wider truncate max-w-[120px] sm:max-w-[180px]">
           {{ activeModelName }}
         </span>
       </div>
