@@ -1,66 +1,46 @@
 <template>
   <div class="w-full h-full flex flex-col font-sans select-none min-h-0 overflow-hidden bg-[var(--arc-plane)] text-[var(--arc-text-primary)] p-4 md:p-6 gap-4">
     <!-- Standardized Workspace Header -->
-    <header 
-      class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--arc-hairline)] shrink-0"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
+    <WorkspaceHeader
+      title="Файловая система"
+      subtitle="Локальный проводник и предпросмотр ресурсов рабочей директории"
+      :icon="Folder"
+      :padded="false"
+      exit-test-id="files-exit-to-core"
     >
-      <div class="flex items-center gap-3.5 min-w-[200px]">
-        <button
-          @click="uiStore.setActiveTab('core')"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer text-xs font-mono font-semibold uppercase tracking-wider shrink-0 group"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.55)' }"
-          title="Вернуться к 3D-Ядру (Esc)"
-          data-testid="files-exit-to-core"
-        >
-          <ArrowLeft class="w-3.5 h-3.5 text-[var(--accent)] group-hover:-translate-x-0.5 transition-transform" />
-          <span>К Ядру</span>
-        </button>
-        <div 
-          class="w-9 h-9 rounded-[12px] flex items-center justify-center p-2 shrink-0 bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-[var(--accent)]"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.65)' }"
-        >
-          <Folder class="w-4 h-4" />
-        </div>
-        <div class="min-w-0">
-          <h1 class="font-sans font-semibold text-[15px] text-[var(--arc-text-primary)] tracking-normal truncate">
-            Файловая система
-          </h1>
-          <p class="font-mono text-xs text-[var(--arc-text-muted)] tracking-normal mt-0.5 truncate">
-            Локальный проводник и предпросмотр ресурсов рабочей директории
-          </p>
-        </div>
-      </div>
+      <template #actions>
+        <div class="flex items-center gap-2 min-w-0 flex-1 sm:min-w-[280px] max-w-xl justify-end">
+          <button
+            type="button"
+            @click="navigateUp"
+            :disabled="loading || currentPath === '/'"
+            class="p-2 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+            :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
+            title="Вверх"
+          >
+            <ArrowLeft class="w-4 h-4" />
+          </button>
 
-      <div class="flex items-center gap-2 flex-1 max-w-xl justify-end">
-        <button 
-          @click="navigateUp" 
-          :disabled="loading || currentPath === '/'"
-          class="p-2 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
-          title="Вверх"
-        >
-          <ArrowLeft class="w-4 h-4" />
-        </button>
+          <div
+            class="flex-1 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3.5 py-2 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap text-[var(--arc-text-primary)]"
+            :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.70)' }"
+          >
+            {{ currentPath }}
+          </div>
 
-        <div 
-          class="flex-1 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3.5 py-2 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap text-[var(--arc-text-primary)]"
-          :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.70)' }"
-        >
-          {{ currentPath }}
+          <button
+            type="button"
+            @click="loadDirectory(currentPath)"
+            :disabled="loading"
+            class="p-2 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 shrink-0"
+            :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
+            title="Обновить"
+          >
+            <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
+          </button>
         </div>
-
-        <button 
-          @click="loadDirectory(currentPath)" 
-          :disabled="loading"
-          class="p-2 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 shrink-0"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
-          title="Обновить"
-        >
-          <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': loading }" />
-        </button>
-      </div>
-    </header>
+      </template>
+    </WorkspaceHeader>
 
     <!-- Main Content Area: File List + Optional Preview Panel -->
     <div class="flex-1 flex min-h-0 overflow-hidden gap-4">
@@ -151,9 +131,7 @@
 import { ref, onMounted } from 'vue';
 import { ArrowLeft, RefreshCw, Folder, File as FileIcon, X, Loader2, AlertCircle } from 'lucide-vue-next';
 import ArcButton from '../../../components/ui/ArcButton.vue';
-import { useUIStore } from '../../../stores/ui.store';
-
-const uiStore = useUIStore();
+import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
 
 interface FileEntry {
   name: string;
