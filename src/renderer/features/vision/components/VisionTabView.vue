@@ -1,46 +1,22 @@
 <template>
   <div class="w-full h-full overflow-y-auto custom-scrollbar pr-1 flex flex-col gap-4 font-sans select-text bg-[var(--arc-plane)] p-4 md:p-6">
     <!-- Standardized Workspace Header -->
-    <header 
-      class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--arc-hairline)] shrink-0"
-      :style="{ backgroundImage: 'var(--arc-sheen)' }"
+    <WorkspaceHeader
+      title="Оптический канал (Зрение)"
+      subtitle="Прямой видеопоток камеры и визуальный захват рабочей среды"
+      :icon="Camera"
+      :padded="false"
+      exit-test-id="vision-exit-to-core"
     >
-      <div class="flex items-center gap-3.5 min-w-[200px]">
-        <button
-          @click="uiStore.setActiveTab('core')"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer text-xs font-mono font-semibold uppercase tracking-wider shrink-0 group"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.55)' }"
-          title="Вернуться к 3D-Ядру (Esc)"
-          data-testid="vision-exit-to-core"
-        >
-          <ArrowLeft class="w-3.5 h-3.5 text-[var(--accent)] group-hover:-translate-x-0.5 transition-transform" />
-          <span>К Ядру</span>
-        </button>
-        <div 
-          class="w-9 h-9 rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-[var(--accent)] flex items-center justify-center shrink-0"
-          :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.65)' }"
-        >
-          <Camera class="w-4 h-4" />
-        </div>
-        <div class="min-w-0">
-          <h1 class="font-sans font-semibold text-[15px] text-[var(--arc-text-primary)] tracking-normal truncate">
-            Оптический канал (Зрение)
-          </h1>
-          <p class="font-mono text-xs text-[var(--arc-text-muted)] tracking-normal mt-0.5 truncate">
-            Прямой видеопоток камеры и визуальный захват рабочей среды
-          </p>
-        </div>
-      </div>
-
-      <span 
-        class="inline-flex items-center gap-1.5 text-xs font-mono border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3 py-1 rounded-[10px] uppercase"
-        :class="isCameraActive ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'"
-        :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
-      >
-        <span class="w-1.5 h-1.5 rounded-full" :class="isCameraActive ? 'bg-[var(--status-ok)] animate-pulse' : 'bg-[var(--status-off)]'"></span>
-        {{ isCameraActive ? 'КАМЕРА АКТИВНА' : 'КАМЕРА ОТКЛЮЧЕНА' }}
-      </span>
-    </header>
+      <template #actions>
+        <WorkspaceStatusPill
+          :label="isCameraActive ? 'КАМЕРА АКТИВНА' : 'КАМЕРА ОТКЛЮЧЕНА'"
+          :tone="isCameraActive ? 'ok' : 'off'"
+          :pulse="Boolean(isCameraActive)"
+          test-id="vision-camera-status"
+        />
+      </template>
+    </WorkspaceHeader>
 
     <!-- Camera Viewport Container -->
     <div 
@@ -173,10 +149,9 @@
 
 <script setup lang="ts">
 import { ref, watch, onUnmounted } from 'vue';
-import { Camera, ArrowLeft } from 'lucide-vue-next';
-import { useUIStore } from '../../../stores/ui.store';
-
-const uiStore = useUIStore();
+import { Camera } from 'lucide-vue-next';
+import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
+import WorkspaceStatusPill from '../../../components/workspace/WorkspaceStatusPill.vue';
 
 const props = defineProps<{
   isCameraActive?: boolean;
