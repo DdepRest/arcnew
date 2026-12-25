@@ -1,27 +1,29 @@
 <template>
   <div class="w-full h-full bg-[var(--arc-frame)] text-[var(--arc-text-primary)] flex flex-col overflow-hidden select-none font-sans">
-    <!-- Top HUD Bar -->
-    <div class="h-14 border-b border-[var(--arc-hairline)] bg-[var(--arc-plane)] px-6 flex items-center justify-between shrink-0 z-20">
-      <div class="flex items-center gap-4">
-        <div class="w-2.5 h-2.5 rounded-full bg-[var(--accent)] animate-pulse"></div>
-        <h1 class="font-mono text-sm tracking-[0.2em] text-[var(--arc-text-primary)] font-bold uppercase flex items-center gap-2">
-          <FileAudio class="w-4 h-4 text-[var(--accent)]" />
-          A.R.C. // АНАЛИЗ МЕДИА И ТРАНСКРИБАЦИЯ
-        </h1>
-      </div>
-      <div class="flex items-center gap-4 text-[11px] font-mono text-[var(--arc-text-secondary)]">
-        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--arc-block)] border border-[var(--arc-hairline)]" title="Аппаратный ускоритель инференса">
-          <Cpu class="w-3.5 h-3.5" :class="selectedDevice !== 'cpu' ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-secondary)]'" />
+    <!-- Header -->
+    <WorkspaceHeader
+      title="Анализ медиа и транскрибация"
+      subtitle="Распознавание речи, временная шкала и экспорт"
+      :icon="FileAudio"
+      exit-test-id="transcription-exit-to-core"
+    >
+      <template #actions>
+        <div
+          class="flex items-center gap-1.5 px-3 min-h-[28px] rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] shrink-0"
+          title="Аппаратный ускоритель инференса"
+        >
+          <Cpu class="w-3.5 h-3.5 shrink-0" :class="selectedDevice !== 'cpu' ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-secondary)]'" />
           <span>УСКОРИТЕЛЬ: <strong :class="selectedDevice !== 'cpu' ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-primary)]'">{{ gpuName }}</strong></span>
         </div>
-        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--arc-block)] border border-[var(--arc-hairline)]">
-          <span>СТАТУС ЯДРА:</span>
-          <span :class="isProcessing ? 'text-[var(--status-warn)] animate-pulse' : 'text-[var(--status-ok)]'">
-            {{ isProcessing ? 'ОБРАБОТКА ПОТОКА' : 'ГОТОВ К РАБОТЕ' }}
-          </span>
-        </div>
-      </div>
-    </div>
+
+        <WorkspaceStatusPill
+          :label="isProcessing ? 'ОБРАБОТКА ПОТОКА' : 'ГОТОВ К РАБОТЕ'"
+          :tone="isProcessing ? 'warn' : 'ok'"
+          :pulse="isProcessing"
+          test-id="transcription-core-status"
+        />
+      </template>
+    </WorkspaceHeader>
 
     <!-- Main Workspace -->
     <div class="flex-1 flex overflow-hidden">
@@ -90,6 +92,8 @@
 
 <script setup lang="ts">
 import { FileAudio, Cpu } from 'lucide-vue-next';
+import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
+import WorkspaceStatusPill from '../../../components/workspace/WorkspaceStatusPill.vue';
 import { useTranscription } from '../composables/useTranscription';
 import TranscriptionSourcePanel from './TranscriptionSourcePanel.vue';
 import TranscriptionTimelinePanel from './TranscriptionTimelinePanel.vue';
