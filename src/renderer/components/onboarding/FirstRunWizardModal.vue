@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed } from 'vue';
 import { useSettingsStore } from '../../features/settings/stores/settings.store';
 import { createWizardFlowController } from './composables/useFirstRunWizard';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import AiModeStep from './steps/AiModeStep.vue';
 import VoiceMicStep from './steps/VoiceMicStep.vue';
 import GraphicsStep from './steps/GraphicsStep.vue';
@@ -66,20 +67,13 @@ function onSkipAiStep() {
   }
 }
 
-function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    e.stopPropagation();
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
+  isActive: () => true,
+  onEscape: () => {
     void skipWizard();
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeydown);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleKeydown);
+  },
+  label: 'FirstRunWizardModal'
 });
 </script>
 

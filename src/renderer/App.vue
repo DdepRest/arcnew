@@ -98,6 +98,7 @@ import ApprovalDialog from './components/security/ApprovalDialog.vue';
 import TitleBar from './components/ui/TitleBar.vue';
 import ReactorTerminalOverlay from './components/terminal/ReactorTerminalOverlay.vue';
 import FirstRunWizardModal from './components/onboarding/FirstRunWizardModal.vue';
+import { ESCAPE_PRIORITY, useEscapeLayer } from './composables/useEscapeLayer';
 
 const settingsStore = useSettingsStore();
 const isAppReady = ref(false);
@@ -105,6 +106,15 @@ const wizardOpen = computed(() => isAppReady.value && !settingsStore.firstRunCom
 const loadingMessages = ref<string[]>(['Система активна...']);
 const showOllamaDialog = ref(false);
 const ollamaModelName = ref('');
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
+  isActive: () => showOllamaDialog.value,
+  onEscape: () => {
+    showOllamaDialog.value = false;
+  },
+  label: 'OllamaDialog'
+});
 
 useAppThemeAndEcoWatchers();
 const { mountMediaListeners, unmountMediaListeners } = useAppMusicAndSoundscape();

@@ -2,7 +2,7 @@
   <Transition name="projection">
     <div 
       v-if="isCanvasActive" 
-      class="absolute inset-0 top-[38px] z-30 pointer-events-none flex items-center justify-center p-0"
+      class="absolute top-[38px] right-0 left-0 lg:left-[56px] bottom-[56px] lg:bottom-0 z-30 pointer-events-none flex items-center justify-center p-0"
     >
       <!-- Outer Container: Fullscreen edge-to-edge workspace for all tabs -->
       <div 

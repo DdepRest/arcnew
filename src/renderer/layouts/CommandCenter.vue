@@ -32,11 +32,15 @@
 
     <!-- TabBar Position Top -->
     <div 
-      v-if="settingsStore.tabBarPosition === 'top'"
+      v-if="settingsStore.tabBarPosition === 'top' && !isCanvasActive"
       class="absolute top-0 left-0 right-0 z-40 transition duration-500"
     >
       <TabBar />
     </div>
+
+    <!-- Non-Core Global Navigation (strictly one surface active by breakpoint) -->
+    <GlobalNavRail v-if="isCanvasActive" />
+    <MobileNavBar v-if="isCanvasActive" />
 
     <!-- Atmospheric Backdrop to close projection on click outside (Veil 0.22 + Ring Earth, without blur) -->
     <div 
@@ -171,6 +175,8 @@ import VoiceQuickPanel from '../components/voice/VoiceQuickPanel.vue';
 import ReactorCore from '../components/reactor/ReactorCore.vue';
 import SpaceBackground from '../components/ui/SpaceBackground.vue';
 import TabBar from '../components/ui/TabBar.vue';
+import GlobalNavRail from '../components/navigation/GlobalNavRail.vue';
+import MobileNavBar from '../components/navigation/MobileNavBar.vue';
 import SpotlightSearch from '../components/ui/SpotlightSearch.vue';
 
 import AwakeningOverlay from './components/AwakeningOverlay.vue';

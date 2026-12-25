@@ -136,6 +136,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useSecurityStore } from '../../stores/security.store';
 import ArcCheckbox from '../ui/ArcCheckbox.vue';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import {
   extractApprovalDisplayContext,
   resolveDialogTabFocusTarget,
@@ -199,12 +200,6 @@ watch(
 );
 
 function onDialogKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    reject();
-    return;
-  }
-
   if (e.key === 'Tab' && dialogCardRef.value) {
     const focusableElements = Array.from(
       dialogCardRef.value.querySelectorAll<HTMLElement>(
@@ -219,28 +214,24 @@ function onDialogKeydown(e: KeyboardEvent) {
   }
 }
 
-function handleGlobalKeydown(e: KeyboardEvent) {
-  if (isDialogOpen.value && e.key === 'Escape') {
-    e.preventDefault();
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
+  isActive: () => isDialogOpen.value,
+  onEscape: () => {
     reject();
-  }
-}
+  },
+  label: 'ApprovalDialog'
+});
 
 onMounted(() => {
-  if (typeof window !== 'undefined') {
-    window.addEventListener('keydown', handleGlobalKeydown);
-    if (window.api?.onApprovalRequest) {
-      unsubscribe = window.api.onApprovalRequest((request: any) => {
-        securityStore.setRequest(request);
-      });
-    }
+  if (typeof window !== 'undefined' && window.api?.onApprovalRequest) {
+    unsubscribe = window.api.onApprovalRequest((request: any) => {
+      securityStore.setRequest(request);
+    });
   }
 });
 
 onUnmounted(() => {
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('keydown', handleGlobalKeydown);
-  }
   if (unsubscribe) {
     unsubscribe();
     unsubscribe = null;

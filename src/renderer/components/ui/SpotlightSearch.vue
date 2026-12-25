@@ -28,7 +28,6 @@
             @keydown.down.prevent="moveSelection(1)"
             @keydown.up.prevent="moveSelection(-1)"
             @keydown.enter.prevent="selectActive"
-            @keydown.esc="close"
           />
           <div class="flex items-center gap-1 shrink-0 font-mono text-xs text-[var(--arc-text-muted)] border border-[var(--arc-hairline)] bg-[var(--arc-input)] px-2 py-0.5 rounded-[6px] uppercase">
             ESC
@@ -87,64 +86,41 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
+import { Search } from 'lucide-vue-next';
 import { useUIStore } from '../../stores/ui.store';
-import type { TabName } from '../../../shared/types/ui';
-import { TAB_REGISTRY } from '../../../shared/types/ui';
+import { useSettingsNav } from '../../features/settings/composables/useSettingsNav';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import {
-  Search,
-  Cpu,
-  MessageSquare,
-  Target,
-  CheckSquare,
-  Folder,
-  Sliders,
-  Bot,
-  Brain,
-  Wrench,
-  Layers,
-  Network,
-  BookOpen,
-  Terminal,
-  LineChart,
-  FlaskConical,
-  Settings,
-  Eye,
-  FileAudio
-} from 'lucide-vue-next';
+  getSpotlightNavigationItems,
+  type NavPresentationDef
+} from '../../config/navigation.registry';
+import { getNavigationIcon } from '../../config/navigation.icons';
 
 const uiStore = useUIStore();
+const { navigateToSection } = useSettingsNav();
 const isOpen = ref(false);
 const query = ref('');
 const selectedIndex = ref(0);
 const searchInput = ref<HTMLInputElement | null>(null);
 
-const tabsList = [
-  { name: 'core', label: TAB_REGISTRY['core'] || 'CORE', icon: Cpu },
-  { name: 'chat', label: TAB_REGISTRY['chat'] || 'CHAT', icon: MessageSquare },
-  { name: 'objectives', label: TAB_REGISTRY['objectives'] || 'OBJECTIVES', icon: Target },
-  { name: 'tasks', label: TAB_REGISTRY['tasks'] || 'TASKS', icon: CheckSquare },
-  { name: 'files', label: TAB_REGISTRY['files'] || 'FILES', icon: Folder },
-  { name: 'orchestrator', label: TAB_REGISTRY['orchestrator'] || 'ORCHESTRATOR', icon: Sliders },
-  { name: 'agents', label: TAB_REGISTRY['agents'] || 'AGENTS', icon: Bot },
-  { name: 'memory', label: TAB_REGISTRY['memory'] || 'MEMORY', icon: Brain },
-  { name: 'tools', label: TAB_REGISTRY['tools'] || 'TOOLS', icon: Wrench },
-  { name: 'skills', label: TAB_REGISTRY['skills'] || 'SKILLS', icon: Layers },
-  { name: 'architecture', label: TAB_REGISTRY['architecture'] || 'ARCHITECTURE', icon: Network },
-  { name: 'scenarios', label: TAB_REGISTRY['scenarios'] || 'SCENARIOS', icon: BookOpen },
-  { name: 'commands', label: TAB_REGISTRY['commands'] || 'КОМАНДЫ', icon: Terminal },
-  { name: 'observability', label: TAB_REGISTRY['observability'] || 'OBSERVABILITY', icon: LineChart },
-  { name: 'sandbox', label: TAB_REGISTRY['sandbox'] || 'SANDBOX', icon: FlaskConical },
-  { name: 'settings', label: TAB_REGISTRY['settings'] || 'SETTINGS', icon: Settings },
-  { name: 'vision', label: TAB_REGISTRY['vision'] || 'VISION', icon: Eye },
-  { name: 'transcription', label: TAB_REGISTRY['transcription'] || 'АУДИО', icon: FileAudio }
-] as const;
+const tabsList = computed(() =>
+  getSpotlightNavigationItems().map((item: NavPresentationDef) => ({
+    name: item.id,
+    label: item.labelRu,
+    legacyLabel: item.tabBarLabel,
+    icon: getNavigationIcon(item.iconKey),
+    redirectTarget: item.redirectTarget
+  }))
+);
 
 const filteredTabs = computed(() => {
-  if (!query.value) return tabsList;
+  if (!query.value) return tabsList.value;
   const q = query.value.toLowerCase();
-  return tabsList.filter(tab => 
-    tab.label.toLowerCase().includes(q) || 
-    tab.name.toLowerCase().includes(q)
+  return tabsList.value.filter(
+    (tab) =>
+      tab.label.toLowerCase().includes(q) ||
+      tab.legacyLabel.toLowerCase().includes(q) ||
+      tab.name.toLowerCase().includes(q)
   );
 });
 
@@ -180,10 +156,26 @@ const selectActive = () => {
   }
 };
 
-const selectTab = (tab: TabName) => {
+const selectTab = (tab: NavPresentationDef['id']) => {
+  const entry = tabsList.value.find((item) => item.name === tab);
+  if (entry?.redirectTarget?.kind === 'settings') {
+    void navigateToSection(entry.redirectTarget.tab, entry.redirectTarget.sectionId);
+    uiStore.setActiveTab('settings');
+    close();
+    return;
+  }
   uiStore.setActiveTab(tab);
   close();
 };
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.OVERLAY,
+  isActive: () => isOpen.value,
+  onEscape: () => {
+    close();
+  },
+  label: 'SpotlightSearch'
+});
 
 const handleKeyDown = (e: KeyboardEvent) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'k') {

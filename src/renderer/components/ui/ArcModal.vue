@@ -5,7 +5,6 @@
         v-if="show" 
         class="fixed inset-0 z-[50000] flex items-center justify-center p-4 md:p-6 arc-glass-veil select-none transition duration-300"
         @click.self="handleBackdropClick"
-        @keydown.esc="close"
         tabindex="-1"
       >
         <!-- Modal Box: Tactile Obsidian Instrument Terminal -->
@@ -67,8 +66,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
 import { X } from 'lucide-vue-next';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 
 const props = withDefaults(defineProps<{
   show: boolean;
@@ -95,18 +94,13 @@ const handleBackdropClick = () => {
   }
 };
 
-const handleKeyDown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.show) {
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.OVERLAY,
+  isActive: () => props.show,
+  onEscape: () => {
     close();
-  }
-};
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeyDown);
-});
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeyDown);
+  },
+  label: 'ArcModal'
 });
 </script>
 

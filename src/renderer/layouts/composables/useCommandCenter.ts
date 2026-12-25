@@ -1,7 +1,12 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useUIStore } from '../../stores/ui.store';
 import { useSettingsStore } from '../../features/settings/stores/settings.store';
-import { useKeyboard } from '../../composables/useKeyboard';
+import {
+  ESCAPE_PRIORITY,
+  installEscapeDispatcher,
+  isEditableEscapeTarget,
+  useEscapeLayer
+} from '../../composables/useEscapeLayer';
 import { useElectron } from '../../composables/useElectron';
 import { useCommandCenterMusic } from './useCommandCenterMusic';
 
@@ -224,13 +229,38 @@ export function useCommandCenter() {
     isCameraActive.value = false;
   };
 
-  useKeyboard({
-    'Escape': () => {
-      if (isCanvasActive.value) {
-        closeProjection();
+  // Synchronously install the single window bubble-phase Escape dispatcher during CommandCenter setup
+  // so it precedes async child listeners (e.g. ChatInputZone).
+  const releaseEscapeDispatcher = installEscapeDispatcher();
+
+  useEscapeLayer({
+    priority: ESCAPE_PRIORITY.WORKSPACE_EXIT,
+    isActive: () => isCanvasActive.value,
+    onEscape: (event) => {
+      // Preserve inline editing (e.g. Chat session rename via keyup.esc) and form inputs without modifying chat/**.
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (isEditableEscapeTarget(event.target, activeEl)) {
+        return false;
       }
-    }
+      // Compatibility guard: let ChatInputZone close any open composer popover on the same bubble-phase event.
+      if (
+        uiStore.activeTab === 'chat' &&
+        typeof document !== 'undefined' &&
+        document.querySelector('.aic-glass-popover.aic-popover-visible')
+      ) {
+        return false;
+      }
+      closeProjection();
+      return true;
+    },
+    label: 'CommandCenterWorkspaceExit'
   });
+
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      releaseEscapeDispatcher();
+    });
+  }
 
   onMounted(() => {
     window.addEventListener('resize', updateWindowSize);
@@ -239,6 +269,7 @@ export function useCommandCenter() {
 
   onUnmounted(() => {
     window.removeEventListener('resize', updateWindowSize);
+    releaseEscapeDispatcher();
     stopCamera();
   });
 

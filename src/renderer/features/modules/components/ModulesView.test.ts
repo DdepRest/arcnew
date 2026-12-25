@@ -105,7 +105,8 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
         ArrowRight: StubIcon,
         ArrowLeft: StubIcon,
         Search: StubIcon,
-        RefreshCw: StubIcon
+        RefreshCw: StubIcon,
+        ModulesPinnedSection: defineComponent({ render: () => VueRuntime.h('section', { 'data-testid': 'modules-pinned-section' }) })
       },
       setup() {
         const activeFilter = ref<ModulesViewFilter>('all');
@@ -204,5 +205,63 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
     expect(getCapabilityBadge('implemented', 'degraded').textClass).toContain('--status-warn');
     expect(getCapabilityBadge('implemented', 'error').textClass).toContain('--status-err');
     expect(getCapabilityBadge('implemented', 'ready').textClass).toContain('--status-ok');
+  });
+
+  it('4. ModulesPinnedSection renders pinnedTabs strictly read-only with updates redirect and disabled planned entries', async () => {
+    const fullPath = path.resolve(__dirname, './ModulesPinnedSection.vue');
+    const src = fs.readFileSync(fullPath, 'utf8');
+    const { descriptor } = parseSfc(src, { filename: fullPath });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename: fullPath,
+      id: fullPath,
+      compilerOptions: {
+        mode: 'function',
+        isTS: true,
+        expressionPlugins: ['typescript']
+      }
+    });
+    expect(compiled.errors).toEqual([]);
+    const transpiled = ts.transpileModule(compiled.code, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.None
+      }
+    });
+    const renderTemplate = new Function('Vue', transpiled.outputText)(VueRuntime);
+
+    const pinnedSnapshot = ['core', 'chat', 'updates', 'agents', 'orchestrator'] as const;
+    const pinnedEntries = [
+      { tab: 'core', label: 'Ядро', iconKey: 'core', hint: '', isNavigable: true, isUpdatesRedirect: false },
+      { tab: 'chat', label: 'Диалог', iconKey: 'chat', hint: '', isNavigable: true, isUpdatesRedirect: false },
+      { tab: 'updates', label: 'Обновления', iconKey: 'updates', hint: 'Настройки → Обновления', isNavigable: true, isUpdatesRedirect: true },
+      { tab: 'agents', label: 'Агенты', iconKey: 'agents', hint: 'Запланировано в v1.1', isNavigable: false, isUpdatesRedirect: false },
+      { tab: 'orchestrator', label: 'Оркестратор', iconKey: 'orchestrator', hint: 'Маршрутизация в Settings', isNavigable: true, isUpdatesRedirect: false }
+    ];
+
+    const Harness = defineComponent({
+      components: {
+        Pin: StubIcon,
+        ArrowRight: StubIcon
+      },
+      setup() {
+        return {
+          pinnedEntries,
+          getNavigationIcon: () => StubIcon,
+          openPinned: vi.fn()
+        };
+      },
+      render: renderTemplate
+    });
+
+    const html = await renderToString(createSSRApp(Harness));
+    expect(html).toContain('modules-pinned-section');
+    expect(html).toContain('Закреплённые разделы (5)');
+    expect(html).toContain('Настройки → Обновления');
+    expect(html).toContain('Запланировано в v1.1');
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain('Маршрутизация в Settings');
+    expect(src).not.toMatch(/pinnedTabs\.(push|splice|pop|shift|unshift|filter\()/);
+    expect(pinnedSnapshot).toHaveLength(5);
   });
 });

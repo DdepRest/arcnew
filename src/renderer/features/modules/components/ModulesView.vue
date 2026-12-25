@@ -133,6 +133,9 @@
         </button>
       </div>
 
+      <!-- Section 0: Read-only user pinned tabs -->
+      <ModulesPinnedSection v-if="activeFilter === 'all' && !searchFilter.trim()" />
+
       <!-- Section 1: Implemented Modules with Honest Runtime Health -->
       <section v-if="filtered.implemented.length > 0">
         <div class="flex items-center justify-between mb-3.5">
@@ -312,6 +315,7 @@ import {
   filterCapabilities,
   type ModulesViewFilter
 } from '../logic/module-presentation';
+import ModulesPinnedSection from './ModulesPinnedSection.vue';
 
 const uiStore = useUIStore();
 const systemStore = useSystemStore();

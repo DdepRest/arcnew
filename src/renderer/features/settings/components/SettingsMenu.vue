@@ -1,6 +1,6 @@
 <template>
   <div 
-    class="flex flex-col w-full md:w-[248px] bg-[var(--arc-rail)] md:border-r border-[var(--arc-hairline)] relative h-full shrink-0 select-none"
+    class="flex flex-col w-full md:w-[248px] lg:w-[220px] min-[1200px]:w-[248px] bg-[var(--arc-rail)] md:border-r border-[var(--arc-hairline)] relative h-full shrink-0 select-none"
   >
     <!-- Sidebar Header with Compact Mode Toggle -->
     <div class="px-3.5 py-3 border-b border-[var(--arc-hairline)] shrink-0">
@@ -36,7 +36,6 @@
           type="text" 
           v-model="searchQuery" 
           @keydown.enter="handleSearchEnter"
-          @keydown.esc="clearSearch"
           :placeholder="store.language === 'EN' ? 'Search settings (/)...' : 'Поиск параметров (/)...'" 
           class="w-full bg-[var(--arc-input)] border border-[var(--arc-hairline)] focus:border-[var(--arc-hairline-top)] rounded-[10px] pl-8 pr-7 py-2 text-xs text-[var(--arc-text-primary)] placeholder:text-[var(--arc-text-muted)] outline-none focus:outline-none transition font-sans"
         />
@@ -206,6 +205,7 @@ import { Search, X, Sliders, ChevronDown, ArrowLeft } from 'lucide-vue-next';
 import { useSettingsVisibility } from '../composables/useSettingsVisibility';
 import { isIndexReady, type DetailedSearchResult } from '../composables/useSettingsSearch';
 import { useUIStore } from '../../../stores/ui.store';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
 import type { StatusTone } from '../logic/ai-status';
 
 const props = withDefaults(defineProps<{
@@ -297,6 +297,15 @@ function onGlobalKeydown(e: KeyboardEvent) {
     searchInputRef.value?.focus();
   }
 }
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.SEARCH_CLEAR,
+  isActive: () => searchQuery.value.trim().length > 0,
+  onEscape: () => {
+    clearSearch();
+  },
+  label: 'SettingsMenuSearch'
+});
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown);

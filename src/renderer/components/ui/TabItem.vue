@@ -43,28 +43,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { type TabName, TAB_REGISTRY } from '../../../shared/types/ui';
-import {
-  Cpu,
-  MessageSquare,
-  Target,
-  CheckSquare,
-  Folder,
-  Sliders,
-  Bot,
-  Brain,
-  Wrench,
-  Layers,
-  Network,
-  BookOpen,
-  Terminal,
-  LineChart,
-  FlaskConical,
-  Settings,
-  Eye,
-  FileAudio,
-  History
-} from 'lucide-vue-next';
+import type { TabName } from '../../../shared/types/ui';
+import { NAVIGATION_ITEMS } from '../../config/navigation.registry';
+import { getNavigationIcon } from '../../config/navigation.icons';
 
 const props = defineProps<{
   name: TabName;
@@ -79,31 +60,11 @@ defineEmits<{
 }>();
 
 const label = computed(() => {
-  return TAB_REGISTRY[props.name] || String(props.name).toUpperCase();
+  return NAVIGATION_ITEMS[props.name]?.tabBarLabel || String(props.name).toUpperCase();
 });
 
 const iconComponent = computed(() => {
-  switch (props.name) {
-    case 'core': return Cpu;
-    case 'chat': return MessageSquare;
-    case 'objectives': return Target;
-    case 'tasks': return CheckSquare;
-    case 'files': return Folder;
-    case 'orchestrator': return Sliders;
-    case 'agents': return Bot;
-    case 'memory': return Brain;
-    case 'tools': return Wrench;
-    case 'skills': return Layers;
-    case 'architecture': return Network;
-    case 'scenarios': return BookOpen;
-    case 'commands': return Terminal;
-    case 'observability': return LineChart;
-    case 'sandbox': return FlaskConical;
-    case 'settings': return Settings;
-    case 'vision': return Eye;
-    case 'transcription': return FileAudio;
-    case 'updates': return History;
-    default: return Cpu;
-  }
+  const iconKey = NAVIGATION_ITEMS[props.name]?.iconKey ?? 'core';
+  return getNavigationIcon(iconKey);
 });
 </script>

@@ -166,6 +166,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useUIStore } from '../../stores/ui.store';
 import { useSettingsStore } from '../../features/settings/stores/settings.store';
 import type { TabName } from '../../../shared/types/ui';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import TabItem from './TabItem.vue';
 import { ChevronLeft, ChevronRight, Pin, Search, ChevronDown, Cpu, Box, Wrench, GraduationCap, Layout, Workflow, Activity, Terminal, History } from 'lucide-vue-next';
 
@@ -301,6 +302,9 @@ const openContextMenu = (event: MouseEvent, tab: TabName) => {
 const closeContextMenu = () => {
   contextMenu.value.show = false;
 };
+
+useEscapeLayer({ priority: ESCAPE_PRIORITY.POPOVER, isActive: () => modulesMenuOpen.value, onEscape: closeModulesMenu, label: 'TabBarModulesPopover' });
+useEscapeLayer({ priority: ESCAPE_PRIORITY.POPOVER, isActive: () => contextMenu.value.show, onEscape: closeContextMenu, label: 'TabBarContextMenu' });
 
 const isPinned = (tab: TabName) => {
   return pinnedTabsList.value.includes(tab);
