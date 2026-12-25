@@ -35,7 +35,7 @@ describe('ApprovalDialog (F2.3 Security & Design Constitution)', () => {
     expect(content.includes('arc-glass-veil') || content.includes('bg-black/30')).toBe(true);
     expect(content.includes('arc-glass-veil') || content.includes('backdrop-blur-sm')).toBe(true);
     expect(content.includes('arc-popover') || content.includes('bg-[#070709]/65')).toBe(true);
-    expect(content).toContain('z-[50]');
+    expect(content).toContain('z-[100050]');
     expect(content).toContain('max-w-[480px]');
 
     // ARIA & Accessibility

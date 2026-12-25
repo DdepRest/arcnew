@@ -2,7 +2,7 @@
   <div
     v-if="isDialogOpen && currentRequest"
     id="approval-dialog-backdrop"
-    class="fixed inset-0 arc-glass-veil flex items-center justify-center z-[50] p-4 animate-in fade-in duration-200 select-none"
+    class="fixed inset-0 arc-glass-veil flex items-center justify-center z-[100050] p-4 animate-in fade-in duration-200 select-none"
     role="dialog"
     aria-modal="true"
     aria-labelledby="approval-dialog-title"

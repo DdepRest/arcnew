@@ -133,7 +133,8 @@
 
     <!-- Custom Toast System (Matte Dark) with WAI-ARIA Live Region -->
     <div 
-      class="fixed bottom-6 left-6 z-[999] max-w-sm pointer-events-none" 
+      class="fixed z-[999] max-w-sm pointer-events-none"
+      :class="isCanvasActive ? 'bottom-[68px] lg:bottom-6 left-4 right-4 sm:right-auto lg:left-[72px]' : 'bottom-6 left-6'"
       role="region" 
       aria-label="Системные уведомления"
     >

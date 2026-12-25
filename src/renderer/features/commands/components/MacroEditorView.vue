@@ -1,5 +1,5 @@
 <template>
-  <div v-if="isOpen" class="fixed inset-0 z-[50000] bg-[var(--arc-frame)] flex flex-col animate-in fade-in duration-300">
+  <div v-if="isOpen" class="fixed top-[38px] right-0 bottom-0 left-0 z-[50000] bg-[var(--arc-frame)] flex flex-col animate-in fade-in duration-300">
     <!-- Top Bar -->
     <MacroEditorHeader 
       :editingMacroId="editingMacroId"
