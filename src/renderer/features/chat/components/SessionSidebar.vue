@@ -546,17 +546,6 @@ useEscapeLayer({
   label: 'SessionContextMenu'
 });
 
-useEscapeLayer({
-  priority: ESCAPE_PRIORITY.OVERLAY,
-  isActive: () => trashModalOpen.value || permanentModalOpen.value || isRenameModalOpen.value,
-  onEscape: () => {
-    trashModalOpen.value = false;
-    permanentModalOpen.value = false;
-    isRenameModalOpen.value = false;
-  },
-  label: 'SessionBulkModals'
-});
-
 onMounted(() => {
   void sessionsStore.loadSessions();
   void settingsStore.syncTrashConfigFromMain?.();

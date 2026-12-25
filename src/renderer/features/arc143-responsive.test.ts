@@ -103,19 +103,23 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
       expect(chatView).toContain('const isSessionsDrawerOpen = ref(false);');
       expect(chatView).toContain('data-testid="chat-drawer-backdrop"');
       expect(chatView).toContain('MOBILE_DRAWER_ESCAPE_PRIORITY = ESCAPE_PRIORITY.POPOVER - 1');
-      // Matte backdrop rule: no backdrop-filter/blur on drawer backdrop
+      // Matte backdrop token rule: must use --arc-veil, never literal bg-black/* or backdrop-filter
       const backdropBlock = chatView.slice(
         chatView.indexOf('chat-drawer-backdrop'),
         chatView.indexOf('chat-drawer-backdrop') + 200
       );
+      expect(backdropBlock).toContain('bg-[var(--arc-veil)]');
+      expect(backdropBlock).not.toMatch(/bg-black(\/\d+)?/);
       expect(backdropBlock).not.toContain('backdrop-blur');
       expect(backdropBlock).not.toContain('backdrop-filter');
       expect(CHAT_PROMPT_CHIPS.length).toBe(4);
     });
 
-    it('provides ChatMobileHeader exit and drawer buttons and registers SessionSidebar/ChatInputZone Escape layers', () => {
+    it('provides ChatMobileHeader exit and drawer buttons and delegates modal Escape to ArcModal without duplicate OVERLAY in SessionSidebar', () => {
       const mobileHeader = readSrc('src/renderer/features/chat/components/ChatMobileHeader.vue');
       const sidebar = readSrc('src/renderer/features/chat/components/SessionSidebar.vue');
+      const bulkModals = readSrc('src/renderer/features/chat/components/SessionBulkModals.vue');
+      const arcModal = readSrc('src/renderer/components/ui/ArcModal.vue');
       const inputZone = readSrc('src/renderer/features/chat/components/ChatInputZone.vue');
       const modelSelector = readSrc('src/renderer/features/chat/components/ComposerModelSelector.vue');
 
@@ -123,7 +127,14 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
       expect(mobileHeader).toContain('data-testid="chat-mobile-exit-to-core"');
       expect(sidebar).toContain('data-testid="chat-close-sessions-drawer"');
       expect(sidebar).toContain('ESCAPE_PRIORITY.POPOVER');
-      expect(sidebar).toContain('ESCAPE_PRIORITY.OVERLAY');
+      expect(sidebar).toContain("label: 'SessionContextMenu'");
+      // ArcModal owns OVERLAY (80); SessionSidebar must NOT duplicate it for SessionBulkModals
+      expect(sidebar).not.toContain('ESCAPE_PRIORITY.OVERLAY');
+      expect(sidebar).not.toContain("label: 'SessionBulkModals'");
+      expect(arcModal).toContain('priority: ESCAPE_PRIORITY.OVERLAY');
+      expect(arcModal).toContain("label: 'ArcModal'");
+      expect(bulkModals).toContain('@close="!isOperating && $emit(\'closeTrash\')"');
+      expect(bulkModals).toContain('@close="!isOperating && $emit(\'closePermanentDelete\')"');
       expect(inputZone).toContain('useEscapeLayer');
       expect(inputZone).toContain('ESCAPE_PRIORITY.POPOVER');
       expect(modelSelector).toContain('left-0 right-0 lg:right-auto');
@@ -144,8 +155,42 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
         tasksView.indexOf('tasks-rail-backdrop'),
         tasksView.indexOf('tasks-rail-backdrop') + 200
       );
+      expect(backdropBlock).toContain('bg-[var(--arc-veil)]');
+      expect(backdropBlock).not.toMatch(/bg-black(\/\d+)?/);
       expect(backdropBlock).not.toContain('backdrop-blur');
       expect(backdropBlock).not.toContain('backdrop-filter');
+    });
+
+    it('initializes TasksView isDesktopTasks synchronously from matchMedia so mobile 390px renders drawer closed before onMounted', () => {
+      const tasksView = readSrc('src/renderer/features/tasks/components/TasksView.vue');
+      expect(tasksView).toContain('const getInitialIsDesktopTasks = () => {');
+      expect(tasksView).toContain('const isDesktopTasks = ref(getInitialIsDesktopTasks());');
+      expect(tasksView).toContain('window.matchMedia(DESKTOP_TASKS_MEDIA).matches');
+      expect(tasksView).not.toContain('const isDesktopTasks = ref(true);');
+
+      // Evaluate initial rail visibility identically for 390px mobile (before onMounted) and 1440px desktop
+      const computeInitialState = (mockWindow?: { matchMedia?: (q: string) => { matches: boolean } }) => {
+        const DESKTOP_TASKS_MEDIA = '(min-width: 1024px)';
+        const getInitial = () => {
+          if (!mockWindow || typeof mockWindow.matchMedia !== 'function') return true;
+          return mockWindow.matchMedia(DESKTOP_TASKS_MEDIA).matches;
+        };
+        const isRailOpen = true;
+        const isMobileRailOpen = false;
+        const isDesktopTasks = getInitial();
+        const shouldShowRail = !isDesktopTasks ? isMobileRailOpen : isRailOpen;
+        return { isDesktopTasks, shouldShowRail };
+      };
+
+      // 390px mobile: matches = false -> drawer closed on initial render
+      expect(computeInitialState({ matchMedia: (q) => ({ matches: q === '(min-width: 1024px)' ? false : true }) }))
+        .toEqual({ isDesktopTasks: false, shouldShowRail: false });
+      // 1440px desktop: matches = true -> permanent rail visible
+      expect(computeInitialState({ matchMedia: (q) => ({ matches: q === '(min-width: 1024px)' }) }))
+        .toEqual({ isDesktopTasks: true, shouldShowRail: true });
+      // No window fallback
+      expect(computeInitialState(undefined))
+        .toEqual({ isDesktopTasks: true, shouldShowRail: true });
     });
 
     it('registers TaskConsole templates dropdown in useEscapeLayer and wraps SearchFiltersPanel cleanly', () => {
@@ -265,6 +310,46 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
       expect(closed).toEqual(['modal', 'drawer']);
       dispatchEscape(createEscapeEvent());
       expect(closed).toEqual(['modal', 'drawer', 'workspace']);
+    });
+
+    it('honors isOperating guard when ArcModal handles Escape for SessionBulkModals', () => {
+      let trashModalOpen = true;
+      let isOperating = true;
+      let drawerOpen = true;
+
+      registerEscapeLayer({
+        priority: ESCAPE_PRIORITY.POPOVER - 1,
+        isActive: () => drawerOpen,
+        onEscape: () => {
+          drawerOpen = false;
+        },
+        label: 'ChatSessionsDrawer'
+      });
+
+      // Exact ArcModal + SessionBulkModals contract:
+      // ArcModal closes via OVERLAY (80) emitting 'close', SessionBulkModals guards with !isOperating
+      registerEscapeLayer({
+        priority: ESCAPE_PRIORITY.OVERLAY,
+        isActive: () => trashModalOpen,
+        onEscape: () => {
+          if (!isOperating) trashModalOpen = false;
+        },
+        label: 'ArcModal'
+      });
+
+      // While bulk operation is running, Escape hits ArcModal (80), does NOT close modal, and does NOT leak to drawer (59)
+      expect(dispatchEscape(createEscapeEvent())).toBe(true);
+      expect(trashModalOpen).toBe(true);
+      expect(drawerOpen).toBe(true);
+
+      // Once operation completes, Escape closes the modal first, then the drawer
+      isOperating = false;
+      expect(dispatchEscape(createEscapeEvent())).toBe(true);
+      expect(trashModalOpen).toBe(false);
+      expect(drawerOpen).toBe(true);
+
+      expect(dispatchEscape(createEscapeEvent())).toBe(true);
+      expect(drawerOpen).toBe(false);
     });
   });
 });

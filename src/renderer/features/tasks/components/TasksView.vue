@@ -118,7 +118,7 @@
       <div
         v-if="!isDesktopTasks && shouldShowRail"
         data-testid="tasks-rail-backdrop"
-        class="lg:hidden absolute inset-0 z-40 bg-black/60"
+        class="lg:hidden absolute inset-0 z-40 bg-[var(--arc-veil)]"
         aria-hidden="true"
         @click="closeMobileRail"
       />
@@ -197,9 +197,16 @@ const {
 const MOBILE_DRAWER_ESCAPE_PRIORITY = ESCAPE_PRIORITY.POPOVER - 1;
 const DESKTOP_TASKS_MEDIA = '(min-width: 1024px)';
 
+const getInitialIsDesktopTasks = () => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return true;
+  }
+  return window.matchMedia(DESKTOP_TASKS_MEDIA).matches;
+};
+
 const isRailOpen = ref(true);
 const isMobileRailOpen = ref(false);
-const isDesktopTasks = ref(true);
+const isDesktopTasks = ref(getInitialIsDesktopTasks());
 let desktopMediaList: MediaQueryList | null = null;
 
 const handleDesktopMediaChange = (e: MediaQueryListEvent) => {

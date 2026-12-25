@@ -21,7 +21,7 @@
     <div
       v-if="isSessionsDrawerOpen"
       data-testid="chat-drawer-backdrop"
-      class="lg:hidden absolute inset-0 z-40 bg-black/60"
+      class="lg:hidden absolute inset-0 z-40 bg-[var(--arc-veil)]"
       aria-hidden="true"
       @click="isSessionsDrawerOpen = false"
     />
