@@ -2,7 +2,7 @@
   <transition name="toast-slide">
     <div 
       v-if="settingsStore.lastChangedToastVisible && settingsStore.lastChangedState"
-      class="fixed bottom-6 right-6 z-[200000] flex items-center gap-4 px-4 py-3 bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] text-[var(--arc-text-primary)] font-sans pointer-events-auto"
+      class="fixed bottom-[68px] lg:bottom-6 right-4 lg:right-6 max-w-[calc(100vw-2rem)] z-[99950] flex items-center gap-4 px-4 py-3 bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] text-[var(--arc-text-primary)] font-sans pointer-events-auto"
       :style="{
         background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 40px rgba(0, 0, 0, 0.85)'

@@ -10,7 +10,6 @@
       <ModelDownloadOverlay />
       <DownloadNotificationDock />
       <SyncToast />
-      <ApprovalDialog />
       <ReactorTerminalOverlay />
     </main>
 
@@ -79,6 +78,8 @@
         </div>
       </div>
     </div>
+
+    <ApprovalDialog />
   </div>
 </template>
 
