@@ -1,7 +1,6 @@
 <template>
   <SettingsDisclosure
     id="widgets.dimensions"
-    variant="plain"
     title="Размеры отдельных виджетов"
     description="Типоразмер S, M или L для каждой панели интерфейса."
     :badgeText="summaryText"

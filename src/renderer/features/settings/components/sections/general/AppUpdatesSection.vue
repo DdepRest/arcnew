@@ -2,6 +2,7 @@
   <SettingsBlock v-if="embedded">
     <SettingsRow
       id="updates.app.check"
+      layout="adaptive"
       data-setting-id="updates.app.check"
       label="Проверка обновлений A.R.C."
       :description="`Текущая установленная версия: v${currentVersion}`"
@@ -11,7 +12,7 @@
         type="button"
         :disabled="isChecking"
         @click="checkUpdates"
-        class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+        class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
       >
         <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="{ 'animate-spin': isChecking }" />
         <span>{{ isChecking ? 'Проверка...' : 'Проверить обновления' }}</span>
@@ -41,7 +42,7 @@
           v-if="downloadUrl"
           type="button"
           @click="openDownloadUrl"
-          class="px-3.5 py-1.5 rounded-[8px] bg-[var(--accent)] text-black font-mono font-semibold text-xs flex items-center gap-1.5 hover:opacity-90 transition cursor-pointer shrink-0"
+          class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[8px] bg-[var(--accent)] text-[var(--arc-frame)] font-sans font-semibold text-xs flex items-center gap-1.5 hover:opacity-90 transition cursor-pointer shrink-0"
         >
           <span>Скачать обновление</span>
           <ExternalLink class="w-3.5 h-3.5" />
@@ -55,7 +56,7 @@
     </div>
   </SettingsBlock>
 
-  <section v-else id="section-app-updates" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section v-else id="section-app-updates" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
@@ -65,6 +66,7 @@
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
       blockCountText="1 функциональная группа"
+      :compactOnMobile="true"
       :icon="RefreshCw"
     >
       <template #summary>
@@ -82,6 +84,7 @@
       <SettingsBlock>
         <SettingsRow
           id="general.app.updates"
+          layout="adaptive"
           label="Проверка обновлений A.R.C."
           :description="`Текущая установленная версия: v${currentVersion}`"
           data-search="обновление версия релиз github update changelog check"
@@ -90,7 +93,7 @@
             type="button"
             :disabled="isChecking"
             @click="checkUpdates"
-            class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+            class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
           >
             <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)]" :class="{ 'animate-spin': isChecking }" />
             <span>{{ isChecking ? 'Проверка...' : 'Проверить обновления' }}</span>
@@ -120,7 +123,7 @@
               v-if="downloadUrl"
               type="button"
               @click="openDownloadUrl"
-              class="px-3.5 py-1.5 rounded-[8px] bg-[var(--accent)] text-black font-mono font-semibold text-xs flex items-center gap-1.5 hover:opacity-90 transition cursor-pointer shrink-0"
+              class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[8px] bg-[var(--accent)] text-[var(--arc-frame)] font-sans font-semibold text-xs flex items-center gap-1.5 hover:opacity-90 transition cursor-pointer shrink-0"
             >
               <span>Скачать обновление</span>
               <ExternalLink class="w-3.5 h-3.5" />
@@ -133,12 +136,14 @@
           </div>
         </div>
 
-        <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-          <span class="text-xs font-mono text-[var(--arc-text-machine)]">
-            Подробная хронология всех сборок и чеклист физ-тестирования:
-          </span>
-          <CrossLink tab="updates" sectionId="section-updates-latest" label="Открыть вкладку Обновления → История релизов" />
-        </div>
+        <template #footer>
+          <CrossLink
+            tab="updates"
+            sectionId="section-updates-latest"
+            label="Открыть вкладку Обновления → История релизов"
+            description="Подробная хронология всех сборок и чеклист физ-тестирования"
+          />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
   </section>

@@ -44,6 +44,15 @@
         </div>
       </SettingsDisclosure>
     </div>
+
+    <!-- Optional Footer Action Strip (CrossLinks / Quiet Secondary Navigation) -->
+    <div
+      v-if="$slots.footer"
+      class="border-t border-[var(--arc-divider)] py-2.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2"
+      :class="variant === 'plain' ? 'px-0 bg-transparent' : 'px-3.5 sm:px-5 bg-[var(--arc-well)]'"
+    >
+      <slot name="footer" />
+    </div>
   </div>
 </template>
 

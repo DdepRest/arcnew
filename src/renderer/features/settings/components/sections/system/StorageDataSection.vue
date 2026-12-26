@@ -16,7 +16,7 @@
       </template>
     </SettingsSectionHeader>
 
-    <div class="flex flex-col gap-7">
+    <div class="flex flex-col gap-5 sm:gap-6">
       <SettingsGroup
         indexLabel="01"
         title="Оперативные кэши ИИ и синтеза речи"
@@ -35,6 +35,7 @@
         <SettingsBlock title="Объём используемой памяти" subtitle="Дисковое пространство и движок">
           <SettingsRow
             id="system.storage.db"
+            layout="adaptive"
             :label="dbRowLabel"
             description="Файлы базы данных в локальной директории данных приложения."
             :tech="dbRowTech"
@@ -48,7 +49,7 @@
                 type="button"
                 @click="loadStorageStats"
                 :disabled="!canReadStorage || measureState === 'loading'"
-                class="px-2.5 py-1.5 text-xs font-mono rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:bg-[var(--arc-hover)] hover:text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs font-sans font-medium rounded-[8px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:bg-[var(--arc-hover)] hover:text-[var(--arc-text-primary)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 title="Обновить замер размера"
               >
                 <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': measureState === 'loading' }" />
@@ -59,6 +60,7 @@
 
           <SettingsRow
             id="system.storage.export"
+            layout="adaptive"
             label="Экспорт архива данных (без секретов)"
             description="Создать zip-архив со снимком базы данных, конфигурацией и макросами. API-ключи и Secret Vault (DPAPI) в архив не включаются и после переноса вводятся повторно."
             data-search="экспорт архива данных zip бэкап перенос секреты ключи export backup"
@@ -67,8 +69,7 @@
               type="button"
               @click="exportArchive"
               :disabled="isExporting || !canExportArchive"
-              class="px-4 py-1.5 text-xs font-mono font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] transition-all duration-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)' }"
+              class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs font-sans font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] transition-all duration-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Download class="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>{{ exportButtonLabel }}</span>

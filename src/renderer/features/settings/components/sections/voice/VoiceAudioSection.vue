@@ -179,7 +179,7 @@ const startCalibration = async () => {
 </script>
 
 <template>
-  <section id="section-voice-audio" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-voice-audio" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Голос"
@@ -196,14 +196,14 @@ const startCalibration = async () => {
       </template>
     </SettingsSectionHeader>
 
-    <div class="flex flex-col gap-6">
+    <div class="flex flex-col gap-5 sm:gap-6">
       <SettingsGroup
         indexLabel="01"
         title="Микрофон и проверка"
         description="Выбор устройства ввода, уровень сигнала и короткая пробная запись."
         :badgeText="isListening ? 'Слушает' : 'Ожидание'"
       >
-        <SettingsBlock variant="plain">
+        <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <div class="px-3.5 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 bg-[var(--arc-well)]">
               <div class="flex items-center gap-3.5 min-w-0">
@@ -243,6 +243,7 @@ const startCalibration = async () => {
               label="Устройство захвата звука"
               description="Выберите системный микрофон для голосового управления."
               data-search="микрофон устройство ввода audio input microphone"
+              layout="adaptive"
             >
               <div class="w-full sm:w-72 shrink-0">
                 <ArcSelect
@@ -258,6 +259,7 @@ const startCalibration = async () => {
               label="Тест микрофона (3 сек)"
               description="Записывает 3 секунды звука и воспроизводит для проверки чистоты тракта."
               data-search="тест микрофона mic test проверка запись воспроизведение"
+              layout="adaptive"
             >
               <div class="flex items-center gap-2 shrink-0">
                 <button
@@ -319,7 +321,7 @@ const startCalibration = async () => {
         description="Ключевые фразы вызова A.R.C., автоприглушение музыки и автоматическая озвучка."
         :badgeText="store.sttKeywordsEnabled ? 'Wake Words вкл.' : 'По кнопке'"
       >
-        <SettingsBlock variant="plain">
+        <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow id="voice.wakewords_toggle" label="Активация по ключевым фразам (Wake Words)" description="Режим постоянного ожидания вызова A.R.C. по кодовым словам." data-search="кодовые слова wake words активация голосом алекс джарвис">
               <ArcToggle v-model="store.sttKeywordsEnabled" />
@@ -349,10 +351,10 @@ const startCalibration = async () => {
             </SettingsRow>
           </div>
 
-          <div class="px-3.5 sm:px-5 pt-3 pb-1 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-2">
+          <template #footer>
             <CrossLink tab="voice" sectionId="section-stt" label="Распознавание речи (STT)" />
             <CrossLink tab="voice" sectionId="section-tts" label="Голос и громкость (TTS)" />
-          </div>
+          </template>
         </SettingsBlock>
       </SettingsGroup>
     </div>

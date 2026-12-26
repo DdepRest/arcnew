@@ -1,5 +1,5 @@
 <template>
-  <section id="section-navigation" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-navigation" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
@@ -18,13 +18,14 @@
       description="Где показывать главные вкладки и какие разделы закрепить на виду."
       :badgeText="store.tabBarPosition === 'top' ? 'Сверху' : 'Снизу'"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="navigation.position"
             label="Расположение панели"
             description="Показывать строку вкладок сверху окна или в нижней панели."
             data-search="расположение панелей позиция position tabs вкладки top bottom"
+            layout="adaptive"
           >
             <div class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
               <button
@@ -51,6 +52,7 @@
             label="Закреплённые разделы"
             description="Выберите вкладки, которые всегда видны на панели быстрого доступа."
             data-search="закрепленные вкладки pinned tabs быстрый доступ"
+            layout="adaptive"
           >
             <template #badge>
               <span class="text-xs font-mono text-[var(--arc-text-machine)] ml-1 tabular-nums">
@@ -80,7 +82,7 @@
       description="Разделы, доступные в один клик."
       :badgeText="`${store.pinnedTabs.length} / ${allTabs.length}`"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div v-if="!isManagingTabs" class="px-3.5 sm:px-5 py-3 flex flex-wrap items-center gap-2">
           <div
             v-for="tab in store.pinnedTabs"

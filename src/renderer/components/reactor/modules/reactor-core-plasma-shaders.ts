@@ -238,7 +238,9 @@ export function installProceduralCoreShaders(
           arcRamp = mix(arcRamp, cHot, smoothstep(0.42, 0.76, arcHeat));
           arcRamp = mix(arcRamp, cCore, smoothstep(0.76, 0.96, arcHeat));
           diffuseColor.rgb = mix(diffuseColor.rgb * 0.28, arcRamp * 0.26, 0.80);
-          float arcFacing = pow(saturate(dot(normalize(vNormal), normalize(vViewPosition))), 0.45);
+          vec3 arcN = (dot(vNormal, vNormal) > 1e-8) ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
+          vec3 arcV = (dot(vViewPosition, vViewPosition) > 1e-8) ? normalize(vViewPosition) : vec3(0.0, 0.0, 1.0);
+          float arcFacing = pow(max(saturate(dot(arcN, arcV)), 1e-4), 0.45);
           float arcCenterShoulder = 1.0 - 0.14 * smoothstep(0.82, 0.98, arcHeat);
           float arcEnergy = mix(0.46, uEmissiveGain, smoothstep(0.08, 0.84, arcHeat)) * arcCenterShoulder * mix(0.86, 1.0, arcFacing);
           totalEmissiveRadiance = arcRamp * arcDrive * arcEnergy;
@@ -294,7 +296,7 @@ export function installProceduralCoreShaders(
         #ifdef USE_EMISSIVEMAP
           vec2 arcEnvUv = clamp((vEmissiveMapUv - 0.5) * ${envUvScaleStr} + 0.5, 0.01, 0.99);
           vec3 arcEnvMapSample = texture2D(emissiveMap, arcEnvUv).rgb;
-          arcEnvMask = pow(max(arcEnvMapSample.r, max(arcEnvMapSample.g, arcEnvMapSample.b)), 0.55);
+          arcEnvMask = pow(max(max(arcEnvMapSample.r, max(arcEnvMapSample.g, arcEnvMapSample.b)), 1e-4), 0.55);
         #endif
         float arcEnvRawTurb = 0.48;
         #ifdef USE_MAP

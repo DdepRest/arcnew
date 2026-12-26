@@ -1,7 +1,7 @@
 <template>
   <section 
     id="section-models" 
-    class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans"
+    class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)] font-sans"
   >
     <!-- Уровень 1: Workspace Header + Аппаратный профиль памяти -->
     <SettingsSectionHeader
@@ -144,7 +144,7 @@
       <!-- Панель статуса хранилища весов (когда нет активных загрузок) -->
       <div
         v-else
-        class="py-3.5 border-y border-[var(--arc-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        class="rounded-[14px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] px-3.5 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
       >
         <div class="flex items-center gap-3 min-w-0">
           <div class="p-2 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] shrink-0" :class="diskBannerStyle.iconCls">
@@ -203,7 +203,7 @@
       :badgeText="`Показано: ${filteredModels.length} из ${totalModelsCount}`"
     >
       <!-- Панель фильтрации и поиска -->
-      <div class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between py-3.5 border-y border-[var(--arc-divider)]">
+      <div class="rounded-[14px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] px-3.5 sm:px-5 py-3.5 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
         <!-- Табы типов моделей + Поиск -->
         <div class="flex flex-wrap items-center gap-2.5 min-w-0">
           <div class="flex flex-wrap gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)] max-w-full">

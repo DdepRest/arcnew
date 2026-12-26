@@ -2,9 +2,13 @@
   <div 
     ref="rowRef"
     :id="id || computedId"
-    class="group/row flex flex-col justify-between gap-3.5 px-3.5 sm:px-5 py-3.5 sm:py-4 min-h-[58px] hover:bg-[var(--arc-hover)] transition-colors duration-200 relative"
+    class="group/row flex justify-between px-3.5 sm:px-5 py-3 sm:py-3.5 min-h-[52px] sm:min-h-[56px] hover:bg-[var(--arc-hover)] transition-colors duration-200 relative"
     :class="[
-      layout === 'stacked' ? 'items-stretch' : 'sm:flex-row sm:items-center sm:gap-6',
+      layout === 'stacked'
+        ? 'flex-col items-stretch gap-2.5'
+        : layout === 'adaptive'
+          ? 'flex-col items-stretch gap-2.5 sm:flex-row sm:items-center sm:gap-6'
+          : 'flex-row items-center gap-3 sm:gap-6',
       { 'opacity-50 pointer-events-none': disabled }
     ]"
     :style="{ fontFamily: 'var(--font-ui)' }"
@@ -15,8 +19,8 @@
   >
     <!-- Label, hint, help tooltip and crosslink column -->
     <div :class="layout === 'stacked' ? 'w-full min-w-0' : 'flex-1 min-w-0 max-w-[68ch] sm:pr-2'">
-      <div class="flex items-center gap-2 flex-wrap">
-        <span class="text-[14px] font-medium text-[var(--arc-text-primary,#E8E8E8)] group-hover/row:text-white leading-[1.40] transition-colors">
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <span class="text-[13.5px] sm:text-[14px] font-medium text-[var(--arc-text-primary)] group-hover/row:text-[var(--arc-text-primary)] leading-[1.35] transition-colors">
           {{ label }}
         </span>
 
@@ -24,16 +28,18 @@
         <div v-if="termTip" class="relative group/tip inline-flex">
           <button
             type="button"
-            class="w-5 h-5 md:w-4 md:h-4 rounded-full border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-[var(--arc-text-muted,#8F8F8F)] hover:text-[var(--arc-text-primary,#E8E8E8)] hover:border-[var(--arc-edge-strong)] text-xs font-mono flex items-center justify-center cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -m-2.5 md:min-w-0 md:min-h-0 md:m-0 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded-full"
             :aria-expanded="isTipOpen"
             :aria-controls="tipId"
             :aria-label="termTitle ? `Справка: ${termTitle}` : `Справка: ${label}`"
             @click="isTipOpen = !isTipOpen"
           >
-            ?
+            <span class="w-5 h-5 md:w-4 md:h-4 rounded-full border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:border-[var(--arc-edge-strong)] text-xs font-mono flex items-center justify-center transition-colors">
+              ?
+            </span>
           </button>
-          <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden md:group-hover/tip:block md:group-focus-within/tip:block z-50 w-64 p-3 rounded-[14px] bg-[var(--arc-popover,#161616)] border border-[var(--arc-edge-strong)] text-xs text-[var(--arc-text-secondary,#B4B4B4)] shadow-2xl leading-relaxed pointer-events-none text-left">
-            <span v-if="termTitle" class="block font-semibold text-[var(--arc-text-primary,#E8E8E8)] mb-1">{{ termTitle }}</span>
+          <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden md:group-hover/tip:block md:group-focus-within/tip:block z-50 w-64 p-3 rounded-[14px] bg-[var(--arc-popover)] border border-[var(--arc-edge-strong)] text-xs text-[var(--arc-text-secondary)] shadow-2xl leading-relaxed pointer-events-none text-left">
+            <span v-if="termTitle" class="block font-semibold text-[var(--arc-text-primary)] mb-1">{{ termTitle }}</span>
             <span>{{ termTip }}</span>
           </div>
         </div>
@@ -46,14 +52,14 @@
         v-if="termTip && isTipOpen"
         :id="tipId"
         role="note"
-        class="md:hidden mt-2 w-full p-3 rounded-[10px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-xs text-[var(--arc-text-secondary,#B4B4B4)] leading-relaxed break-words"
+        class="md:hidden mt-2 w-full p-3 rounded-[10px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] text-xs text-[var(--arc-text-secondary)] leading-relaxed break-words"
       >
-        <span v-if="termTitle" class="block font-semibold text-[var(--arc-text-primary,#E8E8E8)] mb-1">{{ termTitle }}</span>
+        <span v-if="termTitle" class="block font-semibold text-[var(--arc-text-primary)] mb-1">{{ termTitle }}</span>
         <span>{{ termTip }}</span>
       </div>
 
       <!-- Hint description (human, concise <= 68 chars per line) -->
-      <div v-if="description" class="text-[12.5px] sm:text-[13px] text-[var(--arc-text-hint,#909090)] leading-[1.52] mt-1 max-w-[64ch]">
+      <div v-if="description" class="text-[12.5px] sm:text-[13px] text-[var(--arc-text-hint)] leading-[1.45] mt-1 max-w-[64ch]">
         {{ description }}
       </div>
 
@@ -63,13 +69,19 @@
       </div>
 
       <!-- Extra technical caption if provided -->
-      <div v-if="tech" class="text-xs font-mono tabular-nums text-[var(--arc-text-machine,#7A7A7A)] mt-1.5">
+      <div v-if="tech" class="text-xs font-mono tabular-nums text-[var(--arc-text-machine)] mt-1.5">
         {{ tech }}
       </div>
     </div>
 
-    <!-- Control column on the right (or full-width below when stacked) -->
-    <div :class="layout === 'stacked' ? 'w-full min-w-0 flex flex-wrap items-center gap-2' : 'w-full sm:w-auto sm:shrink-0 flex flex-wrap items-center gap-2 sm:gap-3 sm:self-center min-w-0'">
+    <!-- Control column on the right (or full-width below when stacked/adaptive-mobile) -->
+    <div
+      :class="layout === 'stacked'
+        ? 'w-full min-w-0 flex flex-wrap items-center gap-2'
+        : layout === 'adaptive'
+          ? 'w-full sm:w-auto sm:shrink-0 flex flex-wrap items-center gap-2 sm:gap-3 sm:self-center min-w-0'
+          : 'shrink-0 flex items-center justify-end gap-2 sm:gap-3 self-center'"
+    >
       <slot />
     </div>
   </div>
@@ -92,7 +104,7 @@ const props = withDefaults(defineProps<{
   searchKeywords?: string;
   frequency?: 'core' | 'standard' | 'advanced' | 'setup-once' | 'debug-only';
   compactVisibility?: CompactVisibility;
-  layout?: 'row' | 'stacked';
+  layout?: 'row' | 'adaptive' | 'stacked';
 }>(), {
   layout: 'row'
 });

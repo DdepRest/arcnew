@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { ARC_GLSL_FINITE_HELPERS } from './reactor-postfx-nan-guard';
 
 export interface DisposableResource {
   dispose: () => void;
@@ -155,10 +156,16 @@ export function createFusedMsaaGtaoBlendMaterial(): THREE.ShaderMaterial {
       uniform sampler2D tDiffuse;
       uniform float intensity;
       varying vec2 vUv;
+      ${ARC_GLSL_FINITE_HELPERS}
       void main() {
         vec4 sceneTexel = texture2D(tScene, vUv);
         vec4 aoTexel = texture2D(tDiffuse, vUv);
+        sceneTexel.rgb = arcSanitizeVec3(sceneTexel.rgb, vec3(0.0));
+        sceneTexel.a = clamp(arcSanitizeFloat(sceneTexel.a, 1.0), 0.0, 1.0);
+        aoTexel.rgb = clamp(arcSanitizeVec3(aoTexel.rgb, vec3(1.0)), 0.0, 1.0);
+        aoTexel.a = clamp(arcSanitizeFloat(aoTexel.a, 1.0), 0.0, 1.0);
         vec3 aoFactor = mix(vec3(1.0), aoTexel.rgb, intensity);
+        aoFactor = clamp(arcSanitizeVec3(aoFactor, vec3(1.0)), 0.0, 1.0);
         gl_FragColor = vec4(sceneTexel.rgb * aoFactor, sceneTexel.a * aoTexel.a);
       }
     `,

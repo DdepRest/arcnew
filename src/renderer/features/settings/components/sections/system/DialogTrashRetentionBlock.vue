@@ -2,12 +2,13 @@
   <SettingsBlock title="Корзина диалогов и автоочистка" subtitle="Срок хранения удалённых сессий">
     <SettingsRow
       id="system.storage.trash"
+      layout="adaptive"
       label="Автоматическая очистка корзины"
       description="Удалённые в корзину диалоги окончательно очищаются вместе с сообщениями по истечении указанного срока с момента удаления. Активные и архивные диалоги не затрагиваются."
       :tech="retentionTechText"
       data-search="корзина диалогов автоочистка срок хранения удаление trash retention"
     >
-      <div class="flex flex-col items-end gap-2 w-full sm:w-auto sm:min-w-[260px]">
+      <div class="flex flex-col items-stretch sm:items-end gap-2 w-full sm:w-auto sm:min-w-[260px]">
         <div class="w-full sm:w-[260px]">
           <ArcSelect
             id="dialog-trash-retention-select"
@@ -35,13 +36,13 @@
             type="button"
             @click="applyCustomDays"
             :disabled="isSaving"
-            class="h-8 px-3 rounded-[10px] text-xs font-mono font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 shrink-0"
+            class="min-h-[44px] sm:min-h-[36px] px-3 rounded-[10px] text-xs font-sans font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 shrink-0"
           >
             Применить
           </button>
         </div>
 
-        <p v-if="validationError" class="text-xs font-sans text-[var(--status-err)] text-right max-w-[260px]">
+        <p v-if="validationError" class="text-xs font-sans text-[var(--status-err)] sm:text-right max-w-[260px]">
           {{ validationError }}
         </p>
       </div>
@@ -49,6 +50,7 @@
 
     <SettingsRow
       id="system.storage.trashCleanupNow"
+      layout="adaptive"
       label="Проверка просроченных диалогов"
       description="Запустить очистку корзины сейчас согласно выбранному сроку хранения."
       data-search="очистить корзину просроченные диалоги cleanup trash"
@@ -57,7 +59,7 @@
         type="button"
         @click="runCleanupNow"
         :disabled="isCleaning || store.dialogTrashRetentionDays === null"
-        class="px-3.5 py-1.5 text-xs font-mono font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+        class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 text-xs font-sans font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
       >
         <Trash2 class="w-3.5 h-3.5 text-[var(--accent)]" />
         <span>{{ isCleaning ? 'Очистка...' : 'Очистить просроченные' }}</span>

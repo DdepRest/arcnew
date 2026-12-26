@@ -22,6 +22,7 @@
         <SettingsBlock title="Состояние системы">
           <SettingsRow
             id="system.diag.status"
+            layout="adaptive"
             label="Текущее состояние"
             description="Актуальная нагрузка вычислительного контура и потребление оперативной памяти."
             :tech="telemetryTechText"
@@ -35,6 +36,7 @@
           </SettingsRow>
           <SettingsRow
             id="system.diag.db_engine"
+            layout="adaptive"
             label="Движок базы данных"
             description="Фактический режим хранения, персистентность и поддержка транзакций."
             :tech="dbDiagTech"
@@ -46,6 +48,7 @@
           </SettingsRow>
           <SettingsRow
             id="system.diag.build_meta"
+            layout="adaptive"
             label="Версия и сборка артефакта"
             description="Идентификатор установленной версии A.R.C. и коммита сборки для трассируемости диагностики."
             :tech="buildMetaTech"
@@ -136,15 +139,15 @@
         :badgeText="store.logFpsToConsole ? 'FPS Лог Вкл' : 'Штатный режим'"
       >
         <SettingsBlock title="Журнал и отчёт об ошибках">
-          <SettingsRow id="system.diag.copy_report" label="Выгрузка диагностического отчёта" description="Формирует технический отчёт о конфигурации, статусах моделей и ошибках для разработчиков." data-search="выгрузка диагностического отчета report copy diagnostics логи ошибки техподдержка">
-            <button type="button" @click="handleCopyReport" class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 flex items-center gap-1.5 cursor-pointer">
+          <SettingsRow id="system.diag.copy_report" layout="adaptive" label="Выгрузка диагностического отчёта" description="Формирует технический отчёт о конфигурации, статусах моделей и ошибках для разработчиков." data-search="выгрузка диагностического отчета report copy diagnostics логи ошибки техподдержка">
+            <button type="button" @click="handleCopyReport" class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 flex items-center gap-1.5 cursor-pointer">
               <FileText class="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>{{ isCopied ? '✓ Скопировано' : 'Скопировать отчёт' }}</span>
             </button>
           </SettingsRow>
 
-          <SettingsRow id="system.diag.export_logs" label="Экспорт логов в файл" description="Сохранить файл логов на рабочий стол." data-search="экспорт логов в файл logs export diagnostics log скачать логи">
-            <button type="button" @click="exportPerformanceLogs" class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 cursor-pointer">
+          <SettingsRow id="system.diag.export_logs" layout="adaptive" label="Экспорт логов в файл" description="Сохранить файл логов на рабочий стол." data-search="экспорт логов в файл logs export diagnostics log скачать логи">
+            <button type="button" @click="exportPerformanceLogs" class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-all duration-200 cursor-pointer">
               Скачать arc-diagnostics.log
             </button>
           </SettingsRow>

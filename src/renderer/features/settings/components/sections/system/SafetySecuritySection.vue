@@ -1,5 +1,5 @@
 <template>
-  <section id="section-safety" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-safety" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Система"
@@ -18,7 +18,7 @@
       description="Контроль операций с файлами, системными командами и хранилищем ключей."
       :badgeText="store.requireConfirm ? 'Строгий режим' : 'Без запроса'"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="system.safety.confirm_destructive"
@@ -31,6 +31,7 @@
 
           <SettingsRow
             id="system.safety.shell"
+            layout="adaptive"
             label="Запуск команд терминала"
             description="Политика выполнения системных скриптов и команд."
             termTitle="Shell / CLI"
@@ -41,6 +42,7 @@
 
           <SettingsRow
             id="system.safety.vault"
+            layout="adaptive"
             label="Хранилище секретных ключей"
             :description="vaultBackend ? `Механизм шифрования: ${vaultBackend}` : 'Проверка состояния системного хранилища ключей.'"
             data-search="хранилище секретов ключи api dpapi safeStorage"
@@ -48,15 +50,17 @@
             <StatusBadge :status="vaultBadgeStatus" :label="vaultBadgeLabel" />
           </SettingsRow>
         </div>
+
+        <template #footer>
+          <CrossLink
+            tab="system"
+            sectionId="section-storage"
+            label="Открыть «Данные и хранилище»"
+            description="Резервное копирование базы данных (без ключей)"
+          />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
-
-    <div class="pt-4 border-t border-[var(--arc-divider)] flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span class="text-xs font-sans text-[var(--arc-text-hint)]">
-        Резервное копирование базы данных (без ключей):
-      </span>
-      <CrossLink tab="system" sectionId="section-storage" label="Открыть «Данные и хранилище»" />
-    </div>
   </section>
 </template>
 

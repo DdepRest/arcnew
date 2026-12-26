@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
+import { ARC_GLSL_FINITE_HELPERS } from './reactor-postfx-nan-guard';
 
 /**
  * Subtle linear-HDR Color Grading & Optical Vignette shader (preserved contrast transform).
@@ -27,9 +28,11 @@ export const ColorGradingVignetteShader = {
     uniform float uVignette;
     varying vec2 vUv;
 
+    ${ARC_GLSL_FINITE_HELPERS}
     void main() {
       vec4 texel = texture2D(tDiffuse, vUv);
-      vec3 col = texel.rgb;
+      vec3 col = arcSanitizeVec3(texel.rgb, vec3(0.0));
+      float outAlpha = clamp(arcSanitizeFloat(texel.a, 1.0), 0.0, 1.0);
 
       // Subtle filmic saturation & gentle midtone contrast in linear HDR without crushing darks
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -44,7 +47,7 @@ export const ColorGradingVignetteShader = {
         col *= vig;
       }
 
-      gl_FragColor = vec4(col, texel.a);
+      gl_FragColor = vec4(arcSanitizeVec3(col, vec3(0.0)), outAlpha);
     }
   `,
 };
@@ -82,14 +85,16 @@ const ARC_OUTPUT_FRAGMENT_SHADER = /* glsl */ `
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
 
+  ${ARC_GLSL_FINITE_HELPERS}
   varying vec2 vUv;
 
   void main() {
     vec4 texel = texture2D(tDiffuse, vUv);
-    vec3 col = texel.rgb;
+    vec3 col = arcSanitizeVec3(texel.rgb, vec3(0.0));
+    float outAlpha = clamp(arcSanitizeFloat(texel.a, 1.0), 0.0, 1.0);
 
     if (uBloomEnabled > 0.5) {
-      col += texture2D(tBloom, vUv).rgb;
+      col += arcSanitizeVec3(texture2D(tBloom, vUv).rgb, vec3(0.0));
     }
 
     if (uGradeEnabled > 0.5) {
@@ -104,7 +109,7 @@ const ARC_OUTPUT_FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
-    gl_FragColor = vec4(col, texel.a);
+    gl_FragColor = vec4(arcSanitizeVec3(col, vec3(0.0)), outAlpha);
 
     // Exact Three.js r174 OutputShader tone mapping sequence
     #ifdef LINEAR_TONE_MAPPING

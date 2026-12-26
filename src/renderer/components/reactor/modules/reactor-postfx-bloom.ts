@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 import { LuminosityHighPassShader } from 'three/examples/jsm/shaders/LuminosityHighPassShader.js';
+import {
+  ARC_GLSL_FINITE_HELPERS,
+  buildSanitizedHighPassFragmentShader,
+} from './reactor-postfx-nan-guard';
 
 export const ARC_BLOOM_KERNEL_RADII = [3, 5, 7, 9, 11] as const;
 
@@ -68,14 +72,15 @@ export function computeLinearGaussianKernel(kernelRadius: number): LinearGaussia
 }
 
 export function buildLinearBlurFragmentShader(kernel: LinearGaussianKernel): string {
-  const tapLines = kernel.offsets.map((offset, i) => `        uvOffset = texelStep * ${offset.toFixed(9)}; diffuseSum += (texture2D(colorTexture, vUv + uvOffset).rgb + texture2D(colorTexture, vUv - uvOffset).rgb) * ${kernel.weights[i].toFixed(9)};`).join('\n');
+  const tapLines = kernel.offsets.map((offset, i) => `        uvOffset = texelStep * ${offset.toFixed(9)}; diffuseSum += (arcSanitizeVec3(texture2D(colorTexture, vUv + uvOffset).rgb, vec3(0.0)) + arcSanitizeVec3(texture2D(colorTexture, vUv - uvOffset).rgb, vec3(0.0))) * ${kernel.weights[i].toFixed(9)};`).join('\n');
   return /* glsl */ `
       varying vec2 vUv; uniform sampler2D colorTexture; uniform vec2 invSize; uniform vec2 direction;
+      ${ARC_GLSL_FINITE_HELPERS}
       void main() {
         vec2 texelStep = direction * invSize; vec2 uvOffset;
-        vec3 diffuseSum = texture2D(colorTexture, vUv).rgb * ${kernel.centerWeight.toFixed(9)};
+        vec3 diffuseSum = arcSanitizeVec3(texture2D(colorTexture, vUv).rgb, vec3(0.0)) * ${kernel.centerWeight.toFixed(9)};
 ${tapLines}
-        gl_FragColor = vec4(diffuseSum, 1.0);
+        gl_FragColor = vec4(arcSanitizeVec3(diffuseSum, vec3(0.0)), 1.0);
       }`;
 }
 
@@ -112,8 +117,15 @@ function createBloomCompositeMaterial(nMips: number): THREE.ShaderMaterial {
     vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
       varying vec2 vUv; uniform sampler2D blurTexture1; uniform sampler2D blurTexture2; uniform sampler2D blurTexture3; uniform sampler2D blurTexture4; uniform sampler2D blurTexture5; uniform vec4 bloomWeights[NUM_MIPS];
+      ${ARC_GLSL_FINITE_HELPERS}
       void main() {
-        gl_FragColor = bloomWeights[0] * texture2D(blurTexture1, vUv) + bloomWeights[1] * texture2D(blurTexture2, vUv) + bloomWeights[2] * texture2D(blurTexture3, vUv) + bloomWeights[3] * texture2D(blurTexture4, vUv) + bloomWeights[4] * texture2D(blurTexture5, vUv);
+        vec3 b1 = arcSanitizeVec3(texture2D(blurTexture1, vUv).rgb, vec3(0.0));
+        vec3 b2 = arcSanitizeVec3(texture2D(blurTexture2, vUv).rgb, vec3(0.0));
+        vec3 b3 = arcSanitizeVec3(texture2D(blurTexture3, vUv).rgb, vec3(0.0));
+        vec3 b4 = arcSanitizeVec3(texture2D(blurTexture4, vUv).rgb, vec3(0.0));
+        vec3 b5 = arcSanitizeVec3(texture2D(blurTexture5, vUv).rgb, vec3(0.0));
+        vec3 sum = bloomWeights[0].rgb * b1 + bloomWeights[1].rgb * b2 + bloomWeights[2].rgb * b3 + bloomWeights[3].rgb * b4 + bloomWeights[4].rgb * b5;
+        gl_FragColor = vec4(arcSanitizeVec3(sum, vec3(0.0)), 1.0);
       }`,
   });
 }
@@ -214,7 +226,7 @@ export class ArcLinearBloomPass extends Pass {
       depthWrite: false,
       uniforms: this.highPassUniforms,
       vertexShader: LuminosityHighPassShader.vertexShader,
-      fragmentShader: LuminosityHighPassShader.fragmentShader,
+      fragmentShader: buildSanitizedHighPassFragmentShader(),
     });
 
     this.compositeMaterial = createBloomCompositeMaterial(this.nMips);

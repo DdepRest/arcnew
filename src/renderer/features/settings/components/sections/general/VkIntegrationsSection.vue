@@ -1,5 +1,5 @@
 <template>
-  <section id="section-integrations" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-integrations" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
@@ -18,7 +18,7 @@
       description="Поисковая система для проверки фактов и переход к настройкам VK Музыки."
       :badgeText="providerLabel"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="integrations.web_search.enabled"
@@ -36,6 +36,7 @@
             label="Поисковая система"
             description="Сервис для запросов (DuckDuckGo работает без ключа API)."
             data-search="провайдер веб-поиска search provider duckduckgo tavily serper"
+            layout="adaptive"
           >
             <div class="w-full sm:w-56 shrink-0">
               <ArcSelect
@@ -51,15 +52,17 @@
             </div>
           </SettingsRow>
         </div>
+
+        <template #footer>
+          <CrossLink
+            tab="core"
+            sectionId="section-widgets"
+            label="Открыть «Панели и виджеты»"
+            description="Плейлист VK Музыки и виджет"
+          />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
-
-    <div class="pt-4 border-t border-[var(--arc-divider)] flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span class="text-xs font-sans text-[var(--arc-text-hint)]">
-        Плейлист VK Музыки и виджет:
-      </span>
-      <CrossLink tab="core" sectionId="section-widgets" label="Открыть «Панели и виджеты»" />
-    </div>
   </section>
 </template>
 

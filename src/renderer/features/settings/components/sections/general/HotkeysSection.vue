@@ -1,5 +1,5 @@
 <template>
-  <section id="section-hotkeys" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-hotkeys" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
@@ -33,7 +33,7 @@
       </div>
     </SettingsNotice>
 
-    <div class="flex flex-col gap-6">
+    <div class="flex flex-col gap-5 sm:gap-6">
       <SettingsGroup
         v-for="(category, idx) in categories"
         :key="category.id"
@@ -42,7 +42,7 @@
         :description="category.desc"
         :badgeText="`${getHotkeysByCategory(category.id).length} команд`"
       >
-        <SettingsBlock variant="plain">
+        <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow
               v-for="hk in getHotkeysByCategory(category.id)"
@@ -50,6 +50,7 @@
               :id="'shortcuts.' + hk.id"
               :label="hk.label"
               :tech="hk.id"
+              layout="adaptive"
             >
               <template v-if="hasCommandConflict(hk.id)" #badge>
                 <span class="text-xs font-sans font-semibold text-[var(--status-warn)]">

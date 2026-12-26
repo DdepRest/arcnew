@@ -157,7 +157,7 @@ export function createReactorMaterials(
       '#include <opaque_fragment>',
       `vec3 arcSpecCoat = max( outgoingLight - totalDiffuse, vec3( 0.0 ) );
       float arcDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
-      float arcRimFresnel = pow( 1.0 - arcDotNV, 2.50 );
+      float arcRimFresnel = pow( max( 1.0 - arcDotNV, 1e-4 ), 2.50 );
       vec3 arcBevelGlint = vec3( 0.78, 0.82, 0.88 ) * arcRimFresnel * 0.24;
       float arcDiagPos = dot( geometryPosition.xy, vec2( 0.66, 0.75 ) ) + dot( geometryViewDir.xy, vec2( 3.5, 3.5 ) ) - 0.14;
       float arcDiagBand = smoothstep( -0.58, -0.04, arcDiagPos ) * ( 1.0 - smoothstep( 0.08, 0.54, arcDiagPos ) )

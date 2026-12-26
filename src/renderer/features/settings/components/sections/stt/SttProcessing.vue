@@ -8,7 +8,7 @@ const settingsStore = useSettingsStore();
 </script>
 
 <template>
-  <div class="flex flex-col divide-y divide-[var(--arc-hairline)]">
+  <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
     <!-- Умная автокоррекция текста -->
     <SettingsRow
       id="stt.ai_preprocess"

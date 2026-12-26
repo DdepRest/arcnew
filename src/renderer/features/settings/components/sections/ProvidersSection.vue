@@ -253,7 +253,7 @@ onMounted(loadProviders);
 </script>
 
 <template>
-  <section id="section-providers" class="flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans scroll-mt-14">
+  <section id="section-providers" class="flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)] font-sans scroll-mt-14">
     <SettingsSectionHeader variant="workspace" categoryLabel="Интеллект" title="Облачные провайдеры" description="Подключение внешних API-сервисов, безопасное хранение ключей и локальные серверы по IP." :statusLabel="providersHeaderStatus.label" :statusTone="providersHeaderStatus.tone" :blockCountText="`${aiStore.providers.length} подключено`" :compactOnMobile="true" :icon="Cloud">
       <template #summary>
         <SettingsSummaryStrip :items="summaryItems" />
@@ -261,7 +261,7 @@ onMounted(loadProviders);
     </SettingsSectionHeader>
 
     <SettingsGroup indexLabel="01" title="Добавить провайдера" description="Выберите готовый шаблон, задайте ключ Google Gemini или подключите локальный сервер по IP.">
-      <div class="py-3.5 border-y border-[var(--arc-divider)] flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+      <div class="rounded-[14px] bg-[var(--arc-block)] border border-[var(--arc-edge-strong)] px-3.5 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div class="flex flex-col gap-1 min-w-0">
           <span class="text-[13.5px] font-sans font-semibold text-[var(--arc-text-primary)]">Подключение API и локальных серверов</span>
           <span class="text-xs font-sans text-[var(--arc-text-hint)]">OpenRouter, OpenAI, DeepSeek, Anthropic, Groq, FreeLLMAPI и LM Studio.</span>
@@ -360,12 +360,9 @@ onMounted(loadProviders);
         />
       </div>
 
-      <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
-        <span class="text-xs font-sans text-[var(--arc-text-hint)]">Связанные разделы:</span>
-        <div class="flex flex-wrap items-center gap-4">
-          <CrossLink label="Маршрутизация и потоковый вывод" tab="intelligence" sectionId="section-routing" />
-          <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local-ai" />
-        </div>
+      <div class="rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] p-2.5 sm:p-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+        <CrossLink label="Маршрутизация и потоковый вывод" tab="intelligence" sectionId="section-routing" />
+        <CrossLink label="Локальный ИИ (GGUF / Ollama)" tab="intelligence" sectionId="section-local-ai" />
       </div>
     </SettingsGroup>
 

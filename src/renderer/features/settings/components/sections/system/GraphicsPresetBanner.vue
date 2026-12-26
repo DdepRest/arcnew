@@ -31,7 +31,7 @@
             type="button"
             :disabled="isDiagLocked"
             @click="store.resetGraphicsPresetToDefault()"
-            class="px-2.5 py-0.5 rounded-[6px] text-xs font-mono border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
+            class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-[6px] text-xs font-sans font-medium border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
           >
             Сбросить профиль
           </button>
@@ -47,7 +47,7 @@
           type="button"
           :disabled="isDiagLocked || store.showcaseActive"
           @click="runPresetBenchmark()"
-          class="px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
+          class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-sans font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
         >
           {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Автоподбор 5 профилей (16 с)' }}
         </button>
@@ -153,7 +153,7 @@
         type="button"
         :disabled="!store.showcaseActive && isDiagLocked"
         @click="handleShowcaseToggle"
-        class="shrink-0 px-4 py-2 rounded-[10px] text-xs font-mono font-semibold uppercase tracking-wider border transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        class="shrink-0 min-h-[44px] sm:min-h-[36px] px-4 py-2 rounded-[10px] text-xs font-sans font-semibold uppercase tracking-wider border transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         :class="store.showcaseActive
           ? 'bg-[var(--arc-block)] border-[rgba(var(--accent-rgb),0.6)] text-[var(--accent)] hover:bg-[var(--arc-hover)]'
           : 'bg-[var(--arc-selected)] border-[rgba(var(--accent-rgb),0.55)] text-[var(--accent)] hover:bg-[var(--arc-hover)]'"

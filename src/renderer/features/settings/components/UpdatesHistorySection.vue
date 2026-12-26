@@ -4,7 +4,7 @@
     class="settings-scroll-container flex-1 min-h-0 h-full overflow-y-auto arc-scroll bg-transparent text-[var(--arc-text-primary)] px-3 sm:px-6 md:pl-10 md:pr-8 lg:pl-12 lg:pr-10 pt-5 sm:pt-7 pb-24 select-none"
     @scroll="onScroll"
   >
-    <div class="max-w-[1120px] w-full mx-auto flex flex-col gap-7 pb-12">
+    <div :class="getSectionMaxWidthClass(currentSectionId)" class="w-full mx-auto flex flex-col gap-5 sm:gap-6 pb-12">
       <SettingsSectionHeader
         variant="workspace"
         :categoryLabel="isEn ? 'Updates' : 'Обновления'"
@@ -27,7 +27,7 @@
               href="/arc-system-tests.html"
               target="_blank"
               rel="noopener noreferrer"
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer no-underline"
+              class="min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer no-underline"
               :title="isEn ? 'Open verification checklist' : 'Открыть проверочный чеклист'"
             >
               <ClipboardList class="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -38,7 +38,7 @@
               v-if="isTimeline"
               type="button"
               @click="copyLatestReleaseNotes"
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer"
+              class="min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-rail)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer"
               :title="isEn ? 'Copy release notes' : 'Скопировать описание релиза'"
             >
               <Check v-if="copied" class="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -60,15 +60,17 @@
           :description="isEn ? 'Current version info and active voice models' : 'Сведения о текущей версии и используемых голосовых моделях'"
           :badgeText="`v${CURRENT_ARC_VERSION}`"
         >
-          <div class="rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-[var(--arc-text-muted)]">
-            <div class="flex flex-wrap items-center gap-2">
+          <div class="rounded-[12px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 text-xs font-mono text-[var(--arc-text-muted)]">
+            <div class="flex flex-col items-start sm:flex-row sm:flex-wrap sm:items-center gap-2">
               <StatusBadge :status="statusBadgeTone" :label="presentation.statusText" />
-              <span aria-hidden="true">·</span>
-              <span>{{ isEn ? 'Releases logged:' : 'Версий в журнале:' }} {{ ARC_RELEASES.length }}</span>
-              <span aria-hidden="true">·</span>
-              <span>{{ isEn ? 'Total changes:' : 'Всего изменений:' }} {{ totalChangesCount }}</span>
+              <span class="hidden sm:inline" aria-hidden="true">·</span>
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>{{ isEn ? 'Releases logged:' : 'Версий в журнале:' }} {{ ARC_RELEASES.length }}</span>
+                <span aria-hidden="true">·</span>
+                <span>{{ isEn ? 'Total changes:' : 'Всего изменений:' }} {{ totalChangesCount }}</span>
+              </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 lg:pt-0 border-t border-[var(--arc-divider)] lg:border-t-0">
               <span>STT: GigaAM CTC 220M</span>
               <span aria-hidden="true">·</span>
               <span>TTS: Silero v5.6</span>
@@ -95,7 +97,7 @@
                   :key="tab.id"
                   type="button"
                   @click="activeFilter = tab.id"
-                  class="px-3 py-1.5 rounded-[8px] text-xs font-mono transition cursor-pointer"
+                  class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-[8px] text-xs font-sans font-medium transition cursor-pointer"
                   :class="activeFilter === tab.id
                     ? 'bg-[var(--arc-selected)] text-[var(--arc-text-primary)] font-semibold border border-[var(--arc-hairline)]'
                     : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
@@ -168,7 +170,7 @@
 
                 <button
                   type="button"
-                  class="p-1.5 rounded-[8px] bg-[var(--arc-rail)] border border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] shrink-0 mt-1 cursor-pointer"
+                  class="min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] flex items-center justify-center p-1.5 rounded-[8px] bg-[var(--arc-rail)] border border-[var(--arc-hairline)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] shrink-0 mt-1 cursor-pointer"
                   :aria-label="expandedVersions[rel.version] ? 'Collapse' : 'Expand'"
                 >
                   <ChevronDown
@@ -234,6 +236,7 @@ import SettingsSummaryStrip from './primitives/SettingsSummaryStrip.vue';
 import StatusBadge from './primitives/StatusBadge.vue';
 import AppUpdatesSection from './sections/general/AppUpdatesSection.vue';
 import { ARC_RELEASES, CURRENT_ARC_VERSION, CURRENT_ARC_BUILD } from '../config/releases.registry';
+import { getSectionMaxWidthClass } from '../config/settings-layout.registry';
 import {
   UPDATE_FILTER_OPTIONS,
   CHANGE_TYPE_META,

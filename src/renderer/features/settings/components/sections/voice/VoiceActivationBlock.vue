@@ -1,7 +1,6 @@
 <template>
   <SettingsDisclosure
     id="voice.calibration_disclosure"
-    variant="plain"
     title="Калибровка шума и порог срабатывания (VAD)"
     description="Редкие параметры отсечения фонового шума и чувствительности микрофона."
     :badgeText="badgeText"
@@ -14,6 +13,7 @@
         label="Автокалибровка фонового шума"
         description="Измеряет тишину в комнате и подбирает оптимальный порог срабатывания."
         data-search="калибровка шума микрофона voice calibration порог тишины"
+        layout="adaptive"
       >
         <div class="flex flex-wrap items-center gap-3 shrink-0">
           <StatusBadge

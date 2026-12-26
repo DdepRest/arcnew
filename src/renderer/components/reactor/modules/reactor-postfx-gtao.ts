@@ -20,6 +20,11 @@ import {
   type RenderTargetLike,
   type UniformLike,
 } from './reactor-postfx-gtao-blend';
+import {
+  patchGtaoBlendMaterialForNaNSafety,
+  patchGtaoMaterialForNaNSafety,
+  patchPdMaterialForNaNSafety,
+} from './reactor-postfx-nan-guard';
 
 export type ArcGtaoAdapterMode = 'in-place' | 'fallback-default';
 
@@ -161,6 +166,12 @@ export function attachArcGtaoAdapter(
     restorePassStockFallback(pass);
     return makeFallbackResult();
   }
+
+  // ARC-NAN-GUARD: harden Three.js r174 GTAO / PoissonDenoise / stock Blend shaders
+  // against HalfFloat NaN generation and stale `discard;` pixels under suppressed clears.
+  patchGtaoMaterialForNaNSafety(internals.gtaoMaterial);
+  patchPdMaterialForNaNSafety(internals.pdMaterial);
+  patchGtaoBlendMaterialForNaNSafety(internals.blendMaterial);
 
   const createRt =
     options?.createRenderTarget ??

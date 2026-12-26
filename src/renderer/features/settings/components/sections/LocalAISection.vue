@@ -132,7 +132,7 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
 </script>
 
 <template>
-  <section id="section-local-ai" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)] font-sans">
+  <section id="section-local-ai" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)] font-sans">
     <!-- Уровень 1: Workspace Header + Сводка локального контура -->
     <SettingsSectionHeader 
       variant="workspace"
@@ -155,7 +155,7 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
       title="Управление локальным ИИ"
       description="Включение обработки запросов на вашем ПК и разрешение фоновой загрузки моделей."
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="localai.master"
@@ -185,16 +185,14 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
           </SettingsRow>
         </div>
 
-        <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
-          <span class="text-xs font-sans text-[var(--arc-text-hint)]">
-            Приоритет «Облако ↔ Локальная» и офлайн-режим задаются в маршрутизации.
-          </span>
-          <CrossLink 
-            label="Приоритеты и офлайн-режим" 
-            tab="intelligence" 
-            sectionId="section-routing" 
+        <template #footer>
+          <CrossLink
+            label="Приоритеты и офлайн-режим"
+            description="Настройка переключения «Облако ↔ Локальная»"
+            tab="intelligence"
+            sectionId="section-routing"
           />
-        </div>
+        </template>
       </SettingsBlock>
     </SettingsGroup>
 
@@ -260,17 +258,16 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
         />
       </div>
 
-      <!-- Связанные разделы -->
-      <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
-        <CrossLink 
-          label="Подключить локальный сервер по IP (FreeAPILLM 127.0.0.1:3067)" 
-          tab="intelligence" 
-          sectionId="section-providers" 
+      <div class="rounded-[12px] bg-[var(--arc-well)] border border-[var(--arc-hairline)] p-2.5 sm:p-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+        <CrossLink
+          label="Подключить локальный сервер по IP (FreeAPILLM 127.0.0.1:3067)"
+          tab="intelligence"
+          sectionId="section-providers"
         />
-        <CrossLink 
-          label="Менеджер весов и памяти (Model Hub)" 
-          tab="intelligence" 
-          sectionId="section-models" 
+        <CrossLink
+          label="Менеджер весов и памяти (Model Hub)"
+          tab="intelligence"
+          sectionId="section-models"
         />
       </div>
     </SettingsGroup>

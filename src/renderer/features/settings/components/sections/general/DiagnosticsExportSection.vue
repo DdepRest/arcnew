@@ -2,6 +2,7 @@
   <div v-if="embedded" class="border-t border-[var(--arc-divider)]">
     <SettingsRow
       id="general.diagnostics.export"
+      layout="adaptive"
       label="Экспорт полного отчёта (JSON)"
       description="Формирует обезличенный отчёт (ОС, GPU, БД, конфигурация) через системный диалог с уведомлением о результате."
       data-search="диагностика экспорт отчет json system:export-diagnostics логи general.diagnostics.export"
@@ -10,7 +11,7 @@
         type="button"
         :disabled="isExporting"
         @click="runExportDiagnostics"
-        class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+        class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
       >
         <Download class="w-3.5 h-3.5 text-[var(--accent)]" />
         <span>{{ isExporting ? 'Экспорт...' : 'Скачать отчёт JSON' }}</span>
@@ -18,7 +19,7 @@
     </SettingsRow>
   </div>
 
-  <section v-else id="section-diagnostics-export" class="scroll-mt-14 flex flex-col gap-8 text-[var(--arc-text-primary)]">
+  <section v-else id="section-diagnostics-export" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <!-- Уровень 1: Workspace Header + HUD Readout Strip -->
     <SettingsSectionHeader
       variant="workspace"
@@ -28,6 +29,7 @@
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
       blockCountText="1 функциональная группа"
+      :compactOnMobile="true"
       :icon="Activity"
     >
       <template #summary>
@@ -45,6 +47,7 @@
       <SettingsBlock>
         <SettingsRow
           id="general.diagnostics.export"
+          layout="adaptive"
           label="Экспорт диагностического отчёта (JSON)"
           description="Формирует безопасный отчёт без паролей и персональных данных для анализа неполадок и отправки разработчикам."
           data-search="диагностика экспорт отчет json system:export-diagnostics логи"
@@ -53,19 +56,21 @@
             type="button"
             :disabled="isExporting"
             @click="runExportDiagnostics"
-            class="px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-mono font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+            class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-xs font-sans font-medium text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[rgba(var(--accent-rgb),0.4)] transition-all duration-200 flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
           >
             <Download class="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>{{ isExporting ? 'Экспорт...' : 'Экспорт отчёта JSON' }}</span>
           </button>
         </SettingsRow>
 
-        <div class="px-5 py-3 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-well)]">
-          <span class="text-xs font-mono text-[var(--arc-text-machine)]">
-            Бенчмарк пресетов графики и детальные логи рендера:
-          </span>
-          <CrossLink tab="system" sectionId="section-diagnostics" label="Открыть раздел Система → Диагностика" />
-        </div>
+        <template #footer>
+          <CrossLink
+            tab="system"
+            sectionId="section-diagnostics"
+            label="Открыть раздел Система → Диагностика"
+            description="Бенчмарк пресетов графики и детальные логи рендера"
+          />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
   </section>

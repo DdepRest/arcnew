@@ -1,5 +1,5 @@
 <template>
-  <section id="section-performance" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-performance" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Система"
@@ -18,10 +18,11 @@
       description="Снизьте FPS, чтобы уменьшить нагрев и шум вентиляторов, или выберите готовый профиль."
       :badgeText="store.targetFps === 'auto' ? 'Авто FPS' : `${store.targetFps} FPS`"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="system.perf.target_fps"
+            layout="adaptive"
             label="Целевая частота кадров (FPS)"
             description="Лимит кадров 3D-сцены для снижения нагрузки на видеокарту."
             data-search="целевая частота кадров target fps частота кадров 30 60 auto ограничение gpu"
@@ -53,28 +54,26 @@
             description="Готовый набор настроек 3D-ядра от экономичного до максимального."
             data-search="качество графики реактора graphics quality eco balanced highfidelity cinematic ultra экономичный сбалансированный высокая четкость кинематографичный ультра low medium high"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2.5 w-full">
-              <div class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button
-                  v-for="q in presetOrder"
-                  :key="q"
-                  type="button"
-                  @click="store.applyGraphicsPreset(q)"
-                  class="min-h-[44px] sm:min-h-[36px] px-2.5 py-1 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-                  :class="store.graphicsPreset === q
-                    ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold'
-                    : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
-                  :aria-pressed="store.graphicsPreset === q ? 'true' : 'false'"
-                >
-                  {{ presetMeta[q].titleRu }}
-                </button>
-              </div>
-              <CrossLink tab="system" sectionId="section-graphics" label="Тонкая настройка 3D-ядра" />
+            <div class="inline-flex flex-wrap max-w-full gap-1 bg-[var(--arc-well)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
+              <button
+                v-for="q in presetOrder"
+                :key="q"
+                type="button"
+                @click="store.applyGraphicsPreset(q)"
+                class="min-h-[44px] sm:min-h-[36px] px-2.5 py-1 rounded-[7px] text-xs font-sans transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                :class="store.graphicsPreset === q
+                  ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold'
+                  : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent'"
+                :aria-pressed="store.graphicsPreset === q ? 'true' : 'false'"
+              >
+                {{ presetMeta[q].titleRu }}
+              </button>
             </div>
           </SettingsRow>
 
           <SettingsRow
             id="system.perf.fps_overlay"
+            layout="adaptive"
             label="Счётчик FPS на экране"
             description="Отображение частоты кадров включается в разделе панелей и виджетов."
             data-search="показывать оверлей fps на экране виджет fps overlay счетчик"
@@ -100,6 +99,10 @@
             </div>
           </SettingsRow>
         </div>
+
+        <template #footer>
+          <CrossLink tab="system" sectionId="section-graphics" label="Тонкая настройка 3D-ядра" description="MSAA, PBR-текстуры, тени и Bloom" />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
   </section>

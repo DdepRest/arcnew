@@ -22,6 +22,7 @@
     <!-- 2. LLM Response Cache Stats & Clear -->
     <SettingsRow
       id="system.storage.llmCache"
+      layout="adaptive"
       label="Кэш ответов LLM"
       description="Точный кэш одиночных ответов (TTL 24 ч, до 500 записей / 50 МБ)."
       :tech="llmCacheTechText"
@@ -31,7 +32,7 @@
         type="button"
         :disabled="isClearingLlmCache"
         @click="clearLlmCache"
-        class="px-4 py-1.5 text-xs font-mono tabular-nums font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] transition-all duration-200 cursor-pointer disabled:opacity-50"
+        class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs font-sans font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] transition-all duration-200 cursor-pointer disabled:opacity-50"
       >
         {{ isClearingLlmCache ? 'Очистка...' : 'Очистить кэш LLM' }}
       </button>
@@ -40,6 +41,7 @@
     <!-- 3. Synthesized Audio Cache Stats & Clear (replaces stub with real TTS audio cache) -->
     <SettingsRow
       id="system.storage.cache"
+      layout="adaptive"
       label="Кэш синтезированных аудиофайлов"
       description="Повторные фразы Silero TTS воспроизводятся мгновенно из памяти без повторной генерации."
       :tech="audioCacheTechText"
@@ -49,7 +51,7 @@
         type="button"
         :disabled="isClearingAudioCache"
         @click="clearAudioCache"
-        class="px-4 py-1.5 text-xs font-mono tabular-nums font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] transition-all duration-200 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+        class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs font-sans font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] hover:border-[var(--arc-border-focus,var(--arc-hairline))] transition-all duration-200 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
       >
         <Trash2 class="w-3.5 h-3.5 text-[var(--status-err)]" />
         <span>{{ isClearingAudioCache ? 'Очистка...' : 'Очистить кэш' }}</span>
@@ -57,7 +59,7 @@
     </SettingsRow>
 
     <!-- Audio Cache Telemetry Grid -->
-    <div class="px-4 sm:px-5 py-3.5 bg-[var(--arc-plane)]/40 flex flex-col gap-3">
+    <div class="px-4 sm:px-5 py-3.5 bg-[var(--arc-well)] flex flex-col gap-3">
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono tabular-nums">
         <div class="p-3 rounded-lg bg-[var(--arc-plane)] border border-[var(--arc-hairline)] flex flex-col gap-1">
           <span class="text-[var(--arc-text-muted)]">В памяти (RAM)</span>
@@ -104,8 +106,7 @@
       <span>Режим тестирования активен: аудио-кэш автоматически сбрасывается перед каждой фразой.</span>
     </div>
 
-    <!-- CrossLinks Footer -->
-    <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[var(--arc-plane)]/40">
+    <template #footer>
       <CrossLink
         label="Маршрутизация и оркестрация ИИ"
         tab="intelligence"
@@ -116,7 +117,7 @@
         tab="voice"
         sectionId="section-tts"
       />
-    </div>
+    </template>
   </SettingsBlock>
 </template>
 

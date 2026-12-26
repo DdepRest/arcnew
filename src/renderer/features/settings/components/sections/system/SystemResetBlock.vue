@@ -56,7 +56,7 @@
             data-testid="open-ui-reset-btn"
             :disabled="isResettingUi || isResettingData"
             @click="showUiModal = true"
-            class="px-4 py-1.5 text-xs font-mono font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+            class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs font-sans font-medium rounded-[10px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
           >
             <RotateCcw class="w-3.5 h-3.5 text-[var(--status-warn)]" />
             <span>{{ isResettingUi ? 'Сброс параметров...' : 'Сбросить параметры UI...' }}</span>
@@ -145,7 +145,7 @@
             data-testid="open-data-reset-btn"
             :disabled="!canResetSystem || isResettingData || isResettingUi"
             @click="showDataModal = true"
-            class="px-4 py-1.5 text-xs font-mono font-medium rounded-[10px] bg-[var(--arc-plane)] text-[var(--status-err)] border border-[var(--status-err)]/35 hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+            class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs font-sans font-medium rounded-[10px] bg-[var(--arc-plane)] text-[var(--status-err)] border border-[var(--status-err)]/35 hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
           >
             <AlertTriangle class="w-3.5 h-3.5" />
             <span>{{ isResettingData ? 'Сброс данных...' : 'Сбросить данные приложения...' }}</span>
@@ -196,7 +196,7 @@
           type="button"
           :disabled="isResettingUi"
           @click="showUiModal = false"
-          class="px-4 py-1.5 rounded-[10px] text-xs font-mono font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
+          class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] text-xs font-sans font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
         >
           Отмена
         </button>
@@ -205,7 +205,7 @@
           data-testid="confirm-ui-reset-btn"
           :disabled="isResettingUi"
           @click="confirmUiReset"
-          class="px-4 py-1.5 rounded-[10px] text-xs font-mono font-semibold bg-[var(--arc-plane)] border border-[var(--status-warn)]/40 text-[var(--status-warn)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
+          class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] text-xs font-sans font-semibold bg-[var(--arc-plane)] border border-[var(--status-warn)]/40 text-[var(--status-warn)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
         >
           {{ isResettingUi ? 'Сброс...' : 'Да, сбросить параметры UI' }}
         </button>
@@ -246,7 +246,7 @@
           type="button"
           :disabled="isResettingData"
           @click="showDataModal = false"
-          class="px-4 py-1.5 rounded-[10px] text-xs font-mono font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
+          class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] text-xs font-sans font-medium bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
         >
           Отмена
         </button>
@@ -255,7 +255,7 @@
           data-testid="confirm-data-reset-btn"
           :disabled="isResettingData"
           @click="confirmAppDataReset"
-          class="px-4 py-1.5 rounded-[10px] text-xs font-mono font-semibold bg-[var(--status-err)] text-[var(--arc-frame)] hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+          class="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-[10px] text-xs font-sans font-semibold bg-[var(--status-err)] text-[var(--arc-frame)] hover:opacity-90 transition cursor-pointer disabled:opacity-50"
         >
           {{ isResettingData ? 'Очистка и перезапуск...' : 'Да, сбросить данные и перезапустить' }}
         </button>

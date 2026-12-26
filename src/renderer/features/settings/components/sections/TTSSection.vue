@@ -39,7 +39,7 @@ const stopVoice = () => {
 </script>
 
 <template>
-  <section id="section-tts" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-tts" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Голос"
@@ -56,20 +56,21 @@ const stopVoice = () => {
       </template>
     </SettingsSectionHeader>
 
-    <div id="section-tts-content" class="flex flex-col gap-6">
+    <div id="section-tts-content" class="flex flex-col gap-5 sm:gap-6">
       <SettingsGroup
         indexLabel="01"
         title="Голос и звучание"
         description="Выбор диктора, громкость и темп речи."
         :badgeText="`${settingsStore.ttsSampleRate} Гц`"
       >
-        <SettingsBlock variant="plain">
+        <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow
               id="tts.preset"
               label="Голос диктора (Silero TTS)"
               description="Выберите тембр голоса и прослушайте тестовую фразу."
               data-search="голосовой профиль voice preset спикер speaker диктор"
+              layout="adaptive"
             >
               <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                 <div class="w-full sm:w-52 shrink-0">
@@ -119,72 +120,75 @@ const stopVoice = () => {
               />
             </SettingsRow>
 
-            <SettingsDisclosure
-              id="tts-advanced"
-              variant="plain"
-              testId="tts-advanced-disclosure"
-              title="Расширенные параметры синтеза"
-              :badgeText="`${ttsStatus.activeEngineLabel} · ${settingsStore.ttsSampleRate} Гц`"
-            >
-              <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
-                <SettingsRow
-                  id="tts.provider"
-                  data-setting-id="tts.provider"
-                  label="TTS-движок"
-                  description="Выбор базового движка синтеза речи (Auto / Silero / Edge / Native SAPI)."
-                  data-search="провайдер синтеза речи tts provider auto silero edge native sapi движок"
-                >
-                  <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-                    <span class="px-2.5 py-1.5 rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-sans text-[var(--arc-text-muted)]">
-                      Подтверждён: <strong class="font-mono font-medium text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
-                    </span>
-                    <div class="w-full sm:w-60 shrink-0">
-                      <ArcSelect
-                        :model-value="settingsStore.ttsProvider"
-                        :options="providerOptions"
-                        @update:model-value="onProviderValueChange"
-                      />
+            <div class="p-2.5 sm:p-3 bg-[var(--arc-well)]">
+              <SettingsDisclosure
+                id="tts-advanced"
+                testId="tts-advanced-disclosure"
+                title="Расширенные параметры синтеза"
+                :badgeText="`${ttsStatus.activeEngineLabel} · ${settingsStore.ttsSampleRate} Гц`"
+              >
+                <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
+                  <SettingsRow
+                    id="tts.provider"
+                    data-setting-id="tts.provider"
+                    label="TTS-движок"
+                    description="Выбор базового движка синтеза речи (Auto / Silero / Edge / Native SAPI)."
+                    data-search="провайдер синтеза речи tts provider auto silero edge native sapi движок"
+                    layout="adaptive"
+                  >
+                    <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                      <span class="px-2.5 py-1.5 rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] bg-[var(--arc-well)] text-xs font-sans text-[var(--arc-text-muted)]">
+                        Подтверждён: <strong class="font-mono font-medium text-[var(--arc-text-primary)]">{{ ttsStatus.activeEngineLabel }}</strong>
+                      </span>
+                      <div class="w-full sm:w-60 shrink-0">
+                        <ArcSelect
+                          :model-value="settingsStore.ttsProvider"
+                          :options="providerOptions"
+                          @update:model-value="onProviderValueChange"
+                        />
+                      </div>
+                    </div>
+                  </SettingsRow>
+
+                  <div class="px-3.5 sm:px-5 py-4">
+                    <div id="tts.pitch" data-setting-id="tts.pitch" data-search="тон голоса tts pitch высота">
+                      <ArcSlider v-model="settingsStore.ttsPitch" :min="-20" :max="20" :step="1" unit="%" label="Тон голоса (Pitch)" :show-value="true" />
                     </div>
                   </div>
-                </SettingsRow>
 
-                <div class="px-3.5 sm:px-5 py-4">
-                  <div id="tts.pitch" data-setting-id="tts.pitch" data-search="тон голоса tts pitch высота">
-                    <ArcSlider v-model="settingsStore.ttsPitch" :min="-20" :max="20" :step="1" unit="%" label="Тон голоса (Pitch)" :show-value="true" />
-                  </div>
+                  <SettingsRow
+                    id="tts.sample_rate"
+                    data-setting-id="tts.sample_rate"
+                    label="Частота дискретизации"
+                    description="Более высокая частота делает звучание чище."
+                    data-search="качество звука частота дискретизации sample rate 48000"
+                    layout="adaptive"
+                  >
+                    <div class="w-full sm:w-36 shrink-0">
+                      <ArcSelect
+                        :model-value="settingsStore.ttsSampleRate"
+                        :options="[
+                          { label: '8000 Гц', value: 8000 },
+                          { label: '24000 Гц', value: 24000 },
+                          { label: '48000 Гц', value: 48000 }
+                        ]"
+                        @update:model-value="onSampleRateChange"
+                      />
+                    </div>
+                  </SettingsRow>
+
+                  <SettingsRow
+                    id="tts.dsp"
+                    data-setting-id="tts.dsp"
+                    label="Аналоговый тембр (WebAudio DSP)"
+                    description="Дополнительная фильтрация звука в браузере."
+                    data-search="эффект робота webaudio dsp фильтрация"
+                  >
+                    <ArcToggle v-model="settingsStore.voiceDspEnabled" />
+                  </SettingsRow>
                 </div>
-
-                <SettingsRow
-                  id="tts.sample_rate"
-                  data-setting-id="tts.sample_rate"
-                  label="Частота дискретизации"
-                  description="Более высокая частота делает звучание чище."
-                  data-search="качество звука частота дискретизации sample rate 48000"
-                >
-                  <div class="w-full sm:w-36 shrink-0">
-                    <ArcSelect
-                      :model-value="settingsStore.ttsSampleRate"
-                      :options="[
-                        { label: '8000 Гц', value: 8000 },
-                        { label: '24000 Гц', value: 24000 },
-                        { label: '48000 Гц', value: 48000 }
-                      ]"
-                      @update:model-value="onSampleRateChange"
-                    />
-                  </div>
-                </SettingsRow>
-
-                <SettingsRow
-                  id="tts.dsp"
-                  data-setting-id="tts.dsp"
-                  label="Аналоговый тембр (WebAudio DSP)"
-                  description="Дополнительная фильтрация звука в браузере."
-                  data-search="эффект робота webaudio dsp фильтрация"
-                >
-                  <ArcToggle v-model="settingsStore.voiceDspEnabled" />
-                </SettingsRow>
-              </div>
-            </SettingsDisclosure>
+              </SettingsDisclosure>
+            </div>
 
             <div class="px-3.5 sm:px-5 py-3.5 flex flex-col gap-3 bg-[var(--arc-well)]">
               <div v-if="uiStore.reactorState === 'speaking'" class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-plane)]">
@@ -248,7 +252,7 @@ const stopVoice = () => {
         description="Ударения, буква Ё, числительные и режим посимвольной диктовки кода."
         :badgeText="settingsStore.ttsPutAccent ? 'Ударения вкл.' : 'Базовый'"
       >
-        <SettingsBlock variant="plain">
+        <SettingsBlock>
           <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
             <SettingsRow id="tts.put_accent" label="Автоматическая расстановка ударений" description="Модель Silero автоматически проставляет ударения в русских словах." data-search="обработка ударений putaccent ударения">
               <ArcToggle v-model="settingsStore.ttsPutAccent" />
@@ -273,12 +277,13 @@ const stopVoice = () => {
         description="Приоритет ресурсов синтеза речи и переход к управлению аудио-кэшем."
         :badgeText="settingsStore.voiceManualTier.toUpperCase()"
       >
-        <SettingsBlock variant="plain">
+        <SettingsBlock>
           <SettingsRow
             id="tts.manual_tier"
             label="Профиль вычислительной нагрузки"
             description="Баланс между качеством синтеза и экономией ресурсов процессора."
             data-search="профиль нагрузки адаптивный движок turbo auto eco"
+            layout="adaptive"
           >
             <div class="inline-flex flex-wrap max-w-full gap-1 p-1 bg-[var(--arc-well)] rounded-[10px] border border-[var(--arc-hairline)] shrink-0">
               <button
@@ -297,10 +302,10 @@ const stopVoice = () => {
             </div>
           </SettingsRow>
 
-          <div class="px-3.5 sm:px-5 pt-3 pb-1 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-2">
+          <template #footer>
             <CrossLink tab="system" sectionId="section-storage" label="Кэш синтеза и автоочистка (Хранилище)" />
             <CrossLink tab="voice" sectionId="section-voice-audio" label="Калибровка микрофона и авто-озвучка" />
-          </div>
+          </template>
         </SettingsBlock>
       </SettingsGroup>
     </div>

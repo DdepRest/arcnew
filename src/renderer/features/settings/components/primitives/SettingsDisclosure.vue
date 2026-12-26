@@ -51,11 +51,11 @@
         </span>
       </div>
 
-      <span class="shrink-0 inline-flex items-center gap-1.5 text-xs font-sans text-[var(--arc-text-secondary)]">
-        <span class="hidden sm:inline">{{ toggleLabel }}</span>
+      <span class="shrink-0 inline-flex items-center gap-1.5 text-xs font-sans font-medium text-[var(--arc-text-secondary)]">
+        <span :class="variant === 'plain' ? 'hidden sm:inline' : 'inline'">{{ toggleLabel }}</span>
         <ChevronDown
           class="w-4 h-4 text-[var(--arc-text-muted)] transition-transform duration-150"
-          :class="isEffectiveOpen ? 'rotate-180' : ''"
+          :class="isEffectiveOpen ? 'rotate-180 text-[var(--accent)]' : ''"
         />
       </span>
     </button>

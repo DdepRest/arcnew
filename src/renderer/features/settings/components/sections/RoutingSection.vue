@@ -83,7 +83,7 @@ const localRuntimeLabel = computed(() => {
 </script>
 
 <template>
-  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-4 md:gap-8 text-[var(--arc-text-primary)] font-sans">
+  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)] font-sans">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Интеллект"
@@ -112,7 +112,7 @@ const localRuntimeLabel = computed(() => {
       description="Правила автоматического переключения между локальной моделью и облачными API."
       :badgeText="settingsStore.useSmartRouting ? `Порог: ${settingsStore.smartRoutingThreshold} симв.` : 'Ручной приоритет'"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="router.smartRouting"
@@ -130,6 +130,7 @@ const localRuntimeLabel = computed(() => {
 
           <SettingsRow
             id="localai.priority"
+            layout="adaptive"
             label="Основной приоритет"
             description="Какой вариант использовать первым, если умный выбор выключен."
             :tech="settingsStore.forcedOfflineMode ? 'Активен принудительный офлайн-режим (облако заблокировано)' : undefined"
@@ -163,7 +164,7 @@ const localRuntimeLabel = computed(() => {
     </SettingsGroup>
 
     <SettingsGroup indexLabel="02" title="Ответы и автономность" description="Постепенный вывод текста, работа без интернета и экономия видеокарты в фоне.">
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow id="providers.streaming" label="Потоковый вывод ответов" description="Показывать текст ответа по мере генерации, не дожидаясь окончания." termTitle="LLM Streaming" data-search="потоковая генерация streaming llm tokens">
             <div class="flex items-center gap-3 shrink-0">
@@ -192,18 +193,15 @@ const localRuntimeLabel = computed(() => {
         <SettingsNotice v-if="settingsStore.forcedOfflineMode && !settingsStore.useLocalLLM" tone="warn" title="Локальный ИИ отключён">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span>Офлайн-режим включён, но локальная модель выключена. Включите её, чтобы продолжить диалоги.</span>
-            <CrossLink label="Открыть «Локальный ИИ»" tab="intelligence" sectionId="section-local-ai" />
+            <CrossLink variant="inline" label="Открыть «Локальный ИИ»" tab="intelligence" sectionId="section-local-ai" />
           </div>
         </SettingsNotice>
 
-        <div class="px-1 sm:px-0 pt-3.5 border-t border-[var(--arc-divider)] flex flex-wrap items-center justify-between gap-3">
-          <span class="text-xs font-sans text-[var(--arc-text-hint)]">Связанные разделы:</span>
-          <div class="flex flex-wrap items-center gap-4">
-            <CrossLink label="Облачные провайдеры" tab="intelligence" sectionId="section-providers" />
-            <CrossLink label="Локальный ИИ" tab="intelligence" sectionId="section-local-ai" />
-            <CrossLink label="Хранилище и кэш" tab="system" sectionId="section-storage" />
-          </div>
-        </div>
+        <template #footer>
+          <CrossLink label="Облачные провайдеры" tab="intelligence" sectionId="section-providers" />
+          <CrossLink label="Локальный ИИ" tab="intelligence" sectionId="section-local-ai" />
+          <CrossLink label="Хранилище и кэш" tab="system" sectionId="section-storage" />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
   </section>

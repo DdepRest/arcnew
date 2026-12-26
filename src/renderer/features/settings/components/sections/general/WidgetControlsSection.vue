@@ -1,5 +1,5 @@
 <template>
-  <section id="section-widgets" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-widgets" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
@@ -18,7 +18,7 @@
       description="Выбор набора панелей и защита от случайного сдвига."
       :badgeText="WIDGET_PRESETS[store.widgetPreset]?.label || 'Свой'"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="widgets.presets"
@@ -60,6 +60,7 @@
             label="Вернуть позиции по умолчанию"
             description="Сбросить координаты всех панелей к исходным значениям."
             data-search="сбросить положение виджетов reset positions"
+            layout="adaptive"
           >
             <button
               type="button"
@@ -80,7 +81,7 @@
       description="Снижать яркость неактивных панелей, чтобы не отвлекать от центра экрана."
       :badgeText="store.widgetsDim ? `${store.widgetDimOpacity}%` : 'Выкл.'"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="widgets.dim"
@@ -97,6 +98,7 @@
             label="Яркость в фоне"
             description="Прозрачность панелей, когда вы с ними не работаете."
             data-search="яркость в фоне opacity widgets"
+            layout="adaptive"
           >
             <div class="w-full sm:w-60 shrink-0">
               <ArcSlider
@@ -119,7 +121,7 @@
       description="Включение отдельных виджетов и адрес VK Музыки."
       :badgeText="`${enabledWidgetsCount} / 5`"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="widgets.module.music"
@@ -136,6 +138,7 @@
             label="Ссылка на VK Музыку"
             description="Адрес плейлиста или аудиозаписей для музыкального виджета."
             data-search="vk music вк музыка интеграция плейлист виджет ссылка url"
+            layout="adaptive"
           >
             <div class="w-full sm:w-72 max-w-full">
               <input
@@ -195,9 +198,7 @@
         </div>
       </SettingsBlock>
 
-      <div class="border-t border-[var(--arc-divider)] pt-1">
-        <WidgetDimensionsBlock :sizes="store.widgetSizes" @select="setWidgetSize" />
-      </div>
+      <WidgetDimensionsBlock :sizes="store.widgetSizes" @select="setWidgetSize" />
     </SettingsGroup>
   </section>
 </template>

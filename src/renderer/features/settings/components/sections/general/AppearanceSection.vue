@@ -1,5 +1,5 @@
 <template>
-  <section id="section-appearance" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-appearance" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
@@ -18,7 +18,7 @@
       description="Основной акцент интерфейса и яркость подсветки 3D-ядра."
       :badgeText="activeTheme.displayName"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="appearance.theme"
@@ -58,6 +58,7 @@
             label="Яркость свечения"
             description="Интенсивность света и плотности частиц в центре ядра."
             data-search="интенсивность свечения power intensity реактор reactor"
+            layout="adaptive"
           >
             <div class="w-full sm:w-60 shrink-0">
               <ArcSlider
@@ -80,7 +81,7 @@
       description="Темп движения колец ядра и отклик свечения на голос."
       :badgeText="`${store.reactorSpeed}x · ${store.isAudioReactive ? 'Отклик вкл.' : 'Статично'}`"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="appearance.speed"
@@ -88,6 +89,7 @@
             label="Скорость анимации"
             description="Скорость вращения и пульсации колец 3D-ядра."
             data-search="скорость анимации speed rotation вращение реактор reactor"
+            layout="adaptive"
           >
             <div class="w-full sm:w-60 shrink-0">
               <ArcSlider
@@ -111,14 +113,13 @@
             <ArcToggle v-model="store.isAudioReactive" class="shrink-0" />
           </SettingsRow>
         </div>
+
+        <template #footer>
+          <CrossLink tab="system" sectionId="section-graphics" label="Качество и эффекты 3D-ядра" />
+          <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" />
+        </template>
       </SettingsBlock>
     </SettingsGroup>
-
-    <div class="pt-4 border-t border-[var(--arc-divider)] flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span class="text-xs font-sans text-[var(--arc-text-hint)]">Связанные разделы:</span>
-      <CrossLink tab="system" sectionId="section-graphics" label="Качество и эффекты 3D-ядра" />
-      <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" />
-    </div>
   </section>
 </template>
 

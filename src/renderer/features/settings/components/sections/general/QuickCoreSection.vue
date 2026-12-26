@@ -1,5 +1,5 @@
 <template>
-  <section id="section-quick" class="scroll-mt-14 flex flex-col gap-6 text-[var(--arc-text-primary)]">
+  <section id="section-quick" class="scroll-mt-14 flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)]">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Основные"
@@ -18,7 +18,7 @@
       description="Параметры, к которым чаще всего обращаются при работе."
       :badgeText="`${activeCount} / 4`"
     >
-      <SettingsBlock variant="plain">
+      <SettingsBlock>
         <div class="flex flex-col divide-y divide-[var(--arc-divider)]">
           <SettingsRow
             id="quick.autospeak"
@@ -65,22 +65,24 @@
             <ArcToggle v-model="settingsStore.runInBackground" class="shrink-0" />
           </SettingsRow>
         </div>
+
+        <template #footer>
+          <div class="w-full flex flex-col gap-2">
+            <span class="text-xs font-sans font-medium text-[var(--arc-text-hint)]">
+              Быстрые переходы
+            </span>
+            <nav aria-label="Быстрые переходы к разделам настроек" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              <CrossLink tab="core" sectionId="section-appearance" label="Внешний вид" class="sm:w-full" />
+              <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" class="sm:w-full" />
+              <CrossLink tab="intelligence" sectionId="section-routing" label="Маршрутизация ИИ" class="sm:w-full" />
+              <CrossLink tab="intelligence" sectionId="section-providers" label="Провайдеры ИИ" class="sm:w-full" />
+              <CrossLink tab="system" sectionId="section-performance" label="Производительность" class="sm:w-full" />
+              <CrossLink tab="voice" sectionId="section-voice-audio" label="Микрофон и активация" class="sm:w-full" />
+            </nav>
+          </div>
+        </template>
       </SettingsBlock>
     </SettingsGroup>
-
-    <div class="pt-4 border-t border-[var(--arc-divider)] flex flex-col gap-2.5">
-      <span class="text-xs font-sans text-[var(--arc-text-hint)]">
-        Быстрые переходы:
-      </span>
-      <nav aria-label="Быстрые переходы к разделам настроек" class="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <CrossLink tab="core" sectionId="section-appearance" label="Внешний вид" />
-        <CrossLink tab="core" sectionId="section-widgets" label="Панели и виджеты" />
-        <CrossLink tab="intelligence" sectionId="section-routing" label="Маршрутизация ИИ" />
-        <CrossLink tab="intelligence" sectionId="section-providers" label="Провайдеры ИИ" />
-        <CrossLink tab="system" sectionId="section-performance" label="Производительность" />
-        <CrossLink tab="voice" sectionId="section-voice-audio" label="Микрофон и активация" />
-      </nav>
-    </div>
   </section>
 </template>
 

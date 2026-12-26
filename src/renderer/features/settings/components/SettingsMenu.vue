@@ -179,7 +179,7 @@
       <button
         @click="exitToCore"
         type="button"
-        class="flex items-center justify-between w-full h-9 px-3 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-all cursor-pointer text-left group outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        class="flex items-center justify-between w-full min-h-[44px] md:min-h-[36px] px-3 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] transition-all cursor-pointer text-left group outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         :title="store.language === 'EN' ? 'Return to 3D Reactor (Esc)' : 'Вернуться к 3D-Ядру (Esc)'"
         data-testid="settings-exit-to-core"
       >
