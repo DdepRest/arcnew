@@ -1,5 +1,8 @@
 <template>
-  <header class="flex flex-wrap md:flex-nowrap items-center justify-between gap-2 md:gap-3 px-2.5 sm:px-3 py-2 bg-[var(--arc-plane)] select-none border-b border-[var(--arc-divider)] shrink-0">
+  <header
+    class="flex flex-wrap md:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 md:gap-3 px-2 sm:px-3 bg-[var(--arc-plane)] select-none border-b border-[var(--arc-divider)] shrink-0"
+    :class="shortViewport ? 'py-1' : 'py-1.5 md:py-2'"
+  >
     <!-- Left: Back to Core + Title -->
     <div class="flex items-center gap-2 sm:gap-3 order-1 shrink-0">
       <button
@@ -95,8 +98,10 @@
 <script setup lang="ts">
 import { BarChart2, ArrowLeft, PanelRight, List, Columns, Timer, History } from 'lucide-vue-next';
 import { useUIStore } from '../../../stores/ui.store';
+import { useViewportContract } from '../../../composables/useViewportContract';
 
 const uiStore = useUIStore();
+const { shortViewport } = useViewportContract();
 
 defineProps<{
   viewMode?: 'list' | 'eisenhower' | 'kanban' | 'sprint' | 'history';

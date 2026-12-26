@@ -2,8 +2,12 @@
   <Transition name="fade-slide">
     <div 
       v-if="terminalStore.isTerminalVisible" 
-      class="fixed inset-x-3 bottom-20 w-auto max-h-[75vh] overflow-x-hidden sm:inset-x-auto sm:right-6 sm:bottom-24 sm:w-[440px] sm:max-h-[60vh] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] overflow-hidden flex flex-col z-40 font-mono text-xs"
+      class="fixed inset-x-3 w-auto overflow-x-hidden sm:inset-x-auto sm:right-6 sm:w-[440px] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] overflow-hidden flex flex-col z-40 font-mono text-xs"
       :style="{
+        bottom: isMobileWorkspaceOverlay
+          ? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'
+          : 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 80px)',
+        maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 96px)',
         background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.85)'
       }"
@@ -118,11 +122,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import { useTerminalStore, type LogLevel } from '../../stores/terminal.store';
+import { useUIStore } from '../../stores/ui.store';
+import { useViewportContract } from '../../composables/useViewportContract';
 import AdaptiveCapturePanel from './AdaptiveCapturePanel.vue';
 
 const terminalStore = useTerminalStore();
+const uiStore = useUIStore();
+const { mobileWorkspace } = useViewportContract();
+const isMobileWorkspaceOverlay = computed(() => uiStore.activeTab !== 'core' && mobileWorkspace.value);
 const logsContainer = ref<HTMLElement | null>(null);
 const activeTab = ref<'logs' | 'arc137'>('logs');
 

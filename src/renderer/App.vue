@@ -1,5 +1,9 @@
 <template>
-  <div class="relative h-screen w-screen overflow-hidden bg-black">
+  <div
+    data-testid="arc-app-root"
+    class="relative w-full overflow-hidden bg-black"
+    :style="{ height: 'var(--arc-shell-h, 100vh)' }"
+  >
     <TitleBar />
     <main
       class="absolute inset-0 flex selection:bg-[var(--accent)] selection:text-white transition-opacity duration-1000"
@@ -17,7 +21,8 @@
 
     <div
       v-if="isAppReady && !wizardOpen && !audioManager.isUnlocked.value"
-      class="absolute bottom-16 right-6 z-30 flex flex-col items-end pointer-events-auto"
+      class="absolute right-6 z-30 flex flex-col items-end pointer-events-auto"
+      :style="{ bottom: 'calc(64px + var(--arc-shell-bottom, 0px))' }"
       @click="audioManager.resume()"
     >
       <div
@@ -100,6 +105,7 @@ import TitleBar from './components/ui/TitleBar.vue';
 import ReactorTerminalOverlay from './components/terminal/ReactorTerminalOverlay.vue';
 import FirstRunWizardModal from './components/onboarding/FirstRunWizardModal.vue';
 import { ESCAPE_PRIORITY, useEscapeLayer } from './composables/useEscapeLayer';
+import { useViewportContract } from './composables/useViewportContract';
 
 const settingsStore = useSettingsStore();
 const isAppReady = ref(false);
@@ -126,16 +132,14 @@ const { downloadOllamaModel, mountBootstrap, unmountBootstrap } = useAppIpcBoots
   ollamaModelName
 });
 
-const checkResize = () => {};
+useViewportContract();
 
 onMounted(() => {
   mountBootstrap();
   mountMediaListeners();
-  window.addEventListener('resize', checkResize);
 });
 
 onUnmounted(() => {
-  window.removeEventListener('resize', checkResize);
   unmountBootstrap();
   unmountMediaListeners();
 });

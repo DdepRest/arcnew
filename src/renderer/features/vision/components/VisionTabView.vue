@@ -1,5 +1,5 @@
 <template>
-  <div class="w-full h-full overflow-y-auto custom-scrollbar pr-1 flex flex-col gap-4 font-sans select-text bg-[var(--arc-plane)] p-4 md:p-6">
+  <div class="w-full h-full overflow-y-auto custom-scrollbar flex flex-col gap-3 sm:gap-4 font-sans select-text bg-[var(--arc-plane)] p-3 sm:p-4 md:p-6">
     <!-- Standardized Workspace Header -->
     <WorkspaceHeader
       title="Оптический канал (Зрение)"
@@ -41,10 +41,10 @@
       <div class="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
         <div class="w-16 h-16 rounded-full border border-[var(--arc-hairline)] animate-ping opacity-25"></div>
         <div class="w-32 h-32 rounded-full border border-[var(--arc-hairline)] animate-shimmer scale-x-75 border-dashed"></div>
-        <div class="absolute left-4 top-4 text-xs font-mono text-[var(--arc-text-machine)] tracking-widest uppercase bg-[var(--arc-plane)] px-2.5 py-1 rounded-[8px] border border-[var(--arc-hairline)]">
+        <div class="absolute left-2 top-2 sm:left-4 sm:top-4 text-[10px] sm:text-xs font-mono text-[var(--arc-text-machine)] tracking-widest uppercase bg-[var(--arc-plane)] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-[8px] border border-[var(--arc-hairline)]">
           REC_SYS_FEED
         </div>
-        <div class="absolute right-4 bottom-4 text-xs font-mono text-[var(--arc-text-machine)] tracking-wider bg-[var(--arc-plane)] px-2.5 py-1 rounded-[8px] border border-[var(--arc-hairline)]">
+        <div class="absolute right-2 bottom-2 sm:right-4 sm:bottom-4 text-[10px] sm:text-xs font-mono text-[var(--arc-text-machine)] tracking-wider bg-[var(--arc-plane)] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-[8px] border border-[var(--arc-hairline)]">
           OPT_BRIDGE v4.11
         </div>
       </div>
@@ -66,7 +66,7 @@
       </div>
 
       <!-- Active State Control: Analyze Frame & Stop/Disable Camera -->
-      <div v-else class="absolute top-4 right-4 z-20 flex items-center gap-2">
+      <div v-else class="absolute top-2 right-2 sm:top-4 sm:right-4 z-20 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2 max-w-[calc(100%-16px)]">
         <button
           @click="analyzeCurrentFrame"
           type="button"

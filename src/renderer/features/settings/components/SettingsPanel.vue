@@ -17,15 +17,15 @@
       class="flex-1 min-h-0 h-full overflow-hidden flex flex-col relative bg-transparent w-full"
     >
       <!-- Mobile Back Bar -->
-      <div v-if="isMobile" class="px-2 py-1 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--arc-hairline)] bg-[var(--arc-rail)]">
+      <div v-if="isMobile" class="px-2 py-1 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--arc-hairline)] bg-[var(--arc-rail)] min-w-0">
         <button
           @click="mobileView = 'menu'"
-          class="flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-2 rounded-[var(--arc-radius-btn,8px)] bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-sans font-medium transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          class="flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-[var(--arc-radius-btn,8px)] bg-[var(--arc-hover)] text-[var(--arc-text-primary)] text-xs font-sans font-medium transition cursor-pointer outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] shrink-0"
         >
           <ChevronLeft class="w-4 h-4 shrink-0" />
           <span>Разделы</span>
         </button>
-        <span class="text-xs font-sans text-[var(--arc-text-muted)] truncate max-w-[200px] pr-1">
+        <span class="text-xs font-sans text-[var(--arc-text-muted)] truncate min-w-0 max-w-[calc(100%-120px)] pr-1 text-right">
           {{ currentActiveSectionLabel }}
         </span>
       </div>
@@ -111,6 +111,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useSettingsNav, resolveTabAndSection } from '../composables/useSettingsNav';
 import { useSettingsVisibility } from '../composables/useSettingsVisibility';
 import { useSettingsStore } from '../stores/settings.store';
+import { useViewportContract } from '../../../composables/useViewportContract';
 import { evaluateConflicts, type ActiveConflict } from '../logic/conflict-rules';
 import { ChevronLeft } from 'lucide-vue-next';
 import ConflictBanner from './primitives/ConflictBanner.vue';
@@ -139,10 +140,9 @@ const {
 } = useSettingsNav();
 const { isCompactMode } = useSettingsVisibility();
 
-const MOBILE_MEDIA_QUERY = '(max-width: 767px)';
-const isMobile = ref(typeof window !== 'undefined' ? window.matchMedia(MOBILE_MEDIA_QUERY).matches : false);
+const { compactViewport } = useViewportContract();
+const isMobile = compactViewport;
 const mobileView = ref<'menu' | 'content'>('menu');
-let mobileMediaList: MediaQueryList | null = null;
 
 const currentActiveCategoryLabel = computed(() => {
   const cat = SETTINGS_MENU.find((c) => c.id === activeTab.value);
@@ -152,10 +152,6 @@ const currentActiveCategoryLabel = computed(() => {
 
 let sectionObserver: IntersectionObserver | null = null;
 let currentScrollContainer: HTMLElement | null = null;
-
-const handleMediaChange = (e: MediaQueryListEvent) => {
-  isMobile.value = e.matches;
-};
 
 function setupIntersectionObserver() {
   if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') return;
@@ -211,11 +207,6 @@ onMounted(() => {
     console.log(`[PERF] SettingsPanel:first-rail-paint: ${elapsed.toFixed(2)}ms`);
     (window as any).__arcLastSettingsOpenMs = elapsed;
   }
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    mobileMediaList = window.matchMedia(MOBILE_MEDIA_QUERY);
-    isMobile.value = mobileMediaList.matches;
-    mobileMediaList.addEventListener('change', handleMediaChange);
-  }
   if (!SETTINGS_MENU.some(c => c.id === activeTab.value)) {
     activeTab.value = 'core';
   }
@@ -228,10 +219,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (mobileMediaList) {
-    mobileMediaList.removeEventListener('change', handleMediaChange);
-    mobileMediaList = null;
-  }
   if (!isSplitNavigationTab(activeTab.value) && currentScrollContainer) {
     saveTabScroll(activeTab.value, currentScrollContainer.scrollTop);
     if (activeSection.value) {

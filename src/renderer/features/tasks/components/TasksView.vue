@@ -141,9 +141,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
+import { useViewportContract } from '../../../composables/useViewportContract';
 import { useTasksStore } from '../stores/tasks.store';
 import TaskHeaderBar from './TaskHeaderBar.vue';
 import TaskConsole from './TaskConsole.vue';
@@ -195,38 +196,16 @@ const {
 } = tasksStore;
 
 const MOBILE_DRAWER_ESCAPE_PRIORITY = ESCAPE_PRIORITY.POPOVER - 1;
-const DESKTOP_TASKS_MEDIA = '(min-width: 1024px)';
-
-const getInitialIsDesktopTasks = () => {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return true;
-  }
-  return window.matchMedia(DESKTOP_TASKS_MEDIA).matches;
-};
+const { desktopWorkspace } = useViewportContract();
 
 const isRailOpen = ref(true);
 const isMobileRailOpen = ref(false);
-const isDesktopTasks = ref(getInitialIsDesktopTasks());
-let desktopMediaList: MediaQueryList | null = null;
+const isDesktopTasks = desktopWorkspace;
 
-const handleDesktopMediaChange = (e: MediaQueryListEvent) => {
-  isDesktopTasks.value = e.matches;
-  if (e.matches) {
+watch(desktopWorkspace, (isDesktop) => {
+  if (isDesktop) {
     isMobileRailOpen.value = false;
   }
-};
-
-onMounted(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    desktopMediaList = window.matchMedia(DESKTOP_TASKS_MEDIA);
-    isDesktopTasks.value = desktopMediaList.matches;
-    desktopMediaList.addEventListener('change', handleDesktopMediaChange);
-  }
-});
-
-onUnmounted(() => {
-  desktopMediaList?.removeEventListener('change', handleDesktopMediaChange);
-  desktopMediaList = null;
 });
 
 watch(expandedTaskId, (newId) => {

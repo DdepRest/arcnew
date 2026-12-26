@@ -11,7 +11,13 @@
       <!-- NARROW / SMALL SCREEN LAYOUT (<= 768px): Pure flex-column stream, 0 overlapping -->
       <template v-if="isMobile">
         <!-- Narrow Mode Trigger Pill -->
-        <div class="fixed right-3 top-12 pointer-events-auto z-40 flex items-center gap-1.5">
+        <div
+          class="fixed right-3 pointer-events-auto z-40 flex items-center gap-1.5"
+          :style="{
+            top: 'calc(var(--arc-shell-top, 38px) + 10px)',
+            right: 'calc(12px + var(--arc-safe-right, 0px))'
+          }"
+        >
           <button
             @click="mobileDrawerCollapsed = !mobileDrawerCollapsed"
             class="min-h-[36px] px-3 py-1.5 rounded-[8px] bg-[var(--arc-frame)] hover:bg-[var(--arc-block)] border border-white/[0.16] text-white/90 hover:text-white flex items-center gap-1.5 text-[11px] font-mono shadow-2xl cursor-pointer transition-all active:scale-95"
@@ -27,7 +33,12 @@
         <Transition name="drawer-slide">
           <div 
             v-if="!mobileDrawerCollapsed"
-            class="fixed inset-x-2.5 top-12 bottom-18 max-w-[440px] mx-auto z-45 overflow-y-auto overflow-x-hidden arc-scroll flex flex-col gap-3 p-3 pb-10 pointer-events-auto bg-[var(--arc-frame)] rounded-[14px] border border-white/[0.12] shadow-[0_16px_48px_rgba(0,0,0,0.85)] max-h-[calc(100vh-110px)] touch-pan-y"
+            class="fixed inset-x-2.5 max-w-[440px] mx-auto z-45 overflow-y-auto overflow-x-hidden arc-scroll flex flex-col gap-3 p-3 pb-10 pointer-events-auto bg-[var(--arc-frame)] rounded-[14px] border border-white/[0.12] shadow-[0_16px_48px_rgba(0,0,0,0.85)] touch-pan-y"
+            :style="{
+              top: 'calc(var(--arc-shell-top, 38px) + 52px)',
+              bottom: 'calc(72px + var(--arc-safe-bottom, 0px))',
+              maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 124px)'
+            }"
           >
             <!-- Drawer Header (In-flow) -->
             <div class="flex items-center justify-between pb-2 border-b border-white/[0.08] text-[11px] font-mono text-[var(--arc-text-hint)] shrink-0 select-none">
@@ -76,7 +87,12 @@
 
         <!-- Left Dock Column: Routing, Actions, Environment (w=310px) -->
         <aside 
-          class="fixed left-4 top-14 bottom-18 max-h-[calc(100vh-130px)] w-[310px] flex flex-col pointer-events-none transition-transform duration-300 z-30 overflow-y-auto arc-scroll pr-1"
+          class="fixed left-4 w-[310px] flex flex-col pointer-events-none transition-transform duration-300 z-30 overflow-y-auto arc-scroll pr-1"
+          :style="{
+            top: 'calc(var(--arc-shell-top, 38px) + 18px)',
+            bottom: 'calc(72px + var(--arc-safe-bottom, 0px))',
+            maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 90px)'
+          }"
           :class="settingsStore.leftDockCollapsed ? '-translate-x-[340px]' : 'translate-x-0'"
         >
           <!-- Left Rail Header (No 0N.) -->
@@ -119,7 +135,12 @@
 
         <!-- Right Dock Column: Core, Voice, Media (w=310px) -->
         <aside 
-          class="fixed right-4 top-14 bottom-18 max-h-[calc(100vh-130px)] w-[310px] flex flex-col pointer-events-none transition-transform duration-300 z-30 overflow-y-auto arc-scroll pr-1"
+          class="fixed right-4 w-[310px] flex flex-col pointer-events-none transition-transform duration-300 z-30 overflow-y-auto arc-scroll pr-1"
+          :style="{
+            top: 'calc(var(--arc-shell-top, 38px) + 18px)',
+            bottom: 'calc(72px + var(--arc-safe-bottom, 0px))',
+            maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 90px)'
+          }"
           :class="settingsStore.rightDockCollapsed ? 'translate-x-[340px]' : 'translate-x-0'"
         >
           <!-- Right Rail Header (No 0N.) -->
@@ -160,6 +181,7 @@ import { useUIStore } from '../../stores/ui.store';
 import { useEcoStore } from '../../stores/eco.store';
 import { useCommandCenter } from '../../layouts/composables/useCommandCenter';
 import { registerSingleton } from '../../utils/arcGhostDetector';
+import { useViewportContract } from '../../composables/useViewportContract';
 import CoreTelemetryWidget from './CoreTelemetryWidget.vue';
 import RoutingWidget from './RoutingWidget.vue';
 import ActionTimelineWidget from './ActionTimelineWidget.vue';
@@ -183,12 +205,8 @@ const settingsStore = useSettingsStore();
 const uiStore = useUIStore();
 const ecoStore = useEcoStore();
 
-const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false);
+const { compactViewport: isMobile } = useViewportContract();
 const mobileDrawerCollapsed = ref(true);
-
-const handleResize = () => {
-  isMobile.value = window.innerWidth < 768;
-};
 
 // Window focus tracking (Requirement 6: весь док opacity 0.6 при потере фокуса)
 const isWindowFocused = ref(typeof document !== 'undefined' ? document.hasFocus() : true);
@@ -199,7 +217,6 @@ let unregisterSingleton: (() => void) | null = null;
 
 onMounted(() => {
   unregisterSingleton = registerSingleton('WidgetsLayer');
-  window.addEventListener('resize', handleResize);
   window.addEventListener('focus', onWindowFocus);
   window.addEventListener('blur', onWindowBlur);
 });
@@ -209,7 +226,6 @@ onUnmounted(() => {
     unregisterSingleton();
     unregisterSingleton = null;
   }
-  window.removeEventListener('resize', handleResize);
   window.removeEventListener('focus', onWindowFocus);
   window.removeEventListener('blur', onWindowBlur);
 });

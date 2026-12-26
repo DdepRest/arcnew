@@ -1,6 +1,6 @@
 <template>
   <!-- Flat Single-Row Filter & Search Toolbar (Strictly 1 line on desktop, justify-between) -->
-  <div class="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-2 border-b border-[var(--arc-divider)] select-none">
+  <div class="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-2 border-b border-[var(--arc-divider)] select-none min-w-0 max-w-full">
     
     <!-- Left: Clean Flat State Tabs with Bottom Underline -->
     <div class="flex items-center gap-0.5 min-w-0 overflow-x-auto custom-scrollbar">
@@ -90,7 +90,7 @@
       </div>
 
       <!-- Sort Dropdown -->
-      <div class="w-[132px] sm:w-[136px] shrink-0">
+      <div class="flex-1 min-w-[120px] sm:flex-none sm:w-[136px] shrink-0">
         <ArcSelect
           :model-value="sortBy"
           @update:model-value="$emit('update:sortBy', String($event))"

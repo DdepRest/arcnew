@@ -86,7 +86,7 @@
             :data-testid="`module-card-${cap.id}`"
             :data-health="cap.health"
             :data-lifecycle="cap.lifecycleState"
-            class="flex flex-col justify-between border border-[var(--arc-hairline)] rounded-[16px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] transition-colors p-4 group relative overflow-hidden select-none"
+            class="flex flex-col justify-between border border-[var(--arc-hairline)] rounded-[16px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] transition-colors p-3.5 sm:p-4 group relative overflow-hidden select-none"
             :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px rgba(0, 0, 0, 0.72)' }"
           >
             <div class="flex flex-col gap-2.5 relative z-10">
@@ -122,8 +122,8 @@
               </div>
             </div>
 
-            <div class="mt-4 pt-3 border-t border-[var(--arc-hairline)] flex items-center justify-between gap-2 relative z-10">
-              <div class="min-w-0">
+            <div class="mt-3.5 sm:mt-4 pt-3 border-t border-[var(--arc-hairline)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 relative z-10">
+              <div class="min-w-0 flex-1">
                 <span class="text-xs font-mono text-[var(--arc-text-muted)] truncate block">
                   {{ cap.subsystem }}
                 </span>
@@ -167,7 +167,7 @@
             :data-testid="`module-card-${cap.id}`"
             :data-health="cap.health"
             :data-lifecycle="cap.lifecycleState"
-            class="flex flex-col justify-between border border-[var(--arc-hairline)] rounded-[16px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] transition-colors p-4 group relative overflow-hidden select-none"
+            class="flex flex-col justify-between border border-[var(--arc-hairline)] rounded-[16px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] transition-colors p-3.5 sm:p-4 group relative overflow-hidden select-none"
             :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 32px rgba(0, 0, 0, 0.72)' }"
           >
             <div class="flex flex-col gap-2.5 relative z-10">

@@ -19,7 +19,7 @@
 
     <!-- Content Area -->
     <div class="flex-1 overflow-hidden relative">
-      <div class="absolute inset-0 overflow-y-auto custom-scrollbar p-4 sm:p-8">
+      <div class="absolute inset-0 overflow-y-auto custom-scrollbar p-3 sm:p-6 lg:p-8">
         <!-- НАВЫКИ И МАКРОСЫ -->
         <SkillsTab 
           v-if="activeTab === 'skills'"

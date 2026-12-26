@@ -25,6 +25,48 @@ body {
 }
 
 /* ========================================================================= */
+/* ARC-144: Centralized Layout Viewport & Safe-Area Variables                */
+/* Note: 100vh / 100lvh are initial CSS fallbacks only before runtime        */
+/* captures a reliable pixel baseline in --arc-shell-h (no 100dvh).          */
+/* ========================================================================= */
+:root {
+  --arc-titlebar-h: 38px;
+  --arc-mobile-nav-h: 56px;
+  --arc-desktop-rail-w: 56px;
+
+  --arc-safe-top: env(safe-area-inset-top, 0px);
+  --arc-safe-right: env(safe-area-inset-right, 0px);
+  --arc-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --arc-safe-left: env(safe-area-inset-left, 0px);
+
+  /* Stable layer (App root, TitleBar, Core TabBar, GlobalNavRail, Core Dock) */
+  --arc-shell-h: 100vh;
+  --arc-shell-top: calc(var(--arc-titlebar-h) + var(--arc-safe-top));
+  --arc-shell-bottom: var(--arc-safe-bottom);
+  --arc-shell-left: var(--arc-safe-left);
+  --arc-shell-right: var(--arc-safe-right);
+
+  /* Dynamic mobile workspace layer (HolographicProjectionPanel, MobileNavBar, workspace toasts) */
+  --arc-effective-safe-bottom: var(--arc-safe-bottom);
+  --arc-vv-offset-top: 0px;
+  --arc-ws-top: var(--arc-shell-top);
+  --arc-ws-bottom-inset: 0px;
+  --arc-ws-bottom: var(--arc-safe-bottom);
+}
+
+@supports (height: 100lvh) {
+  :root {
+    --arc-shell-h: 100lvh;
+  }
+}
+
+@media (max-height: 500px) {
+  :root {
+    --arc-mobile-nav-h: 44px;
+  }
+}
+
+/* ========================================================================= */
 /* A.R.C. Visual Constitution L0 Utility Classes (v1.2.0-ui «Стекло и живая рама») */
 /* ========================================================================= */
 

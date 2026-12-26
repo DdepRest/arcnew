@@ -556,9 +556,13 @@ describe('ARC-138 AdaptiveCapturePanel', () => {
     for (const filter of ['ALL', 'INFO', 'VOICE', 'EXEC', 'WARN', 'ERROR']) {
       expect(overlaySrc).toContain(`'${filter}'`);
     }
-    for (const cls of ['inset-x-3', 'bottom-20', 'w-auto', 'max-h-[75vh]', 'overflow-x-hidden', 'sm:right-6', 'sm:bottom-24', 'sm:w-[440px]', 'sm:max-h-[60vh]']) {
+    for (const cls of ['inset-x-3', 'w-auto', 'overflow-x-hidden', 'sm:inset-x-auto', 'sm:right-6', 'sm:w-[440px]', 'z-40']) {
       expect(overlaySrc).toContain(cls);
     }
+    expect(overlaySrc).toContain("const isMobileWorkspaceOverlay = computed(() => uiStore.activeTab !== 'core' && mobileWorkspace.value);");
+    expect(overlaySrc).toContain("? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'");
+    expect(overlaySrc).toContain(": 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 80px)'");
+    expect(overlaySrc).toContain("maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 96px)'");
     expect(overlaySrc).not.toContain('.stop(');
     expect(overlaySrc).not.toContain('.reset(');
   });

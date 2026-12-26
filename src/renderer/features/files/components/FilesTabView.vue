@@ -1,5 +1,5 @@
 <template>
-  <div class="w-full h-full flex flex-col font-sans select-none min-h-0 overflow-hidden bg-[var(--arc-plane)] text-[var(--arc-text-primary)] p-4 md:p-6 gap-4">
+  <div class="w-full h-full flex flex-col font-sans select-none min-h-0 overflow-hidden bg-[var(--arc-plane)] text-[var(--arc-text-primary)] p-3 sm:p-4 md:p-6 gap-3 sm:gap-4">
     <!-- Standardized Workspace Header -->
     <WorkspaceHeader
       title="Файловая система"
@@ -9,12 +9,12 @@
       exit-test-id="files-exit-to-core"
     >
       <template #actions>
-        <div class="flex items-center gap-2 min-w-0 flex-1 sm:min-w-[280px] max-w-xl justify-end">
+        <div class="flex items-center gap-2 min-w-0 flex-1 w-full sm:w-auto max-w-xl justify-end">
           <button
             type="button"
             @click="navigateUp"
             :disabled="loading || currentPath === '/'"
-            class="p-2 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+            class="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-2 flex items-center justify-center rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
             :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
             title="Вверх"
           >
@@ -22,7 +22,7 @@
           </button>
 
           <div
-            class="flex-1 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3.5 py-2 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap text-[var(--arc-text-primary)]"
+            class="flex-1 min-w-0 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-[10px] px-3 py-2 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap text-[var(--arc-text-primary)]"
             :style="{ boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.70)' }"
           >
             {{ currentPath }}
@@ -32,7 +32,7 @@
             type="button"
             @click="loadDirectory(currentPath)"
             :disabled="loading"
-            class="p-2 rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 shrink-0"
+            class="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-2 flex items-center justify-center rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 shrink-0"
             :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
             title="Обновить"
           >
@@ -43,7 +43,7 @@
     </WorkspaceHeader>
 
     <!-- Main Content Area: File List + Optional Preview Panel -->
-    <div class="flex-1 flex min-h-0 overflow-hidden gap-4">
+    <div class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden gap-3 lg:gap-4">
       <!-- File List Container: Tactile Obsidian Instrument Block -->
       <div 
         class="flex-1 overflow-y-auto custom-scrollbar border border-[var(--arc-hairline)] rounded-[16px] bg-[var(--arc-block)]"
@@ -93,7 +93,7 @@
       </div>
 
       <!-- File Preview Panel: var(--arc-code) -->
-      <div v-if="selectedFile && !selectedFile.isDirectory" class="w-96 border border-[var(--arc-hairline)] rounded-[var(--arc-radius-block,14px)] bg-[var(--arc-code)] flex flex-col shrink-0 overflow-hidden">
+      <div v-if="selectedFile && !selectedFile.isDirectory" class="w-full lg:w-96 h-[45%] lg:h-auto min-h-[160px] border border-[var(--arc-hairline)] rounded-[var(--arc-radius-block,14px)] bg-[var(--arc-code)] flex flex-col shrink-0 overflow-hidden">
         <div class="flex items-center justify-between p-3.5 border-b border-[var(--arc-hairline)] bg-transparent">
           <h3 class="font-sans font-medium text-sm truncate pr-3 text-[var(--arc-text-primary)]" :title="selectedFile.name">
             {{ selectedFile.name }}

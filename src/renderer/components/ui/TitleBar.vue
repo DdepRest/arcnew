@@ -350,7 +350,10 @@ const close = () => { (window.api as any)?.windowClose?.(); };
 </script>
 <style scoped>
 .title-bar {
-  position: absolute; top: 0; left: 0; right: 0; height: 38px; z-index: 100000;
+  position: absolute; top: 0; left: 0; right: 0;
+  height: calc(var(--arc-titlebar-h, 38px) + var(--arc-safe-top, 0px));
+  padding-top: var(--arc-safe-top, 0px);
+  z-index: 100000;
   display: flex; align-items: center; user-select: none; background-color: var(--arc-frame, #070707);
   border-bottom: 1px solid var(--arc-hairline, rgba(255, 255, 255, 0.08)); box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
   transition: border-color 0.2s; -webkit-app-region: drag;
@@ -358,7 +361,8 @@ const close = () => { (window.api as any)?.windowClose?.(); };
 .title-bar:hover { border-bottom-color: rgba(255, 255, 255, 0.14); }
 .title-bar-content {
   position: relative; display: flex; align-items: center; justify-content: space-between;
-  width: 100%; height: 100%; padding: 0 4px 0 14px;
+  width: 100%; height: 100%;
+  padding: 0 calc(4px + var(--arc-safe-right, 0px)) 0 calc(14px + var(--arc-safe-left, 0px));
 }
 .left-section { display: flex; align-items: center; }
 .center-section {

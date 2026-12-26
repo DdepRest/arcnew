@@ -52,7 +52,7 @@
       </div>
 
       <!-- Top Row: Prompt Textarea + Clear Action -->
-      <div class="relative flex items-start gap-2 mb-3.5">
+      <div class="relative flex items-start gap-2 mb-2 lg:mb-3.5">
         <textarea
           ref="textareaRef"
           :value="modelValue"
@@ -76,9 +76,9 @@
       </div>
 
       <!-- Bottom Controls Bar -->
-      <div class="flex items-center justify-between gap-2 relative min-w-0">
+      <div class="flex items-center justify-between gap-1.5 sm:gap-2 relative min-w-0">
         <!-- Left Controls Group -->
-        <div class="flex items-center gap-2 min-w-0 flex-1">
+        <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           <!-- 1. "+ Файлы" Expanding Pill Button -->
           <button
             type="button"
@@ -154,7 +154,7 @@
         </div>
 
         <!-- Right Controls Group -->
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <!-- 4. Microphone / "Запись" Expanding Button -->
           <button
             type="button"
@@ -206,7 +206,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue';
 import { X, Square } from 'lucide-vue-next';
 import { useChatStore } from '../stores/chat.store';
 import type { FileAttachment } from '../../../../shared/types/models/chat';
@@ -215,6 +215,7 @@ import './composer.css';
 import { useComposerModels, ALL_MODES, MODE_META, CONTEXT_OPTIONS, type ComposerMode } from '../composables/useComposerModels';
 import { useComposerAttachments } from '../composables/useComposerAttachments';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
+import { useViewportContract } from '../../../composables/useViewportContract';
 
 const props = defineProps<{ modelValue: string; files: FileAttachment[] }>();
 const emit = defineEmits<{
@@ -225,6 +226,7 @@ const emit = defineEmits<{
 
 const chatStore = useChatStore();
 const { mode, autoMode, models, activeModel, isPingingModels, refreshConnectedModels, toggleFavModel, selectModel, setModelEffort } = useComposerModels();
+const { keyboardOpen, shortViewport } = useViewportContract();
 
 const composerWrapRef = ref<HTMLElement | null>(null);
 const modeWrapRef = ref<HTMLElement | null>(null);
@@ -238,15 +240,18 @@ const modelMenuOpen = ref(false);
 const contextMenuOpen = ref(false);
 
 const basePromptBeforeRecording = ref('');
+const maxTextareaHeight = computed(() => (keyboardOpen.value || shortViewport.value ? 84 : 140));
 
 const adjustHeight = () => {
   nextTick(() => {
     if (textareaRef.value) {
       textareaRef.value.style.height = 'auto';
-      textareaRef.value.style.height = `${Math.min(textareaRef.value.scrollHeight, 140)}px`;
+      textareaRef.value.style.height = `${Math.min(textareaRef.value.scrollHeight, maxTextareaHeight.value)}px`;
     }
   });
 };
+
+watch(maxTextareaHeight, adjustHeight);
 
 const { isRecording, formattedRecordingTime, toggleVoiceInput: rawToggleVoiceInput, stopVoiceCapture, getFileExt, formatFileSize, processSelectedFiles, removeAttachedFile } =
   useComposerAttachments(

@@ -83,7 +83,7 @@ const localRuntimeLabel = computed(() => {
 </script>
 
 <template>
-  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-5 md:gap-8 text-[var(--arc-text-primary)] font-sans">
+  <section id="section-routing" class="scroll-mt-14 flex flex-col gap-4 md:gap-8 text-[var(--arc-text-primary)] font-sans">
     <SettingsSectionHeader
       variant="workspace"
       categoryLabel="Интеллект"

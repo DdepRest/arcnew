@@ -1,12 +1,12 @@
 <template>
   <header
-    class="flex flex-col border-b border-[var(--arc-hairline)] shrink-0 bg-[var(--arc-plane)] select-none"
-    :class="padded ? 'px-3 sm:px-8 pt-3 sm:pt-4' : ''"
+    class="flex flex-col border-b border-[var(--arc-hairline)] shrink-0 bg-[var(--arc-plane)] select-none min-w-0"
+    :class="padded ? (shortViewport ? 'px-2.5 sm:px-6 lg:px-8 pt-1.5 sm:pt-2' : 'px-2.5 sm:px-6 lg:px-8 pt-2.5 sm:pt-4') : ''"
     :style="{ backgroundImage: 'var(--arc-sheen)' }"
   >
     <div
-      class="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4"
-      :class="$slots.tabs ? 'pb-2.5 sm:pb-3' : 'pb-3 sm:pb-4'"
+      class="flex flex-wrap items-center justify-between gap-2 sm:gap-4 min-w-0"
+      :class="$slots.tabs ? (shortViewport ? 'pb-1.5' : 'pb-2 sm:pb-3') : (shortViewport ? 'pb-2' : 'pb-2.5 sm:pb-4')"
     >
       <div class="flex items-center gap-2.5 sm:gap-3.5 min-w-0 max-w-full">
         <button
@@ -60,6 +60,7 @@
 import type { Component } from 'vue';
 import { ArrowLeft } from 'lucide-vue-next';
 import { useUIStore } from '../../stores/ui.store';
+import { useViewportContract } from '../../composables/useViewportContract';
 
 const props = withDefaults(defineProps<{
   title: string;
@@ -82,6 +83,7 @@ const emit = defineEmits<{
 }>();
 
 const uiStore = useUIStore();
+const { shortViewport } = useViewportContract();
 
 function handleExit() {
   emit('exit');

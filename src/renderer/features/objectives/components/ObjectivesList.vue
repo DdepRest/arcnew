@@ -17,7 +17,7 @@
       <span class="text-xs font-mono text-[var(--arc-text-hint)] uppercase tracking-wider">РЕЕСТР</span>
     </div>
 
-    <div v-if="objectives.length > 0" class="divide-y divide-[var(--arc-divider)] max-h-[calc(100vh-280px)] overflow-y-auto custom-scrollbar">
+    <div v-if="objectives.length > 0" class="divide-y divide-[var(--arc-divider)] max-h-[calc(var(--arc-shell-h,100vh)-280px)] overflow-y-auto custom-scrollbar">
       <div 
         v-for="obj in objectives" 
         :key="obj.id"

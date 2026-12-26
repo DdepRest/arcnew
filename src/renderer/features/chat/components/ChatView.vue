@@ -34,7 +34,10 @@
     />
     
     <!-- Main Chat Area -->
-    <div class="flex-1 flex flex-col p-2 md:p-4 relative min-w-0 bg-[var(--arc-plane)]">
+    <div
+      class="flex-1 flex flex-col relative min-w-0 min-h-0 bg-[var(--arc-plane)]"
+      :class="isTightVertical ? 'p-1.5 md:p-3' : 'p-2 md:p-4'"
+    >
       <ChatMobileHeader
         :is-drawer-open="isSessionsDrawerOpen"
         :active-session-name="activeSessionName"
@@ -48,11 +51,15 @@
         :action-text="agentActionText"
         :model-name="activeProviderInfo?.name"
         :is-local="settingsStore.useLocalLLM"
-        class="mb-2.5"
+        :class="isTightVertical ? 'mb-1.5' : 'mb-2 lg:mb-2.5'"
       />
 
       <!-- Messages List -->
-      <div class="flex-1 overflow-y-auto pr-2 md:pr-4 mb-3 flex flex-col custom-chat-scrollbar" ref="messageContainer">
+      <div
+        class="flex-1 min-h-0 overflow-y-auto pr-1.5 md:pr-4 flex flex-col custom-chat-scrollbar"
+        :class="isTightVertical ? 'mb-1.5' : 'mb-2 lg:mb-3'"
+        ref="messageContainer"
+      >
         <!-- Centered message flow with comfortable max-w-4xl reading boundary -->
         <div class="w-full max-w-4xl mx-auto flex flex-col gap-4 flex-1">
           <!-- Empty Welcome Screen if no messages -->
@@ -133,7 +140,7 @@ import ChatInputZone from './ChatInputZone.vue';
 import MessageBubble from './MessageBubble.vue';
 import ChatStatusBar from './ChatStatusBar.vue';
 import { useSessionsStore } from '../stores/sessions.store';
-import { ref, onUpdated, nextTick, computed, onMounted, onUnmounted } from 'vue';
+import { ref, onUpdated, nextTick, computed, onMounted, watch } from 'vue';
 import { useChat } from '../composables/useChat';
 import { useChatSession } from '../composables/useChatSession';
 import { useSettingsStore } from '../../settings/stores/settings.store';
@@ -142,6 +149,7 @@ import { useChatStore } from '../stores/chat.store';
 import { useAiConfigStore } from '../../../stores/aiConfig';
 import { useComposerModels } from '../composables/useComposerModels';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
+import { useViewportContract } from '../../../composables/useViewportContract';
 import { logger } from '../../../utils/logger';
 import { readSelectedFilesAsAttachments } from '../utils/chat-attachments';
 import { CHAT_PROMPT_CHIPS } from '../utils/chat-prompts';
@@ -149,7 +157,6 @@ import type { FileAttachment } from '../../../../shared/types/models/chat';
 import { UploadCloud, Sparkles, Search } from 'lucide-vue-next';
 
 const MOBILE_DRAWER_ESCAPE_PRIORITY = ESCAPE_PRIORITY.POPOVER - 1;
-const DESKTOP_CHAT_MEDIA = '(min-width: 1024px)';
 
 useChatSession();
 const { messages, sendMessage, agentStatus, agentActionText } = useChat();
@@ -159,13 +166,14 @@ const uiStore = useUIStore();
 const settingsStore = useSettingsStore();
 const aiConfigStore = useAiConfigStore();
 const { activeModel, autoMode, mode } = useComposerModels();
+const { desktopWorkspace, keyboardOpen, shortViewport } = useViewportContract();
 
 const input = ref('');
 const messageContainer = ref<HTMLElement | null>(null);
 const attachedFiles = ref<FileAttachment[]>([]);
 const isDraggingOver = ref(false);
 const isSessionsDrawerOpen = ref(false);
-let desktopMediaList: MediaQueryList | null = null;
+const isTightVertical = computed(() => keyboardOpen.value || shortViewport.value);
 
 const activeSessionName = computed(() => {
   const active = sessionsStore.sessions.find((s) => s.id === sessionsStore.activeSessionId);
@@ -179,9 +187,13 @@ useEscapeLayer({
   label: 'ChatSessionsDrawer'
 });
 
-const handleDesktopMediaChange = (e: MediaQueryListEvent) => {
-  if (e.matches) isSessionsDrawerOpen.value = false;
-};
+watch(desktopWorkspace, (isDesktop) => {
+  if (isDesktop) isSessionsDrawerOpen.value = false;
+});
+
+watch(keyboardOpen, (open) => {
+  if (open) nextTick(scrollToBottom);
+});
 
 const streamingVirtualMessage = computed(() => {
   return {
@@ -203,10 +215,6 @@ const usePromptChip = (chipPrompt: string) => {
 };
 
 onMounted(async () => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    desktopMediaList = window.matchMedia(DESKTOP_CHAT_MEDIA);
-    desktopMediaList.addEventListener('change', handleDesktopMediaChange);
-  }
   if (aiConfigStore.providers.length === 0) aiConfigStore.loadProviders();
   if (sessionsStore.sessions.length === 0) {
     await sessionsStore.loadSessions();
@@ -215,11 +223,6 @@ onMounted(async () => {
     }
   }
   nextTick(scrollToBottom);
-});
-
-onUnmounted(() => {
-  desktopMediaList?.removeEventListener('change', handleDesktopMediaChange);
-  desktopMediaList = null;
 });
 
 const activeProviderInfo = computed(() => {

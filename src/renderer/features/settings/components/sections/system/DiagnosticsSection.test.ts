@@ -903,10 +903,14 @@ describe('ARC-102 Unified Diagnostics Center & Atomic Benchmark Staging', () => 
     expect(cardSrc).toContain('data-testid="run-full-diagnostics-btn"');
     expect(cardSrc).toContain('data-testid="switch-to-ultra-btn"');
 
+    const disclosureSrc = readLocalSource('../../primitives/SettingsDisclosure.vue');
+    expect(disclosureSrc).toContain('testId?: string');
+    expect(disclosureSrc).toContain(':data-testid="testId"');
+
     const headerIdx = sectionSrc.indexOf('<SettingsSectionHeader');
     const cardIdx = sectionSrc.indexOf('<FullDiagnosticsCard');
     const telemetryIdx = sectionSrc.indexOf('id="system.diag.status"');
-    const disclosureIdx = sectionSrc.indexOf('data-testid="advanced-diagnostics-disclosure"');
+    const disclosureIdx = sectionSrc.indexOf('testId="advanced-diagnostics-disclosure"');
     const disclosureCloseIdx = sectionSrc.indexOf('</SettingsDisclosure>', disclosureIdx);
     const exportIdx = sectionSrc.indexOf('id="system.diag.export_json"');
 

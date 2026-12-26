@@ -9,11 +9,11 @@
     >
       <template #actions>
         <div
-          class="flex items-center gap-1.5 px-3 min-h-[28px] rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] shrink-0"
+          class="flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[28px] rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono text-[var(--arc-text-secondary)] max-w-full min-w-0"
           title="Аппаратный ускоритель инференса"
         >
           <Cpu class="w-3.5 h-3.5 shrink-0" :class="selectedDevice !== 'cpu' ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-secondary)]'" />
-          <span>УСКОРИТЕЛЬ: <strong :class="selectedDevice !== 'cpu' ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-primary)]'">{{ gpuName }}</strong></span>
+          <span class="truncate">УСКОРИТЕЛЬ: <strong :class="selectedDevice !== 'cpu' ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-primary)]'">{{ gpuName }}</strong></span>
         </div>
 
         <WorkspaceStatusPill
@@ -26,7 +26,7 @@
     </WorkspaceHeader>
 
     <!-- Main Workspace -->
-    <div class="flex-1 flex overflow-hidden">
+    <div class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
       <TranscriptionSourcePanel
         :selected-file="selectedFile"
         :drag-over="dragOver"

@@ -2,7 +2,8 @@
   <Transition name="projection">
     <div 
       v-if="isCanvasActive" 
-      class="absolute top-[38px] right-0 left-0 lg:left-[56px] bottom-[56px] lg:bottom-0 z-30 pointer-events-none flex items-center justify-center p-0"
+      data-testid="arc-projection-host"
+      class="arc-projection-host absolute z-30 pointer-events-none flex items-center justify-center p-0"
     >
       <!-- Outer Container: Fullscreen edge-to-edge workspace for all tabs -->
       <div 
@@ -145,6 +146,19 @@ const currentTabComponent = computed(() => {
 </script>
 
 <style scoped>
+.arc-projection-host {
+  top: var(--arc-ws-top, 38px);
+  bottom: var(--arc-ws-bottom, 0px);
+  left: var(--arc-shell-left, 0px);
+  right: var(--arc-shell-right, 0px);
+}
+
+@media (min-width: 1024px) {
+  .arc-projection-host {
+    left: calc(var(--arc-shell-left, 0px) + var(--arc-desktop-rail-w, 56px));
+  }
+}
+
 .projection-enter-active,
 .projection-leave-active {
   transition: opacity 300ms cubic-bezier(0.16, 1, 0.3, 1), 
@@ -174,24 +188,6 @@ const currentTabComponent = computed(() => {
   transform: translateY(-6px);
 }
 
-.arc-projection-frame {
-  padding: 20px 24px 20px 24px;
-}
-
-.arc-projection-frame::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 40%;
-  border-top-left-radius: 24px;
-  border-top-right-radius: 24px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 12%, transparent 40%);
-  pointer-events: none;
-  z-index: 1;
-}
-
 @keyframes bracket-breathe {
   0% {
     opacity: 0.70;
@@ -203,29 +199,5 @@ const currentTabComponent = computed(() => {
 
 .arc-bracket-breath {
   animation: bracket-breathe 2400ms ease-in-out infinite alternate;
-}
-
-.arc-projection-frame:hover .arc-bracket-tl,
-.arc-projection-frame:hover .arc-bracket-tr,
-.arc-projection-frame:hover .arc-bracket-bl,
-.arc-projection-frame:hover .arc-bracket-br {
-  border-color: var(--arc-bracket-hover, rgba(var(--accent-rgb), 0.34));
-}
-
-@media (max-width: 768px) {
-  .arc-projection-frame {
-    width: 96vw !important;
-    height: 82vh !important;
-    padding: 8px 10px 8px 10px !important;
-    border-radius: 18px !important;
-  }
-}
-
-@media (min-width: 769px) and (max-width: 1366px), (max-height: 768px) {
-  .arc-projection-frame {
-    width: min(92vw, 1240px) !important;
-    height: min(78vh, 860px) !important;
-    padding: 12px 16px 12px 16px !important;
-  }
 }
 </style>

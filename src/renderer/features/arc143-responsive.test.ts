@@ -69,11 +69,11 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
       expect(row).toContain("from '../../../../composables/useEscapeLayer'");
     });
 
-    it('uses matchMedia in SettingsPanel and narrows SettingsMenu on md', () => {
+    it('uses shared viewport contract in SettingsPanel and narrows SettingsMenu on md', () => {
       const panel = readSrc('src/renderer/features/settings/components/SettingsPanel.vue');
       const menu = readSrc('src/renderer/features/settings/components/SettingsMenu.vue');
-      expect(panel).toContain("const MOBILE_MEDIA_QUERY = '(max-width: 767px)'");
-      expect(panel).toContain('window.matchMedia(MOBILE_MEDIA_QUERY)');
+      expect(panel).toContain('useViewportContract');
+      expect(panel).toContain('compactViewport');
       expect(panel).toContain('onUnmounted');
       expect(menu).toContain('md:w-[220px]');
       expect(menu).toContain('min-h-[44px]');
@@ -161,11 +161,11 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
       expect(backdropBlock).not.toContain('backdrop-filter');
     });
 
-    it('initializes TasksView isDesktopTasks synchronously from matchMedia so mobile 390px renders drawer closed before onMounted', () => {
+    it('initializes TasksView isDesktopTasks synchronously from shared viewport contract so mobile 390px renders drawer closed before onMounted', () => {
       const tasksView = readSrc('src/renderer/features/tasks/components/TasksView.vue');
-      expect(tasksView).toContain('const getInitialIsDesktopTasks = () => {');
-      expect(tasksView).toContain('const isDesktopTasks = ref(getInitialIsDesktopTasks());');
-      expect(tasksView).toContain('window.matchMedia(DESKTOP_TASKS_MEDIA).matches');
+      expect(tasksView).toContain('useViewportContract');
+      expect(tasksView).toContain('const { desktopWorkspace } = useViewportContract();');
+      expect(tasksView).toContain('const isDesktopTasks = desktopWorkspace;');
       expect(tasksView).not.toContain('const isDesktopTasks = ref(true);');
 
       // Evaluate initial rail visibility identically for 390px mobile (before onMounted) and 1440px desktop

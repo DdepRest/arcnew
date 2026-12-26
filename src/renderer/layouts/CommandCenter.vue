@@ -33,7 +33,12 @@
     <!-- TabBar Position Top -->
     <div 
       v-if="settingsStore.tabBarPosition === 'top' && !isCanvasActive"
-      class="absolute top-0 left-0 right-0 z-40 transition duration-500"
+      class="absolute z-40 transition duration-500"
+      :style="{
+        top: 'var(--arc-shell-top, 38px)',
+        left: 'var(--arc-safe-left, 0px)',
+        right: 'var(--arc-safe-right, 0px)'
+      }"
     >
       <TabBar />
     </div>
@@ -72,10 +77,12 @@
       @stopCamera="stopCamera"
     />
 
-    <!-- Center Anchor Bottom (Unified Command Matte Dock) -->
+    <!-- Center Anchor Bottom (Unified Command Matte Dock — independent from workspace keyboard inset) -->
     <div 
       :inert="isCanvasActive || undefined"
-      class="absolute bottom-5 left-1/2 -translate-x-1/2 w-[780px] max-w-[calc(100%-48px)] transition-all duration-500 translate-y-0 flex flex-col items-center gap-1"
+      data-testid="arc-core-dock"
+      class="absolute left-1/2 -translate-x-1/2 w-[780px] max-w-[calc(100%-24px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))] sm:max-w-[calc(100%-48px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))] transition-all duration-500 translate-y-0 flex flex-col items-center gap-1"
+      :style="{ bottom: 'calc(20px + var(--arc-safe-bottom, 0px))' }"
       :class="isCanvasActive ? 'pointer-events-none invisible opacity-0 translate-y-10 scale-95 -z-10' : 'pointer-events-auto visible scale-100 opacity-100 z-30'"
     >
       <VoiceQuickPanel />
@@ -134,7 +141,12 @@
     <!-- Custom Toast System (Matte Dark) with WAI-ARIA Live Region -->
     <div 
       class="fixed z-[999] max-w-sm pointer-events-none"
-      :class="isCanvasActive ? 'bottom-[68px] lg:bottom-6 left-4 right-4 sm:right-auto lg:left-[72px]' : 'bottom-6 left-6'"
+      :class="isCanvasActive ? 'left-4 right-4 sm:right-auto lg:left-[calc(72px+var(--arc-safe-left,0px))]' : 'left-6 right-6 sm:right-auto'"
+      :style="{
+        bottom: isCanvasActive && mobileWorkspace
+          ? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'
+          : 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)'
+      }"
       role="region" 
       aria-label="Системные уведомления"
     >
@@ -170,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import BottomBar from '../components/panels/BottomBar.vue';
 import VoiceQuickPanel from '../components/voice/VoiceQuickPanel.vue';
 import ReactorCore from '../components/reactor/ReactorCore.vue';
@@ -189,9 +201,11 @@ import WidgetsLayer from '../components/widgets/WidgetsLayer.vue';
 import { useCommandCenter } from './composables/useCommandCenter';
 import { useEcoStore } from '../stores/eco.store';
 import { registerSingleton } from '../utils/arcGhostDetector';
+import { useViewportContract } from '../composables/useViewportContract';
 
 const ecoStore = useEcoStore();
 const isEcoActive = computed(() => Boolean(ecoStore.isEcoActive));
+const { mobileWorkspace, syncCanvasState } = useViewportContract();
 
 const isWorkspacesExpanded = ref(false);
 
@@ -251,6 +265,14 @@ const {
   initializeCamera,
   stopCamera
 } = useCommandCenter();
+
+watch(
+  isCanvasActive,
+  (active) => {
+    syncCanvasState(Boolean(active));
+  },
+  { immediate: true }
+);
 </script>
 
 <style scoped>

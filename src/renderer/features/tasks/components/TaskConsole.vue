@@ -201,8 +201,25 @@
       </div>
     </div>
 
-    <!-- Zone 2: Flat List Filter & Search Toolbar (Separated from Task Creation) -->
+    <!-- Zone 2: Flat List Filter & Search Toolbar (Collapsible on mobile for above-the-fold tasks) -->
+    <div v-if="mobileWorkspace" class="flex items-center justify-between gap-2">
+      <button
+        type="button"
+        data-testid="tasks-mobile-filters-toggle"
+        :aria-expanded="isMobileFiltersOpen"
+        @click="isMobileFiltersOpen = !isMobileFiltersOpen"
+        class="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-[var(--radius-control,8px)] border border-[var(--arc-hairline)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-xs font-mono text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition cursor-pointer"
+      >
+        <SlidersHorizontal class="w-3.5 h-3.5 text-[var(--accent)]" />
+        <span>Фильтры</span>
+        <span v-if="hasActiveMobileFilter" class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+        <ChevronDown class="w-3.5 h-3.5 transition-transform" :class="{ 'rotate-180': isMobileFiltersOpen }" />
+      </button>
+      <span class="text-[11px] font-mono text-[var(--arc-text-hint)] truncate">{{ activeFilterSummary }}</span>
+    </div>
+
     <SearchFiltersPanel
+      v-show="!mobileWorkspace || isMobileFiltersOpen"
       :translations="translations"
       :viewMode="viewMode"
       :searchQuery="searchQuery"
@@ -222,7 +239,7 @@
 <script setup lang="ts">
 import { computed, ref, toRef, onMounted, onUnmounted } from 'vue';
 import { 
-  Plus, Repeat, X, Zap, Sparkles, ChevronDown 
+  Plus, Repeat, X, Zap, Sparkles, ChevronDown, SlidersHorizontal
 } from 'lucide-vue-next';
 import { RecurrenceRule, SelectOption } from '../types';
 import ArcSelect from '../../../components/ui/ArcSelect.vue';
@@ -231,6 +248,7 @@ import SearchFiltersPanel from './SearchFiltersPanel.vue';
 import { getRecurrenceHumanText, getRecurrenceBadgeLabel } from '../composables/useRecurrenceHelpers';
 import { useTaskNLP } from '../composables/useTaskNLP';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../../composables/useEscapeLayer';
+import { useViewportContract } from '../../../composables/useViewportContract';
 
 const props = defineProps<{
   translations: any;
@@ -264,6 +282,17 @@ const emit = defineEmits<{
   (e: 'clearCompleted'): void;
   (e: 'loadPresetTemplate', presetType: string): void;
 }>();
+
+const { mobileWorkspace } = useViewportContract();
+const isMobileFiltersOpen = ref(false);
+const hasActiveMobileFilter = computed(() =>
+  props.activeFilter !== 'all' || Boolean(props.searchQuery.trim()) || props.sortBy !== 'priority-desc'
+);
+const activeFilterSummary = computed(() => {
+  if (props.searchQuery.trim()) return `Поиск: ${props.searchQuery.trim()}`;
+  const labels: Record<string, string> = { all: 'Все', active: 'Активные', my_day: 'Мой день', important: 'Важные', overdue: 'Просрочено', completed: 'Готово' };
+  return labels[props.activeFilter] || 'Фильтр';
+});
 
 const commandBoxRef = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);

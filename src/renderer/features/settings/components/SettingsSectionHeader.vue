@@ -4,8 +4,8 @@
     :class="[
       compactOnMobile ? 'gap-2 md:gap-4' : 'gap-4',
       variant === 'workspace'
-        ? (compactOnMobile ? 'pb-3 md:pb-5 mb-1 md:mb-2 border-b border-[var(--arc-divider)]' : 'pb-5 mb-2 border-b border-[var(--arc-divider)]')
-        : (compactOnMobile ? 'mb-2 md:mb-4 px-1' : 'mb-4 px-1')
+        ? (compactOnMobile ? 'pb-2.5 md:pb-5 mb-0.5 md:mb-2 border-b border-[var(--arc-divider)]' : 'pb-4 sm:pb-5 mb-1.5 sm:mb-2 border-b border-[var(--arc-divider)]')
+        : (compactOnMobile ? 'mb-1.5 md:mb-4 px-1' : 'mb-3 sm:mb-4 px-1')
     ]"
     :style="{ fontFamily: 'var(--font-ui)' }"
   >

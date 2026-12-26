@@ -84,4 +84,13 @@ describe('SyncToast (S1-05 Honest Sync / Error Feedback)', () => {
     settingsStore.lastChangedState?.undo();
     expect(retrySpy).toHaveBeenCalledTimes(1);
   });
+
+  it('positions SyncToast 12px above --arc-ws-bottom on mobile non-Core and 24px above --arc-shell-bottom on desktop/Core', () => {
+    const componentPath = path.resolve(__dirname, 'SyncToast.vue');
+    const content = fs.readFileSync(componentPath, 'utf8');
+    expect(content).toContain("const isMobileWorkspaceToast = computed(() => uiStore.activeTab !== 'core' && mobileWorkspace.value);");
+    expect(content).toContain("? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'");
+    expect(content).toContain(": 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)'");
+    expect(content).toContain("right: 'calc(16px + var(--arc-safe-right, 0px))'");
+  });
 });

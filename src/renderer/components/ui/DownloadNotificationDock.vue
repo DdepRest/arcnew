@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useModelDownloadStore } from '../../features/modelDownload/stores/modelDownload.store';
+import { useUIStore } from '../../stores/ui.store';
+import { useViewportContract } from '../../composables/useViewportContract';
 import { 
   CheckCircle2, 
   AlertTriangle, 
@@ -19,6 +21,10 @@ const formatBytes = (bytes: number) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 };
 
+const uiStore = useUIStore();
+const { mobileWorkspace } = useViewportContract();
+const isMobileWorkspaceOverlay = computed(() => uiStore.activeTab !== 'core' && mobileWorkspace.value);
+
 const isVisible = computed(() => {
   return downloadStore.hasActiveNotification;
 });
@@ -29,7 +35,14 @@ const isVisible = computed(() => {
     <div 
       v-if="isVisible" 
       id="arc-download-notification-dock"
-      class="fixed bottom-28 right-6 z-[9990] pointer-events-auto select-none font-mono"
+      class="fixed z-[9990] pointer-events-auto select-none font-mono"
+      :style="{
+        bottom: isMobileWorkspaceOverlay
+          ? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 16px)'
+          : 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 88px)',
+        right: 'calc(16px + var(--arc-safe-right, 0px))',
+        maxWidth: 'calc(100vw - 24px - var(--arc-safe-left, 0px) - var(--arc-safe-right, 0px))'
+      }"
     >
       <!-- Collapsed Mini HUD Capsule -->
       <div 
@@ -63,7 +76,7 @@ const isVisible = computed(() => {
       <!-- Expanded Tactile Obsidian Telemetry Module -->
       <div 
         v-else
-        class="w-[340px] sm:w-[370px] rounded-[20px] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] overflow-hidden relative"
+        class="w-[340px] sm:w-[370px] max-w-full rounded-[20px] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] overflow-hidden relative"
         :style="{
           background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
           boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 20px 50px rgba(0, 0, 0, 0.85)'

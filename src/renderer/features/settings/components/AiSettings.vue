@@ -2,9 +2,9 @@
   <div 
     ref="scrollContainer" 
     @scroll="onScroll"
-    class="settings-scroll-container flex-1 min-h-0 h-full w-full overflow-y-auto arc-scroll px-3 sm:px-6 md:pl-8 md:pr-6 lg:pl-12 lg:pr-10 pt-3 sm:pt-5 md:pt-7 pb-8 lg:pb-24 bg-transparent"
+    class="settings-scroll-container flex-1 min-h-0 h-full w-full overflow-y-auto arc-scroll px-3 sm:px-6 md:pl-8 md:pr-6 lg:pl-12 lg:pr-10 pt-2.5 sm:pt-5 md:pt-7 pb-4 lg:pb-20 bg-transparent"
   >
-    <div :class="[sectionWidthClass, 'w-full mx-auto flex flex-col gap-4 sm:gap-6']">
+    <div :class="[sectionWidthClass, 'w-full mx-auto flex flex-col gap-3.5 sm:gap-6']">
       <!-- Page 1: Model Routing & Orchestration -->
       <RoutingSection v-if="currentSectionId === 'section-routing'" />
 

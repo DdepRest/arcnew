@@ -1,8 +1,16 @@
 <template>
   <nav
+    v-show="!hideMobileNavForKeyboard"
     aria-label="Мобильная навигация"
     data-testid="mobile-nav-bar"
-    class="flex lg:hidden items-stretch justify-around absolute bottom-0 left-0 right-0 h-[56px] z-40 px-1 bg-[var(--arc-rail)] border-t border-[var(--arc-divider)] select-none"
+    class="flex lg:hidden items-stretch justify-around absolute left-0 right-0 z-40 bg-[var(--arc-rail)] border-t border-[var(--arc-divider)] select-none"
+    :style="{
+      bottom: 'var(--arc-ws-bottom-inset, 0px)',
+      height: 'calc(var(--arc-mobile-nav-h, 56px) + var(--arc-effective-safe-bottom, 0px))',
+      paddingBottom: 'var(--arc-effective-safe-bottom, 0px)',
+      paddingLeft: 'calc(4px + var(--arc-safe-left, 0px))',
+      paddingRight: 'calc(4px + var(--arc-safe-right, 0px))'
+    }"
   >
     <button
       v-for="item in mobileItems"
@@ -45,9 +53,11 @@ import {
   type NavPresentationDef
 } from '../../config/navigation.registry';
 import { getNavigationIcon } from '../../config/navigation.icons';
+import { useViewportContract } from '../../composables/useViewportContract';
 
 const uiStore = useUIStore();
 const settingsStore = useSettingsStore();
+const { hideMobileNavForKeyboard } = useViewportContract();
 
 const isEn = computed(() => settingsStore.language === 'EN');
 const mobileItems = computed(() => getMobileNavItems());

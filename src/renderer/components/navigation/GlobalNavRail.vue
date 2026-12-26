@@ -2,7 +2,13 @@
   <nav
     aria-label="Глобальная навигация"
     data-testid="global-nav-rail"
-    class="hidden lg:flex flex-col items-center justify-between absolute top-[38px] bottom-0 left-0 w-[56px] z-40 py-2.5 bg-[var(--arc-rail)] border-r border-[var(--arc-divider)] select-none"
+    class="hidden lg:flex flex-col items-center justify-between absolute bottom-0 z-40 py-2.5 bg-[var(--arc-rail)] border-r border-[var(--arc-divider)] select-none"
+    :style="{
+      top: 'var(--arc-shell-top, 38px)',
+      left: 'var(--arc-safe-left, 0px)',
+      width: 'var(--arc-desktop-rail-w, 56px)',
+      paddingBottom: 'calc(10px + var(--arc-safe-bottom, 0px))'
+    }"
   >
     <!-- Primary & Workspace destinations -->
     <div class="flex flex-col items-center gap-1 w-full px-1.5 min-h-0 overflow-y-auto rail-scroll">

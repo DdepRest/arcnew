@@ -90,12 +90,33 @@ describe('Overlay stacking order & navigation clearance (ARC-142 P4)', () => {
     expect(macroView).not.toContain('fixed inset-0 z-[50000]');
   });
 
-  it('clears GlobalNavRail and MobileNavBar for CommandCenter toasts on non-Core screens and keeps SyncToast clear on mobile', () => {
+  it('clears GlobalNavRail and MobileNavBar for CommandCenter toasts on non-Core screens and keeps SyncToast clear on mobile and 24px on desktop/Core', () => {
     const commandCenter = readRendererFile('layouts/CommandCenter.vue');
-    expect(commandCenter).toContain("isCanvasActive ? 'bottom-[68px] lg:bottom-6 left-4 right-4 sm:right-auto lg:left-[72px]' : 'bottom-6 left-6'");
+    expect(commandCenter).toContain("isCanvasActive ? 'left-4 right-4 sm:right-auto lg:left-[calc(72px+var(--arc-safe-left,0px))]' : 'left-6 right-6 sm:right-auto'");
+    expect(commandCenter).toContain('bottom: isCanvasActive && mobileWorkspace');
+    expect(commandCenter).toContain("? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'");
+    expect(commandCenter).toContain(": 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)'");
+    expect(commandCenter).not.toMatch(/bottom:\s*isCanvasActive\s*&&\s*mobileWorkspace[\s\S]*?\+\s*(?:56|44)px/);
+    expect(commandCenter).toContain('z-[999]');
+
+    const resolveCmdToastBottom = (isCanvasActive: boolean, mobileWorkspace: boolean) =>
+      isCanvasActive && mobileWorkspace
+        ? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'
+        : 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)';
+    expect(resolveCmdToastBottom(true, true)).toBe('calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)');
+    expect(resolveCmdToastBottom(true, false)).toBe('calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)');
+    expect(resolveCmdToastBottom(false, true)).toBe('calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)');
+    expect(resolveCmdToastBottom(false, false)).toBe('calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)');
 
     const syncToast = readRendererFile('components/ui/SyncToast.vue');
-    expect(syncToast).toContain('bottom-[68px] lg:bottom-6 right-4 lg:right-6');
+    expect(syncToast).toContain('const isMobileWorkspaceToast = computed(() => uiStore.activeTab !== \'core\' && mobileWorkspace.value);');
+    expect(syncToast).toContain('bottom: isMobileWorkspaceToast');
+    expect(syncToast).toContain("? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'");
+    expect(syncToast).toContain(": 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 24px)'");
+    expect(syncToast).toContain("right: 'calc(16px + var(--arc-safe-right, 0px))'");
+    expect(syncToast).toContain("maxWidth: 'calc(100vw - 32px - var(--arc-safe-left, 0px) - var(--arc-safe-right, 0px))'");
+    expect(syncToast).toContain('z-[99950]');
+    expect(syncToast).not.toMatch(/\+\s*(?:56|44)px/);
   });
 
   it('preserves KeepAlive :max="8" in active HolographicProjectionPanel', () => {

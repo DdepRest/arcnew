@@ -2,7 +2,7 @@
   <div 
     id="global-tabbar"
     role="tablist"
-    class="w-full flex items-center justify-between bg-[var(--arc-rail,#080808)] h-11 px-3 select-none relative pointer-events-auto z-50"
+    class="w-full flex items-center justify-between bg-[var(--arc-rail,#080808)] h-11 px-2 sm:px-3 select-none relative pointer-events-auto z-50"
   >
     <!-- Left: Pinned tabs section -->
     <div class="flex items-center gap-1 shrink-0 border-r border-[var(--arc-divider)] pr-2 mr-1.5">
@@ -101,7 +101,7 @@
       <div 
         v-if="modulesMenuOpen"
         v-click-outside="closeModulesMenu"
-        class="absolute right-0 w-72 bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] shadow-[0_20px_48px_rgba(0,0,0,0.85)] z-50 overflow-hidden"
+        class="absolute right-0 w-72 max-w-[calc(100vw-24px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] shadow-[0_20px_48px_rgba(0,0,0,0.85)] z-50 overflow-hidden"
         :class="settingsStore.tabBarPosition === 'top' ? 'top-full mt-2' : 'bottom-full mb-2'"
       >
         <div 
