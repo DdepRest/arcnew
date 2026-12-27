@@ -5,7 +5,7 @@
     class="w-full flex items-center justify-between bg-[var(--arc-rail,#080808)] h-11 px-2 sm:px-3 select-none relative pointer-events-auto z-50"
   >
     <!-- Left: Pinned tabs section -->
-    <div class="flex items-center gap-1 shrink-0 border-r border-[var(--arc-divider)] pr-2 mr-1.5">
+    <div class="flex items-center gap-0.5 sm:gap-1 shrink-0 border-r border-[var(--arc-divider)] pr-1.5 sm:pr-2 mr-1 sm:mr-1.5">
       <TabItem
         v-for="tab in pinnedTabsList"
         :key="'pinned-' + tab"
@@ -61,7 +61,7 @@
     </div>
 
     <!-- Right: Modules & Search -->
-    <div class="flex items-center gap-1.5 shrink-0 border-l border-[var(--arc-divider)] pl-2 ml-1 relative">
+    <div class="flex items-center gap-1 sm:gap-1.5 shrink-0 border-l border-[var(--arc-divider)] pl-1.5 sm:pl-2 ml-0.5 sm:ml-1 relative">
       <!-- Direct Modules System Button with integrated quick-access menu -->
       <div 
         class="relative flex items-center rounded-[10px] border transition-colors duration-150"
@@ -74,12 +74,12 @@
       >
         <button 
           @click="openModulesDashboard"
-          class="flex items-center gap-1.5 text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] px-2.5 h-[34px] rounded-l-[10px] text-xs font-mono uppercase font-medium cursor-pointer transition-colors"
+          class="flex items-center gap-1.5 text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] px-2 sm:px-2.5 h-[34px] rounded-l-[10px] text-xs font-mono uppercase font-medium cursor-pointer transition-colors"
           :class="activeTab === 'modules' ? 'text-[var(--accent)] font-semibold' : ''"
-          title="Обзор всех модулей и подсистем A.R.C."
+          title="Обзор всех модулей и подсистем A.R.C." aria-label="Модули"
         >
           <Cpu class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-          <span>Модули</span>
+          <span class="hidden sm:inline">Модули</span>
         </button>
 
         <!-- Subtle internal vertical divider -->
@@ -134,12 +134,12 @@
       <!-- Spotlight Search Trigger Button -->
       <button 
         @click="openSearch"
-        class="flex items-center gap-1.5 bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition px-2.5 h-[34px] rounded-[10px] text-xs font-mono uppercase font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-        title="Открыть навигационный прожектор (Ctrl+K / Cmd+K)"
+        class="flex items-center justify-center gap-1.5 bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] transition px-2 sm:px-2.5 h-[34px] rounded-[10px] text-xs font-mono uppercase font-medium cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        title="Открыть навигационный прожектор (Ctrl+K / Cmd+K)" aria-label="Поиск"
       >
-        <Search class="w-3.5 h-3.5 text-[var(--accent)]" />
-        <span>Поиск</span>
-        <span class="text-xs bg-[var(--arc-input)] border border-[var(--arc-hairline)] px-1.5 py-0.5 rounded-[4px] text-[var(--arc-text-muted)] font-mono ml-0.5">⌘K</span>
+        <Search class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+        <span class="hidden sm:inline">Поиск</span>
+        <span class="hidden sm:inline text-xs bg-[var(--arc-input)] border border-[var(--arc-hairline)] px-1.5 py-0.5 rounded-[4px] text-[var(--arc-text-muted)] font-mono ml-0.5">⌘K</span>
       </button>
     </div>
 
