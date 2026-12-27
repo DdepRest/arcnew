@@ -159,7 +159,19 @@ const selectedCategoryHint = computed(() => {
   return cat ? cat.description : '';
 });
 
-watch(() => props.initialData, (newVal) => {
+const resetForm = () => {
+  form.value = {
+    id: '',
+    key: '',
+    value: '',
+    category: 'fact',
+    confidence: 0.9,
+    source: 'user_stated'
+  };
+};
+
+watch([() => props.isOpen, () => props.initialData], ([open, newVal]) => {
+  if (!open) return;
   if (newVal) {
     form.value = {
       id: newVal.id || '',
@@ -170,14 +182,7 @@ watch(() => props.initialData, (newVal) => {
       source: newVal.source || 'user_stated'
     };
   } else {
-    form.value = {
-      id: '',
-      key: '',
-      value: '',
-      category: 'fact',
-      confidence: 0.9,
-      source: 'user_stated'
-    };
+    resetForm();
   }
 }, { immediate: true });
 

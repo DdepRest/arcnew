@@ -87,16 +87,22 @@ export const useMemoryStore = defineStore('memory', {
         this.loading = false;
       }
     },
-    async clearAll() {
+    async clearAll(): Promise<{ success: boolean; error?: string }> {
       this.loading = true;
       try {
         const response = await window.api.memoryClearAll();
-        if (response.success) {
+        if (response?.success) {
           this.entries = [];
           await this.fetchStats();
+          return { success: true };
         }
-      } catch (e) {
+        return {
+          success: false,
+          error: (response as { error?: string } | undefined)?.error || 'Не удалось очистить память'
+        };
+      } catch (e: any) {
         console.error("Failed to clear memory", e);
+        return { success: false, error: e?.message || String(e) };
       } finally {
         this.loading = false;
       }

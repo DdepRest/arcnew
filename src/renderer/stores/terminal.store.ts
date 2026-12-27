@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { maskSecrets } from '../../shared/utils/log-sanitizer';
 
 export type LogLevel = 'INFO' | 'VOICE' | 'EXEC' | 'WARN' | 'ERROR';
 
@@ -8,6 +9,33 @@ export interface TerminalLog {
   level: LogLevel;
   message: string;
   details?: any;
+}
+
+function sanitizeTerminalDetails(details: unknown): unknown {
+  if (details === undefined || details === null) return details;
+  if (typeof details === 'string') return maskSecrets(details);
+  if (details instanceof Error) return maskSecrets(details.message || String(details));
+  if (typeof details === 'object') {
+    try {
+      const seen = new WeakSet();
+      const json = JSON.stringify(details, (_k, v) => {
+        if (typeof v === 'object' && v !== null) {
+          if (seen.has(v)) return '[Circular]';
+          seen.add(v);
+        }
+        return v;
+      });
+      const masked = maskSecrets(json);
+      try {
+        return JSON.parse(masked);
+      } catch {
+        return masked;
+      }
+    } catch {
+      return maskSecrets(String(details));
+    }
+  }
+  return details;
 }
 
 export const useTerminalStore = defineStore('terminal', {
@@ -22,8 +50,8 @@ export const useTerminalStore = defineStore('terminal', {
         id: crypto.randomUUID(),
         timestamp: new Date(),
         level,
-        message,
-        details
+        message: maskSecrets(message),
+        details: sanitizeTerminalDetails(details)
       };
       this.logs.push(log);
       if (this.logs.length > 500) {

@@ -56,8 +56,8 @@ export function getCapabilityBadge(
   if (lifecycleState === 'planned') {
     return {
       label: 'Запланировано в v1.1',
-      dotClass: 'bg-[var(--status-warn)]',
-      textClass: 'text-[var(--status-warn)]',
+      dotClass: 'bg-[var(--arc-text-muted)]',
+      textClass: 'text-[var(--arc-text-muted)]',
       iconClass: 'text-[var(--arc-text-muted)]'
     };
   }

@@ -69,13 +69,13 @@
       <section v-if="filtered.implemented.length > 0">
         <div class="flex items-center justify-between mb-3.5">
           <div class="flex items-center gap-2">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-ok)]"></span>
+            <span class="w-1.5 h-1.5 rounded-full" :class="sectionDotClass"></span>
             <h2 class="text-xs font-mono uppercase tracking-wider text-[var(--arc-text-primary)] font-semibold tabular-nums">
-              Реализованные подсистемы ({{ filtered.implemented.length }})
+              {{ sectionHeading }} ({{ filtered.implemented.length }})
             </h2>
           </div>
           <span class="text-xs font-mono text-[var(--arc-text-muted)] hidden sm:inline tabular-nums">
-            Готовы: {{ snapshot.summary.ready }} · Деградация: {{ snapshot.summary.degraded }} · Недоступны: {{ snapshot.summary.unavailable + snapshot.summary.error }}
+            {{ sectionSummaryText }}
           </span>
         </div>
 
@@ -150,8 +150,8 @@
       <section v-if="filtered.planned.length > 0">
         <div class="flex items-center justify-between mb-3.5">
           <div class="flex items-center gap-2">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-warn)]"></span>
-            <h2 class="text-xs font-mono uppercase tracking-wider text-[var(--status-warn)] font-semibold tabular-nums">
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--arc-text-muted)]"></span>
+            <h2 class="text-xs font-mono uppercase tracking-wider text-[var(--arc-text-secondary)] font-semibold tabular-nums">
               Запланировано в v1.1 ({{ filtered.planned.length }})
             </h2>
           </div>
@@ -179,8 +179,8 @@
                   <component :is="getCapabilityIcon(cap.id)" class="w-4 h-4 text-[var(--arc-text-muted)]" />
                 </div>
                 <div class="flex items-center gap-1.5 min-w-0">
-                  <span class="w-1.5 h-1.5 rounded-full bg-[var(--status-warn)] shrink-0"></span>
-                  <span class="text-xs font-mono uppercase text-[var(--status-warn)] tracking-wider truncate">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="badgeFor(cap).dotClass"></span>
+                  <span class="text-xs font-mono uppercase tracking-wider truncate" :class="badgeFor(cap).textClass">
                     {{ badgeFor(cap).label }}
                   </span>
                 </div>
@@ -275,6 +275,33 @@ const setFilter = (value: string) => {
 const filtered = computed(() =>
   filterCapabilities(snapshot.value, activeFilter.value, searchFilter.value)
 );
+
+const isFilteredView = computed(() => activeFilter.value === 'attention' || searchFilter.value.trim().length > 0);
+
+const sectionHeading = computed(() =>
+  activeFilter.value === 'attention' ? 'Требуют внимания' : 'Реализованные подсистемы'
+);
+
+const sectionDotClass = computed(() =>
+  activeFilter.value === 'attention' ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-ok)]'
+);
+
+const sectionSummaryText = computed(() => {
+  if (!isFilteredView.value) {
+    return `Готовы: ${snapshot.value.summary.ready} · Деградация: ${snapshot.value.summary.degraded} · Недоступны: ${snapshot.value.summary.unavailable + snapshot.value.summary.error}`;
+  }
+  const list = filtered.value.implemented;
+  const degraded = list.filter((c) => c.health === 'degraded').length;
+  const unavailable = list.filter((c) => c.health === 'unavailable' || c.health === 'error').length;
+  const unknown = list.filter((c) => c.health === 'unknown').length;
+  if (activeFilter.value === 'attention') {
+    const parts = [`Деградация: ${degraded}`, `Недоступны: ${unavailable}`];
+    if (unknown > 0) parts.push(`Неизвестно: ${unknown}`);
+    return parts.join(' · ');
+  }
+  const ready = list.filter((c) => c.health === 'ready').length;
+  return `Найдено: ${list.length} · Готовы: ${ready} · Деградация: ${degraded} · Недоступны: ${unavailable}`;
+});
 
 const formattedSnapshotTime = computed(() => formatCheckedAt(snapshot.value.checkedAt));
 

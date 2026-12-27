@@ -13,7 +13,7 @@
           <button
             type="button"
             @click="navigateUp"
-            :disabled="loading || currentPath === '/'"
+            :disabled="loading || isAtRootBoundary(currentPath)"
             class="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-2 flex items-center justify-center rounded-[10px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
             :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)' }"
             title="Вверх"
@@ -48,7 +48,7 @@
       <div 
         class="flex-1 overflow-y-auto custom-scrollbar border border-[var(--arc-hairline)] rounded-[16px] bg-[var(--arc-block)]"
         :style="{
-          background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
+          background: 'var(--arc-block-gradient)',
           boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 16px 40px rgba(0, 0, 0, 0.78)'
         }"
       >
@@ -149,6 +149,26 @@ const fileContent = ref('');
 const previewLoading = ref(false);
 const previewError = ref('');
 
+const formatFileError = (rawError: string | undefined, fallback: string): string => {
+  if (!rawError) return fallback;
+  if (rawError === 'PATH_NOT_ALLOWED') {
+    return 'Доступ ограничен песочницей A.R.C. Выбранный путь находится вне разрешённых рабочих директорий (userData, Documents/A.R.C., ARC_Workspace или добавленных доверенных корней).';
+  }
+  return rawError;
+};
+
+const isAtRootBoundary = (rawPath: string): boolean => {
+  const normalized = (rawPath || '').trim().replace(/[\\/]+$/, '');
+  if (!normalized || normalized === '.' || normalized === '/' || normalized === '\\') {
+    return true;
+  }
+  // Windows drive root (e.g., C: or C:\)
+  if (/^[a-zA-Z]:$/.test(normalized)) {
+    return true;
+  }
+  return false;
+};
+
 const loadDirectory = async (path: string = '.') => {
   loading.value = true;
   error.value = '';
@@ -160,16 +180,17 @@ const loadDirectory = async (path: string = '.') => {
       files.value = result.files;
       currentPath.value = result.currentPath;
     } else {
-      error.value = result.error || 'Не удалось загрузить директорию';
+      error.value = formatFileError(result.error, 'Не удалось загрузить директорию');
     }
   } catch (err: any) {
-    error.value = err.message || 'Внутренняя ошибка';
+    error.value = formatFileError(err?.message, 'Внутренняя ошибка');
   } finally {
     loading.value = false;
   }
 };
 
 const navigateUp = () => {
+  if (loading.value || isAtRootBoundary(currentPath.value)) return;
   loadDirectory(`${currentPath.value}/..`);
 };
 
@@ -192,10 +213,10 @@ const loadFileContent = async (filePath: string) => {
     if (result.success && result.content !== undefined) {
       fileContent.value = result.content;
     } else {
-      previewError.value = result.error || 'Не удалось прочитать файл';
+      previewError.value = formatFileError(result.error, 'Не удалось прочитать файл');
     }
   } catch (err: any) {
-    previewError.value = err.message || 'Ошибка чтения файла';
+    previewError.value = formatFileError(err?.message, 'Ошибка чтения файла');
   } finally {
     previewLoading.value = false;
   }

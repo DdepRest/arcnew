@@ -73,6 +73,10 @@ describe('ARC-142 P3.4: FilesTabView migrated to shared WorkspaceHeader', () => 
           fileContent: '',
           previewLoading: false,
           previewError: '',
+          isAtRootBoundary: (raw: string) => {
+            const norm = (raw || '').trim().replace(/[\\/]+$/, '');
+            return !norm || norm === '.' || norm === '/' || norm === '\\' || /^[a-zA-Z]:$/.test(norm);
+          },
           navigateUp: vi.fn(),
           loadDirectory: vi.fn(),
           handleFileClick: vi.fn(),
@@ -91,5 +95,9 @@ describe('ARC-142 P3.4: FilesTabView migrated to shared WorkspaceHeader', () => 
     expect(html).toContain('notes.md');
     expect(html).toContain('title="Вверх"');
     expect(html).toContain('title="Обновить"');
+    expect(src).toContain("rawError === 'PATH_NOT_ALLOWED'");
+    expect(src).toContain('var(--arc-block-gradient)');
+    expect(src).not.toContain('linear-gradient(180deg, #121212 0%, #0D0D0D 100%)');
+    expect(src).toContain('/^[a-zA-Z]:$/.test(normalized)');
   });
 });

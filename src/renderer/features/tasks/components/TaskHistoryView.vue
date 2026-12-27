@@ -26,8 +26,8 @@
           <div class="w-full h-14 flex items-end justify-center px-1">
             <div 
               class="w-full max-w-[20px] rounded-t-[4px] transition-all duration-300"
-              :class="day.minutes > 0 || day.events > 0 ? 'bg-[var(--accent)]' : 'bg-[var(--arc-divider)]'"
-              :style="{ height: `${Math.max(12, day.heightPercent)}%` }"
+              :class="day.minutes > 0 || day.events > 0 ? 'bg-[var(--accent)]' : 'bg-transparent'"
+              :style="{ height: `${day.heightPercent}%` }"
               :title="`${day.label}: ${day.minutes}м в фокусе, событий: ${day.events}`"
             ></div>
           </div>
@@ -105,7 +105,7 @@
                   <span>Продолжить</span>
                 </button>
                 <span class="text-[11px] font-mono px-2 py-0.5 rounded-[var(--radius-control,8px)] bg-[var(--arc-plane)] border border-[var(--arc-hairline)] text-[var(--arc-text-machine)] whitespace-nowrap">
-                  {{ formatTime(ev.timestamp) }}
+                  {{ ev.timestamp ? formatTime(ev.timestamp) : 'Без времени' }}
                 </span>
               </div>
             </div>
@@ -139,6 +139,7 @@ import { computed } from 'vue';
 import { History, Timer, CheckCircle2, CheckSquare, Play } from 'lucide-vue-next';
 import { Task, SelectOption } from '../types';
 import { useTasksStore } from '../stores/tasks.store';
+import { getRelativeLocalDateKey, toLocalDateKey } from '../utils/date-key.util';
 
 const tasksStore = useTasksStore();
 
@@ -154,7 +155,7 @@ interface TimelineEventItem {
   badge: string;
   title: string;
   subtitle?: string;
-  timestamp: number;
+  timestamp: number | null;
   category: string;
   minutes: number;
   estimatedMinutes?: number;
@@ -185,14 +186,18 @@ const formatMinutes = (mins: number) => {
   return `${m}м`;
 };
 
-// Build unified timeline events from completed tasks, logged focus sprints (spentMinutes > 0), and completed subtasks
+// Build unified timeline events strictly from real timestamps without fabricating offsets
 const allEvents = computed<TimelineEventItem[]>(() => {
   const events: TimelineEventItem[] = [];
-  const now = Date.now();
 
   (props.tasks || []).forEach((task) => {
     const doneSubs = (task.subtasks || []).filter(s => s.completed);
     const subProg = task.subtasks?.length ? `${doneSubs.length}/${task.subtasks.length}` : undefined;
+    const realTaskTs = typeof task.completedAt === 'number' && Number.isFinite(task.completedAt)
+      ? task.completedAt
+      : (typeof (task as any).updatedAt === 'number' && Number.isFinite((task as any).updatedAt)
+          ? (task as any).updatedAt
+          : (typeof task.createdAt === 'number' && Number.isFinite(task.createdAt) ? task.createdAt : null));
 
     // 1. Completed root task event
     if (task.completed || task.status === 'done') {
@@ -203,7 +208,7 @@ const allEvents = computed<TimelineEventItem[]>(() => {
         badge: 'Задача закрыта',
         title: task.text,
         subtitle: task.description || undefined,
-        timestamp: task.completedAt || task.createdAt || now,
+        timestamp: realTaskTs,
         category: task.category,
         minutes: task.spentMinutes || 0,
         estimatedMinutes: task.estimatedMinutes,
@@ -212,8 +217,11 @@ const allEvents = computed<TimelineEventItem[]>(() => {
       });
     }
 
-    // 2. Focus Sprint session event (for tasks with spentMinutes > 0 that aren't already counted as completed root tasks, or shown as a distinct sprint log)
-    if ((task.spentMinutes || 0) > 0 && !task.completed) {
+    // 2. Focus Sprint session event (shown for active tasks; completed tasks already include spentMinutes)
+    if ((task.spentMinutes || 0) > 0 && !(task.completed || task.status === 'done')) {
+      const sprintTs = typeof (task as any).lastSprintAt === 'number' && Number.isFinite((task as any).lastSprintAt)
+        ? (task as any).lastSprintAt
+        : null;
       events.push({
         id: `sprint-${task.id}`,
         taskId: task.id,
@@ -221,7 +229,7 @@ const allEvents = computed<TimelineEventItem[]>(() => {
         badge: `Спринт · ${task.spentMinutes} мин`,
         title: `Фокус-сессия по задаче «${task.text}»`,
         subtitle: `Наработано ${task.spentMinutes} мин из запланированных ${task.estimatedMinutes || 30} мин`,
-        timestamp: now - 1000 * 60 * 15, // Recent today session
+        timestamp: sprintTs,
         category: task.category,
         minutes: task.spentMinutes || 0,
         estimatedMinutes: task.estimatedMinutes,
@@ -230,8 +238,11 @@ const allEvents = computed<TimelineEventItem[]>(() => {
       });
     }
 
-    // 3. Completed subtasks events
-    doneSubs.forEach((sub, idx) => {
+    // 3. Completed subtasks events (use real subtask completedAt if present, never fabricate offsets)
+    doneSubs.forEach((sub) => {
+      const subTs = typeof (sub as any).completedAt === 'number' && Number.isFinite((sub as any).completedAt)
+        ? (sub as any).completedAt
+        : null;
       events.push({
         id: `sub-${task.id}-${sub.id}`,
         taskId: task.id,
@@ -239,36 +250,42 @@ const allEvents = computed<TimelineEventItem[]>(() => {
         badge: 'Шаг выполнен',
         title: sub.text,
         subtitle: `В рамках задачи: ${task.text}`,
-        timestamp: (task.completedAt || now) - (idx + 1) * 1000 * 60 * 25,
+        timestamp: subTs,
         category: task.category,
         minutes: 0,
         estimatedMinutes: task.estimatedMinutes,
         subtasksProgress: subProg,
-        isTaskCompleted: !!task.completed
+        isTaskCompleted: !!(task.completed || task.status === 'done')
       });
     });
   });
 
-  return events.sort((a, b) => b.timestamp - a.timestamp);
+  return events.sort((a, b) => (b.timestamp ?? -1) - (a.timestamp ?? -1));
 });
 
 const totalEventsCount = computed(() => allEvents.value.length);
 
 const historyGroups = computed(() => {
   const groups: Record<string, { date: string; label: string; events: TimelineEventItem[]; totalMinutes: number }> = {};
-  const todayStr = new Date().toISOString().split('T')[0];
-  const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+  const now = new Date();
+  const todayStr = toLocalDateKey(now);
+  const yesterdayStr = getRelativeLocalDateKey(-1, now);
 
   allEvents.value.forEach((ev) => {
-    let d = new Date(ev.timestamp);
-    if (isNaN(d.getTime())) d = new Date();
-    const dateStr = d.toISOString().split('T')[0];
+    let dateStr = 'undated';
+    let label = 'Без точной даты';
+
+    if (ev.timestamp !== null) {
+      const d = new Date(ev.timestamp);
+      if (!Number.isNaN(d.getTime())) {
+        dateStr = toLocalDateKey(d);
+        if (dateStr === todayStr) label = 'Сегодня';
+        else if (dateStr === yesterdayStr) label = 'Вчера';
+        else label = d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+      }
+    }
 
     if (!groups[dateStr]) {
-      let label = d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
-      if (dateStr === todayStr) label = 'Сегодня';
-      else if (dateStr === yesterday) label = 'Вчера';
-
       groups[dateStr] = {
         date: dateStr,
         label,
@@ -281,17 +298,22 @@ const historyGroups = computed(() => {
     groups[dateStr].totalMinutes += ev.minutes;
   });
 
-  return Object.values(groups).sort((a, b) => b.date.localeCompare(a.date));
+  return Object.values(groups).sort((a, b) => {
+    if (a.date === 'undated') return 1;
+    if (b.date === 'undated') return -1;
+    return b.date.localeCompare(a.date);
+  });
 });
 
 const weekActivityBars = computed(() => {
   const days: Array<{ dateStr: string; dayShort: string; label: string; minutes: number; events: number; heightPercent: number; isToday: boolean }> = [];
   const dayNames = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-  const todayStr = new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const todayStr = toLocalDateKey(now);
 
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400000);
-    const dateStr = d.toISOString().split('T')[0];
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const dateStr = toLocalDateKey(d);
     const group = historyGroups.value.find(g => g.date === dateStr);
     const minutes = group ? group.totalMinutes : 0;
     const evCount = group ? group.events.length : 0;
@@ -309,7 +331,7 @@ const weekActivityBars = computed(() => {
   const maxScore = Math.max(30, ...days.map(d => d.minutes + d.events * 10));
   return days.map(d => ({
     ...d,
-    heightPercent: d.minutes === 0 && d.events === 0 ? 12 : Math.min(100, Math.round(((d.minutes + d.events * 10) / maxScore) * 100))
+    heightPercent: d.minutes === 0 && d.events === 0 ? 0 : Math.min(100, Math.round(((d.minutes + d.events * 10) / maxScore) * 100))
   }));
 });
 </script>

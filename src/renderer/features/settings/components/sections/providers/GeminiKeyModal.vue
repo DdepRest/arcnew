@@ -24,14 +24,17 @@ const isEncryptedVault = ref(false);
 
 const GEMINI_MODELS = [
   { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', tag: 'Рекомендуется', desc: 'Ультра-быстрая и мощная модель по умолчанию' },
-  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', tag: 'Когнитивный флагман', desc: 'Глубокое рассуждение и сложный анализ' },
-  { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', tag: 'Стабильная', desc: 'Проверенная классическая рабочая модель' }
+  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', tag: 'Когнитивный флагман', desc: 'Глубокое рассуждение и сложный анализ' }
 ];
 
+const verifiedSignature = ref<string | null>(null);
+const currentSignature = computed(() => `${apiKey.value.trim()}|${selectedModel.value}`);
+const isVerifiedForCurrentInput = computed(() => Boolean(verifiedSignature.value && verifiedSignature.value === currentSignature.value));
 const hasValidInput = computed(() => apiKey.value.trim().length >= 10);
 
 const loadInitialState = async () => {
   testStatus.value = { status: 'idle' };
+  verifiedSignature.value = null;
   
   if (window.api && (window.api as any).settingsIsSafeStorageAvailable) {
     try {
@@ -91,18 +94,16 @@ const handleClose = () => {
 };
 
 const openAiStudio = () => {
-  if (typeof window !== 'undefined') {
-    window.open('https://aistudio.google.com/app/apikey', '_blank');
+  const targetUrl = 'https://aistudio.google.com/app/apikey';
+  if (typeof window !== 'undefined' && (window.api as any)?.openExternal) {
+    (window.api as any).openExternal(targetUrl);
   }
 };
 
 const testCurrentKey = async () => {
   const key = apiKey.value.trim();
   if (!key) {
-    testStatus.value = {
-      status: 'error',
-      message: 'Введите ключ API перед проверкой.'
-    };
+    testStatus.value = { status: 'error', message: 'Введите ключ API перед проверкой.' };
     return;
   }
 
@@ -125,32 +126,32 @@ const testCurrentKey = async () => {
 
     const res = await aiStore.testConnection(testProvider);
     if (res.success) {
-      testStatus.value = {
-        status: 'success',
-        message: 'Соединение успешно! Ключ валиден, 401 Unauthorized устранен.'
-      };
+      verifiedSignature.value = currentSignature.value;
+      testStatus.value = { status: 'success', message: 'Соединение успешно! Ключ проверен и готов к активации.' };
     } else {
+      verifiedSignature.value = null;
       const is401 = res.error && (res.error.includes('401') || res.error.toLowerCase().includes('unauthorized') || res.error.toLowerCase().includes('invalid'));
       testStatus.value = {
         status: 'error',
-        message: is401 
+        message: is401
           ? 'Ошибка 401 Unauthorized: Ключ не распознан Google API. Проверьте правильность ключа.'
           : (res.error || 'Ошибка проверки связи.')
       };
     }
   } catch (err: any) {
-    testStatus.value = {
-      status: 'error',
-      message: err.message || 'Сетевой сбой при проверке соединения.'
-    };
+    testStatus.value = { status: 'error', message: err.message || 'Сетевой сбой при проверке соединения.' };
   } finally {
     isTesting.value = false;
   }
 };
 
-const handleSave = async () => {
+const handleSave = async (activate: boolean = true) => {
   const key = apiKey.value.trim();
   if (!key) return;
+  if (activate && !isVerifiedForCurrentInput.value) {
+    testStatus.value = { status: 'error', message: 'Сначала успешно проверьте ключ, либо сохраните профиль без активации.' };
+    return;
+  }
 
   isSaving.value = true;
   try {
@@ -162,8 +163,10 @@ const handleSave = async () => {
       (p.name && p.name.toLowerCase().includes('gemini')) || 
       (p.endpoint && p.endpoint.includes('generativelanguage'))
     );
+    const existing = existingIndex !== -1 ? aiStore.providers[existingIndex] : undefined;
+    const providerId = existing ? existing.id : 'gemini';
+    const shouldActivate = activate && isVerifiedForCurrentInput.value;
 
-    const providerId = existingIndex !== -1 ? aiStore.providers[existingIndex].id : 'gemini';
     const updatedProvider = {
       id: providerId,
       name: 'Google Gemini API',
@@ -172,34 +175,40 @@ const handleSave = async () => {
       model: selectedModel.value,
       selectedModels: [selectedModel.value],
       routingStrategy: 'smart_route' as const,
-      priority: makePrimaryInRouter.value ? 1 : (existingIndex !== -1 ? aiStore.providers[existingIndex].priority : aiStore.providers.length + 1),
+      priority: shouldActivate && makePrimaryInRouter.value
+        ? 1
+        : (existing ? existing.priority : aiStore.providers.length + 1),
       maxTokens: 4096,
       temperature: 0.7,
-      enabled: true,
+      enabled: shouldActivate,
       apiKey: key,
-      isExclusive: makePrimaryInRouter.value
+      isExclusive: shouldActivate ? makePrimaryInRouter.value : false
     };
 
-    if (makePrimaryInRouter.value) {
-      aiStore.providers.forEach(p => {
-        if (p.id !== providerId) {
-          p.isExclusive = false;
-          if (p.priority === 1) p.priority = 2;
-        }
-      });
+    const saveRes = await aiStore.saveProvider(updatedProvider);
+    if (saveRes && saveRes.success === false) {
+      testStatus.value = { status: 'error', message: 'Не удалось сохранить ключ: ' + (saveRes.error || 'ошибка сохранения') };
+      return;
     }
 
-    aiStore.clearProviderTestState(providerId);
-    await aiStore.saveProvider(updatedProvider);
-    await aiStore.resetQuarantine(providerId);
+    if (shouldActivate) {
+      if (makePrimaryInRouter.value) {
+        aiStore.providers.forEach(p => {
+          if (p.id !== providerId) {
+            p.isExclusive = false;
+            if (p.priority === 1) p.priority = 2;
+          }
+        });
+      }
+      await aiStore.resetQuarantine(providerId);
+    } else {
+      aiStore.clearProviderTestState(providerId);
+    }
 
     emit('saved', key);
     handleClose();
   } catch (err: any) {
-    testStatus.value = {
-      status: 'error',
-      message: 'Не удалось сохранить ключ: ' + (err.message || String(err))
-    };
+    testStatus.value = { status: 'error', message: 'Не удалось сохранить ключ: ' + (err.message || String(err)) };
   } finally {
     isSaving.value = false;
   }
@@ -224,12 +233,15 @@ const handleSave = async () => {
       <!-- Status & Security Badges -->
       <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-[12px] bg-[var(--arc-plane)] border border-[var(--arc-hairline)]">
         <div class="flex items-center gap-2 min-w-0">
-          <div class="w-2 h-2 rounded-full shrink-0" :class="existingKeyMasked ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'"></div>
+          <div
+            class="w-2 h-2 rounded-full shrink-0"
+            :class="isVerifiedForCurrentInput ? 'bg-[var(--status-ok)]' : (existingKeyMasked ? 'bg-[var(--status-warn)]' : 'bg-[var(--arc-text-muted)]')"
+          ></div>
           <span class="text-xs font-mono text-[var(--arc-text-primary)] truncate">
-            {{ existingKeyMasked ? `Ключ установлен: ${existingKeyMasked}` : 'Ключ не настроен' }}
+            {{ isVerifiedForCurrentInput ? `Ключ проверен: ${existingKeyMasked || 'готов'}` : (existingKeyMasked ? `Ключ установлен (не проверен): ${existingKeyMasked}` : 'Ключ не настроен') }}
           </span>
         </div>
-        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] text-xs font-mono tracking-wider uppercase shrink-0">
+        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] text-xs font-mono tracking-wider shrink-0">
           <ShieldCheck class="w-3 h-3" />
           <span>{{ isEncryptedVault ? 'OS DPAPI AES-256' : 'SafeStorage' }}</span>
         </div>
@@ -285,7 +297,7 @@ const handleSave = async () => {
       <!-- Model Selection -->
       <div class="flex flex-col gap-2 pt-1">
         <label class="text-xs font-sans font-semibold text-[var(--arc-text-secondary)]">Основная модель Gemini</label>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
             v-for="model in GEMINI_MODELS"
             :key="model.id"
@@ -357,8 +369,16 @@ const handleSave = async () => {
           </button>
           <button
             type="button"
-            @click="handleSave"
+            @click="handleSave(false)"
             :disabled="!hasValidInput || isSaving"
+            class="min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-[10px] border border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] text-xs font-sans font-medium transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none"
+          >
+            <span>Сохранить без активации</span>
+          </button>
+          <button
+            type="button"
+            @click="handleSave(true)"
+            :disabled="!hasValidInput || !isVerifiedForCurrentInput || isSaving"
             class="min-h-[44px] sm:min-h-[38px] px-5 py-2 rounded-[10px] bg-[var(--accent)] hover:opacity-90 text-[var(--arc-text-primary)] text-xs font-sans font-semibold transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none"
           >
             <Check class="w-3.5 h-3.5" />

@@ -1,5 +1,5 @@
 <template>
-  <aside class="w-64 border-r border-[var(--arc-hairline)] flex flex-col bg-[var(--arc-plane)]">
+  <aside class="w-full max-h-44 lg:max-h-none lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--arc-hairline)] flex flex-col bg-[var(--arc-plane)]">
     <div 
       class="p-4 border-b border-[var(--arc-hairline)]"
       :style="{ backgroundImage: 'var(--arc-sheen)' }"

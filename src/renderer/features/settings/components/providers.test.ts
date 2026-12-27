@@ -545,4 +545,35 @@ describe('Providers & Settings Vue Unit Tests', () => {
       ).toMatchObject({ label: 'ПРОВЕРЕН (OLLAMA)', tone: 'ok' });
     });
   });
+
+  describe('ARC-143 — ManualIpModal & GeminiKeyModal verification-before-activation guards', () => {
+    it('enforces endpoint validation, test-before-save, and disabled save in ManualIpModal', () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, './sections/providers/ManualIpModal.vue'),
+        'utf-8'
+      );
+      expect(src).toContain('validateProviderEndpoint');
+      expect(src).toContain('handleSaveDisabled');
+      expect(src).toContain('buildProviderPayload(false)');
+      const testIdx = src.indexOf('await aiStore.testConnection(provider)');
+      const saveIdx = src.indexOf('await aiStore.saveProvider(provider)', testIdx);
+      expect(testIdx).toBeGreaterThan(-1);
+      expect(saveIdx).toBeGreaterThan(testIdx);
+      expect(src).toContain('onUnmounted(clearCloseTimer)');
+    });
+
+    it('drops deprecated gemini-1.5-flash, gates quarantine reset on verified input, and avoids window.open in GeminiKeyModal', () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, './sections/providers/GeminiKeyModal.vue'),
+        'utf-8'
+      );
+      expect(src).not.toContain('gemini-1.5-flash');
+      expect(src).toContain('gemini-2.5-flash');
+      expect(src).toContain('gemini-2.5-pro');
+      expect(src).not.toContain('window.open(');
+      expect(src).toContain('openExternal');
+      expect(src).toContain('isVerifiedForCurrentInput');
+      expect(src).toContain('Сохранить без активации');
+    });
+  });
 });

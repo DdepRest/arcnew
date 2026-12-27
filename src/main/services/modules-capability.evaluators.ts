@@ -170,7 +170,7 @@ export function evaluateVoiceModule(adapters: CapabilityRuntimeAdapters, refresh
   const ttsUnavailable = tts.activeEngine === 'unavailable' || integrityFailed || (tts.provider === 'silero' && depsFailed);
   const ttsConfirmedActive = tts.activeEngine !== null && tts.activeEngine !== 'unavailable';
   const ttsHasStaticSilero = Boolean(py.hasLocalModel && py.hasPythonExe);
-  const ttsReady = !ttsUnavailable && (ttsConfirmedActive || ttsHasStaticSilero || tts.provider === 'native');
+  const ttsReady = !ttsUnavailable && (ttsConfirmedActive || ttsHasStaticSilero);
 
   const sttPart = sttHasError
     ? `STT: ошибка (${stt.lastError || 'сбой'})`
@@ -184,7 +184,7 @@ export function evaluateVoiceModule(adapters: CapabilityRuntimeAdapters, refresh
     ? `TTS: ${tts.activeEngine}${depsDegraded ? ' (degraded)' : ''}`
     : ttsHasStaticSilero
     ? 'TTS: Silero готов к запуску'
-    : `TTS: профиль ${tts.provider} (не активирован)`;
+    : `TTS: профиль ${tts.provider} (не подтверждён)`;
 
   if ((sttHasError && ttsUnavailable) || (integrityFailed && !sttReady)) {
     return {

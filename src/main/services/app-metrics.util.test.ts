@@ -110,9 +110,36 @@ describe('aggregateAppMetrics', () => {
   });
 
   it('handles empty or non-array raw metrics gracefully', () => {
-    expect(aggregateAppMetrics(null)).toEqual({ appMemoryMb: null, appProcesses: [] });
-    expect(aggregateAppMetrics(undefined)).toEqual({ appMemoryMb: null, appProcesses: [] });
-    expect(aggregateAppMetrics([] as any)).toEqual({ appMemoryMb: 0, appProcesses: [] });
+    expect(aggregateAppMetrics(null)).toEqual({ appMemoryMb: null, privateMemoryMb: null, appProcesses: [] });
+    expect(aggregateAppMetrics(undefined)).toEqual({ appMemoryMb: null, privateMemoryMb: null, appProcesses: [] });
+    expect(aggregateAppMetrics([] as any)).toEqual({
+      appMemoryMb: null,
+      privateMemoryMb: null,
+      memoryMetricSource: 'working_set',
+      appMemoryIncludesSharedPages: false,
+      appProcesses: []
+    });
+  });
+
+  it('keeps memoryMb null when workingSetSize is missing or invalid instead of coercing to 0', () => {
+    const result = aggregateAppMetrics([
+      { pid: 2001, type: 'Browser', memory: {} },
+      { pid: 2002, type: 'GPU', memory: { workingSetSize: Number.NaN } }
+    ]);
+
+    expect(result.appMemoryMb).toBeNull();
+    expect(result.appProcesses.every((p) => p.memoryMb === null)).toBe(true);
+  });
+
+  it('reports privateMemoryMb and memoryMetricSource when privateBytes is present', () => {
+    const result = aggregateAppMetrics([
+      { pid: 3001, type: 'Browser', memory: { workingSetSize: 102400, privateBytes: 61440 } }
+    ]);
+
+    expect(result.appMemoryMb).toBe(100);
+    expect(result.privateMemoryMb).toBe(60);
+    expect(result.memoryMetricSource).toBe('private');
+    expect(result.appMemoryIncludesSharedPages).toBe(true);
   });
 });
 

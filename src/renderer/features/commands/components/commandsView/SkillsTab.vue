@@ -68,7 +68,7 @@
       <div 
         class="border border-[var(--arc-hairline)] rounded-[16px] divide-y divide-[var(--arc-divider)] bg-[var(--arc-block)] overflow-hidden"
         :style="{
-          background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
+          background: 'var(--arc-block-gradient)',
           boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.45)'
         }"
       >
@@ -97,7 +97,7 @@
                 <h3 class="font-sans font-semibold text-sm text-[var(--arc-text-primary)] truncate">{{ macro.title }}</h3>
                 <span 
                   class="text-xs font-mono px-2 py-0.5 rounded-full border bg-[var(--arc-plane)] uppercase tracking-wider shrink-0"
-                  :class="macro.enabled ? 'border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)]' : 'border-[var(--arc-hairline)] text-[var(--arc-text-muted)]'"
+                  :class="macro.enabled ? 'border-[var(--status-ok)]/30 text-[var(--status-ok)]' : 'border-[var(--arc-hairline)] text-[var(--arc-text-muted)]'"
                 >
                   {{ macro.enabled ? 'Активен' : 'Отключен' }}
                 </span>
@@ -177,7 +177,7 @@
       <div 
         class="border border-[var(--arc-hairline)] rounded-[16px] divide-y divide-[var(--arc-divider)] bg-[var(--arc-block)] overflow-hidden"
         :style="{
-          background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
+          background: 'var(--arc-block-gradient)',
           boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.45)'
         }"
       >
@@ -207,7 +207,7 @@
                   <h3 class="font-sans font-semibold text-sm text-[var(--arc-text-primary)] truncate">{{ cmd.title }}</h3>
                   <span 
                     class="text-xs font-mono px-2 py-0.5 rounded-full border bg-[var(--arc-plane)] uppercase tracking-wider shrink-0"
-                    :class="cmd.enabled ? 'border-[rgba(var(--status-ok-rgb,34,197,94),0.3)] text-[var(--status-ok)]' : 'border-[var(--arc-hairline)] text-[var(--arc-text-muted)]'"
+                    :class="cmd.enabled ? 'border-[var(--status-ok)]/30 text-[var(--status-ok)]' : 'border-[var(--arc-hairline)] text-[var(--arc-text-muted)]'"
                   >
                     {{ cmd.enabled ? 'Активен' : 'Отключен' }}
                   </span>

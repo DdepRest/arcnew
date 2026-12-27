@@ -350,4 +350,24 @@ describe('S3-04: ModulesCapabilityService & Shared Registry', () => {
     expect(pending.summary.planned).toBe(4);
     expect(pending.legacyStatusMap.Assistant).toBe('Idle');
   });
+
+  it('8. Does not optimistically mark tts.provider === "native" as confirmed when activeEngine is null', () => {
+    const service = new ModulesCapabilityService(
+      makeHealthyAdapters({
+        getTtsState: () => ({
+          provider: 'native',
+          activeEngine: null,
+          allowCloudTtsFallback: false,
+          forcedOfflineMode: false,
+          fallbackPolicy: 'local-only',
+          lastErrorReason: null
+        })
+      })
+    );
+
+    const snap = service.getSnapshot();
+    const voiceCap = snap.capabilities.find((c) => c.id === 'speech-stt')!;
+    expect(voiceCap.health).not.toBe('ready');
+    expect(voiceCap.reason).toContain('не подтверждён');
+  });
 });

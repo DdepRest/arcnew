@@ -141,6 +141,7 @@ import ProgressCapMeter from './ProgressCapMeter.vue';
 import PriorityDistributionBars from './PriorityDistributionBars.vue';
 import CategoryDistribution from './CategoryDistribution.vue';
 import DeadlinesWidget from './DeadlinesWidget.vue';
+import { toLocalDateKey } from '../utils/date-key.util';
 
 defineProps<{
   show: boolean;
@@ -175,7 +176,7 @@ const {
 } = tasksStore;
 
 const todayTasks = computed(() => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = toLocalDateKey(new Date());
   return (tasks.value || []).filter(t => !t.completed && (t.isMyDay || t.dueDate === todayStr));
 });
 

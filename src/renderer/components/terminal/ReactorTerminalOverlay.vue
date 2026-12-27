@@ -8,7 +8,7 @@
           ? 'calc(var(--arc-ws-bottom, var(--arc-safe-bottom, 0px)) + 12px)'
           : 'calc(var(--arc-shell-bottom, var(--arc-safe-bottom, 0px)) + 80px)',
         maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 96px)',
-        background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
+        background: 'var(--arc-block-gradient)',
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.85)'
       }"
     >
@@ -32,6 +32,7 @@
               LOGS
             </button>
             <button
+              v-if="isDevMode"
               type="button"
               role="tab"
               :aria-selected="activeTab === 'arc137'"
@@ -49,7 +50,8 @@
             type="button"
             @click="terminalStore.clearLogs"
             class="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer"
-            title="Clear"
+            title="Очистить логи"
+            aria-label="Очистить логи"
           >
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -88,54 +90,110 @@
       <!-- Log List -->
       <div v-show="activeTab === 'logs'" class="flex-1 overflow-y-auto overflow-x-hidden p-3.5 space-y-2 min-w-0" ref="logsContainer">
         <div 
-          v-for="log in terminalStore.filteredLogs" 
-          :key="log.id"
+          v-for="group in groupedLogs" 
+          :key="group.log.id"
           class="flex flex-col gap-0.5 break-words"
         >
-          <div class="flex items-start gap-2">
-            <span class="text-[var(--arc-text-muted)] text-xs shrink-0 mt-0.5 tabular-nums">[{{ formatTime(log.timestamp) }}]</span>
+          <div class="flex items-start gap-2 group/log">
+            <span class="text-[var(--arc-text-muted)] text-xs shrink-0 mt-0.5 tabular-nums">[{{ formatTime(group.lastTimestamp) }}]</span>
             <span 
               class="font-bold text-xs uppercase shrink-0 mt-0.5"
-              :class="getLevelColor(log.level)"
+              :class="getLevelColor(group.log.level)"
             >
-              {{ log.level }}
+              {{ group.log.level }}
             </span>
-            <span class="text-[var(--arc-text-primary)] whitespace-pre-wrap leading-relaxed">{{ log.message }}</span>
+            <span class="text-[var(--arc-text-primary)] whitespace-pre-wrap leading-relaxed min-w-0 flex-1">
+              {{ group.log.message }}
+              <span v-if="group.count > 1" class="ml-1.5 text-[var(--arc-text-muted)] tabular-nums">(×{{ group.count }})</span>
+            </span>
+            <button
+              type="button"
+              @click="copyLogEntry(group.log, group.count, group.lastTimestamp)"
+              class="shrink-0 p-1 rounded-[4px] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer opacity-70 hover:opacity-100"
+              :title="copiedLogId === group.log.id ? 'Скопировано' : 'Копировать запись'"
+              :aria-label="copiedLogId === group.log.id ? 'Скопировано' : 'Копировать запись'"
+            >
+              <Check v-if="copiedLogId === group.log.id" class="w-3 h-3 text-[var(--status-ok)]" />
+              <Copy v-else class="w-3 h-3" />
+            </button>
           </div>
-          <div 
-            v-if="log.details" 
-            class="ml-14 mt-1 p-2.5 bg-[var(--arc-input)] rounded-[8px] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] overflow-x-auto text-xs"
+          <details
+            v-if="group.log.details"
+            class="ml-14 mt-1 bg-[var(--arc-input)] rounded-[8px] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] text-xs"
             :style="{ boxShadow: 'inset 0 2px 6px rgba(0, 0, 0, 0.7)' }"
           >
-            <pre>{{ formatDetails(log.details) }}</pre>
-          </div>
+            <summary class="px-2.5 py-1.5 cursor-pointer select-none text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]">
+              Подробности
+            </summary>
+            <pre class="px-2.5 pb-2.5 pt-1 overflow-x-auto border-t border-[var(--arc-divider)]">{{ formatDetails(group.log.details) }}</pre>
+          </details>
         </div>
-        <div v-if="terminalStore.filteredLogs.length === 0" class="text-center text-[var(--arc-text-muted)] py-4 italic">
-          No logs matching current filter.
+        <div v-if="groupedLogs.length === 0" class="text-center text-[var(--arc-text-muted)] py-4 italic">
+          Нет записей для выбранного фильтра.
         </div>
       </div>
 
       <!-- ARC-137 Capture Panel -->
-      <AdaptiveCapturePanel v-show="activeTab === 'arc137'" />
+      <AdaptiveCapturePanel v-if="isDevMode" v-show="activeTab === 'arc137'" />
     </div>
   </Transition>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue';
-import { useTerminalStore, type LogLevel } from '../../stores/terminal.store';
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import { Copy, Check } from 'lucide-vue-next';
+import { useTerminalStore, type LogEntry, type LogLevel } from '../../stores/terminal.store';
 import { useUIStore } from '../../stores/ui.store';
 import { useViewportContract } from '../../composables/useViewportContract';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import AdaptiveCapturePanel from './AdaptiveCapturePanel.vue';
 
+const isDevMode = Boolean(import.meta.env.DEV);
 const terminalStore = useTerminalStore();
 const uiStore = useUIStore();
 const { mobileWorkspace } = useViewportContract();
 const isMobileWorkspaceOverlay = computed(() => uiStore.activeTab !== 'core' && mobileWorkspace.value);
 const logsContainer = ref<HTMLElement | null>(null);
 const activeTab = ref<'logs' | 'arc137'>('logs');
+const copiedLogId = ref<string | null>(null);
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 const filters: (LogLevel | 'ALL')[] = ['ALL', 'INFO', 'VOICE', 'EXEC', 'WARN', 'ERROR'];
+
+useEscapeLayer({
+  priority: ESCAPE_PRIORITY.OVERLAY,
+  isActive: () => terminalStore.isTerminalVisible,
+  onEscape: () => {
+    terminalStore.toggleTerminal();
+  },
+  label: 'ReactorTerminalOverlay'
+});
+
+interface GroupedLogEntry {
+  log: LogEntry;
+  count: number;
+  lastTimestamp: LogEntry['timestamp'];
+}
+
+const groupedLogs = computed<GroupedLogEntry[]>(() => {
+  const result: GroupedLogEntry[] = [];
+  for (const log of terminalStore.filteredLogs) {
+    const serializedDetails = log.details ? formatDetails(log.details) : '';
+    const prev = result[result.length - 1];
+    if (
+      prev &&
+      prev.log.level === log.level &&
+      prev.log.message === log.message &&
+      (prev.log.details ? formatDetails(prev.log.details) : '') === serializedDetails
+    ) {
+      prev.count += 1;
+      prev.lastTimestamp = log.timestamp;
+    } else {
+      result.push({ log, count: 1, lastTimestamp: log.timestamp });
+    }
+  }
+  return result;
+});
 
 watch(() => terminalStore.filteredLogs.length, () => {
   nextTick(() => {
@@ -144,6 +202,30 @@ watch(() => terminalStore.filteredLogs.length, () => {
     }
   });
 });
+
+onBeforeUnmount(() => {
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+});
+
+const copyLogEntry = async (log: LogEntry, count: number, timestamp: LogEntry['timestamp']) => {
+  const suffix = count > 1 ? ` (×${count})` : '';
+  const detailsText = log.details ? `\n${formatDetails(log.details)}` : '';
+  const payload = `[${formatTime(timestamp)}] ${log.level} ${log.message}${suffix}${detailsText}`;
+  try {
+    await navigator.clipboard?.writeText(payload);
+    copiedLogId.value = log.id;
+    if (copyResetTimer) clearTimeout(copyResetTimer);
+    copyResetTimer = setTimeout(() => {
+      copiedLogId.value = null;
+      copyResetTimer = null;
+    }, 1500);
+  } catch {
+    // Clipboard may be unavailable in restricted sandboxes
+  }
+};
 
 const formatTime = (rawTime: Date | string | number | undefined | null) => {
   if (!rawTime) return '--:--:--.000';

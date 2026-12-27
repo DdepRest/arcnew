@@ -1,5 +1,5 @@
 <template>
-  <div v-if="isOpen" class="fixed top-[38px] right-0 bottom-0 left-0 z-[50000] bg-[var(--arc-frame)] flex flex-col animate-in fade-in duration-300">
+  <div v-if="isOpen" class="fixed top-[38px] right-0 bottom-0 left-0 z-[49000] bg-[var(--arc-frame)] flex flex-col animate-in fade-in duration-300">
     <!-- Top Bar -->
     <MacroEditorHeader 
       :editingMacroId="editingMacroId"
@@ -13,7 +13,7 @@
 
     <AudioActivationBanner variant="workspace" :show="showAudioPrompt" />
 
-    <div class="flex-1 flex overflow-hidden">
+    <div class="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
       <!-- Node Palette -->
       <MacroPalette 
         :nodeGroups="nodeGroups"
@@ -22,7 +22,7 @@
       />
 
       <!-- Main Canvas -->
-      <main ref="mainRef" class="flex-1 relative bg-[var(--arc-frame)]">
+      <main ref="mainRef" class="flex-1 min-h-[220px] relative bg-[var(--arc-frame)]">
         <canvas id="macro-canvas" tabindex="0" class="w-full h-full block touch-none focus:outline-none" @mousedown="focusCanvas"></canvas>
 
         <!-- Empty State HUD / Templates Overlay -->
@@ -30,7 +30,7 @@
           <div 
             class="max-w-xl bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[18px] p-8 pointer-events-auto flex flex-col items-center transition duration-300"
             :style="{
-              background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
+              background: 'var(--arc-block-gradient)',
               boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 60px rgba(0, 0, 0, 0.7)'
             }"
           >
@@ -136,7 +136,7 @@ const getIcon = (name: string) => {
     padding: 4px 0 !important;
     font-family: system-ui, -apple-system, sans-serif !important;
     min-width: 160px !important;
-    z-index: 99999 !important;
+    z-index: 99900 !important;
 }
 
 .litecontextmenu .litemenu-entry {

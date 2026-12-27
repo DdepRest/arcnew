@@ -74,6 +74,13 @@ export function useObjectiveRouteLayout() {
     const startNodes = nodes.filter(n => !edges.some(e => e.target === n.id)).map(n => n.id);
     startNodes.forEach(id => traverse(id, 0));
 
+    // Cover cycles and disconnected subgraphs that have no zero-indegree entry node
+    nodes.forEach(n => {
+      if (!visited[n.id]) {
+        traverse(n.id, 0);
+      }
+    });
+
     const maxLevel = Math.max(...Object.keys(levelNodes).map(Number), 0);
     const stepX = maxLevel > 0 ? 80 / maxLevel : 0;
 
@@ -81,7 +88,7 @@ export function useObjectiveRouteLayout() {
       const lvl = Number(lvlStr);
       const lvlNodeIds = levelNodes[lvl] || [];
       const count = lvlNodeIds.length;
-      const posX = 10 + lvl * stepX;
+      const posX = maxLevel === 0 ? 50 : 10 + lvl * stepX;
 
       lvlNodeIds.forEach((id, index) => {
         const node = nodes.find(n => n.id === id);

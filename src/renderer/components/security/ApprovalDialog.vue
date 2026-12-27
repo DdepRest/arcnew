@@ -13,7 +13,7 @@
       id="approval-dialog-card"
       class="bg-[var(--arc-popover,#161616)] border border-[var(--arc-hairline)] rounded-[20px] max-w-[480px] w-full p-6 text-[var(--arc-text-primary)] flex flex-col gap-4 pointer-events-auto"
       :style="{
-        background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
+        background: 'var(--arc-block-gradient)',
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.85)'
       }"
       @click.stop

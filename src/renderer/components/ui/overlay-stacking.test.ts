@@ -84,10 +84,20 @@ describe('Overlay stacking order & navigation clearance (ARC-142 P4)', () => {
     expect(afterMain.slice(0, templateEnd)).toContain('<ApprovalDialog />');
   });
 
-  it('offsets MacroEditorView below the 38px TitleBar', () => {
+  it('offsets MacroEditorView below the 38px TitleBar and coordinates z-index with ArcModal, SyncToast, and TitleBar', () => {
     const macroView = readRendererFile('features/commands/components/MacroEditorView.vue');
-    expect(macroView).toContain('fixed top-[38px] right-0 bottom-0 left-0 z-[50000]');
+    expect(macroView).toContain('fixed top-[38px] right-0 bottom-0 left-0 z-[49000]');
     expect(macroView).not.toContain('fixed inset-0 z-[50000]');
+
+    const macroZ = extractNumericZ(macroView, /fixed top-\[38px\] right-0 bottom-0 left-0 z-\[(\d+)\]/, 'MacroEditorView');
+    const arcModalZ = extractNumericZ(readRendererFile('components/ui/ArcModal.vue'), /z-\[(\d+)\]/, 'ArcModal');
+    const syncToastZ = extractNumericZ(readRendererFile('components/ui/SyncToast.vue'), /z-\[(\d+)\]/, 'SyncToast');
+    const titleBarZ = extractNumericZ(readRendererFile('components/ui/TitleBar.vue'), /\.title-bar\s*\{[\s\S]*?z-index:\s*(\d+)/, 'TitleBar');
+    const liteMenuZ = extractNumericZ(macroView, /\.litecontextmenu\s*\{[\s\S]*?z-index:\s*(\d+)/, 'litecontextmenu');
+
+    expect(macroZ).toBeLessThan(arcModalZ);
+    expect(liteMenuZ).toBeLessThan(syncToastZ);
+    expect(syncToastZ).toBeLessThan(titleBarZ);
   });
 
   it('clears GlobalNavRail and MobileNavBar for CommandCenter toasts on non-Core screens and keeps SyncToast clear on mobile and 24px on desktop/Core', () => {

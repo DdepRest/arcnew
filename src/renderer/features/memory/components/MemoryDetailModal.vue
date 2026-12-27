@@ -52,9 +52,9 @@
           <div class="flex items-center gap-1.5">
             <span 
               class="w-1.5 h-1.5 rounded-full inline-block" 
-              :class="entry.confidence >= 0.8 ? 'bg-[var(--status-ok)]' : entry.confidence >= 0.5 ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-err)]'"
+              :class="confidenceDotClass"
             ></span>
-            <span class="text-xs font-mono font-medium text-[var(--arc-text-primary)]">{{ (entry.confidence * 100).toFixed(0) }}%</span>
+            <span class="text-xs font-mono font-medium text-[var(--arc-text-primary)]">{{ confidenceLabel }}</span>
           </div>
         </div>
 
@@ -65,7 +65,7 @@
         >
           <span class="text-xs font-mono text-[var(--arc-text-muted)] uppercase mb-1">Вектор</span>
           <span class="text-xs font-mono font-medium truncate" :class="hasEmbedding ? 'text-[var(--status-ok)]' : 'text-[var(--arc-text-muted)]'">
-            {{ hasEmbedding ? '384 dim' : 'Отсутствует' }}
+            {{ embeddingLabel }}
           </span>
         </div>
         
@@ -160,6 +160,30 @@ const hasEmbedding = computed(() => {
   return props.entry?.embedding && Array.isArray(props.entry.embedding) && props.entry.embedding.length > 0;
 });
 
+const embeddingLabel = computed(() => {
+  if (!hasEmbedding.value || !props.entry?.embedding || !Array.isArray(props.entry.embedding)) {
+    return 'Отсутствует';
+  }
+  return `${props.entry.embedding.length} dim`;
+});
+
+const confidenceValue = computed(() => {
+  const raw = props.entry?.confidence;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+});
+
+const confidenceLabel = computed(() => {
+  if (confidenceValue.value === null) return '—';
+  return `${(confidenceValue.value * 100).toFixed(0)}%`;
+});
+
+const confidenceDotClass = computed(() => {
+  if (confidenceValue.value === null) return 'bg-[var(--arc-text-muted)]';
+  if (confidenceValue.value >= 0.8) return 'bg-[var(--status-ok)]';
+  if (confidenceValue.value >= 0.5) return 'bg-[var(--status-warn)]';
+  return 'bg-[var(--status-err)]';
+});
+
 const categoryIcon = computed(() => {
   switch (props.entry?.category) {
     case 'fact': return FileText;
@@ -186,7 +210,7 @@ const sourceLabel = computed(() => {
     case 'inferred': return 'Вывод модели';
     case 'extracted': return 'Диалог';
     case 'system': return 'Система';
-    default: return props.entry?.source || 'Авто';
+    default: return props.entry?.source || 'Не указано';
   }
 });
 

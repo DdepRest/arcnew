@@ -47,50 +47,80 @@
     />
 
     <!-- Safety Confirmation Modal for Clear All -->
-    <Teleport to="body">
-      <transition name="modal">
-        <div v-if="isConfirmClearOpen" class="fixed inset-0 z-[50000] flex items-center justify-center p-4 arc-glass-veil">
-          <div class="w-full max-w-sm bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[var(--arc-radius-block,14px)] p-6 shadow-[var(--arc-glass-edge)] flex flex-col items-center text-center space-y-4 select-none">
-            <div class="w-10 h-10 rounded-full bg-[var(--arc-hover)] border border-[var(--arc-hairline)] flex items-center justify-center text-[var(--status-err)]">
-              <AlertTriangle class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-sm font-sans font-medium text-[var(--arc-text-primary)]">Очистить всю память?</h3>
-              <p class="text-xs text-[var(--arc-text-hint)] mt-1.5 leading-relaxed">
-                Удалит все факты из раздела Память. Настройки и модели не затронет.
-              </p>
-            </div>
-            <div class="flex gap-2.5 w-full pt-1">
-              <ArcButton 
-                variant="secondary" 
-                size="sm" 
-                @click="isConfirmClearOpen = false" 
-                class="flex-1 justify-center"
-              >
-                Отмена
-              </ArcButton>
-              <button 
-                @click="handleClearAll" 
-                class="flex-1 py-1.5 px-3 rounded-[var(--arc-radius-btn,8px)] border border-[var(--arc-hairline)] bg-transparent text-[var(--status-err)] hover:opacity-80 text-xs font-sans font-medium transition cursor-pointer"
-              >
-                Очистить память
-              </button>
-            </div>
+    <ArcModal
+      :show="isConfirmClearOpen"
+      title="Очистить всю память?"
+      subtitle="Необратимое удаление записей долговременной памяти"
+      max-width="max-w-md"
+      :close-on-backdrop="!clearingAll"
+      @close="isConfirmClearOpen = false"
+    >
+      <template #title-prefix>
+        <AlertTriangle class="w-4 h-4 text-[var(--status-err)]" />
+      </template>
+
+      <div class="space-y-3 text-xs leading-relaxed">
+        <p class="text-[var(--arc-text-secondary)]">
+          Будут безвозвратно удалены все факты и эмбеддинги из раздела «Память».
+        </p>
+
+        <div class="bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[10px] p-3 space-y-1.5 font-mono">
+          <div class="flex justify-between gap-3">
+            <span class="text-[var(--arc-text-muted)]">Записей:</span>
+            <span class="text-[var(--arc-text-primary)] tabular-nums">{{ clearSummary.total }}</span>
+          </div>
+          <div class="flex justify-between gap-3">
+            <span class="text-[var(--arc-text-muted)]">Векторных индексов:</span>
+            <span class="text-[var(--arc-text-primary)] tabular-nums">{{ clearSummary.vectors }}</span>
+          </div>
+          <div class="flex justify-between gap-3">
+            <span class="text-[var(--arc-text-muted)]">Категорий:</span>
+            <span class="text-[var(--arc-text-primary)] tabular-nums">{{ clearSummary.categories }}</span>
           </div>
         </div>
-      </transition>
-    </Teleport>
+
+        <p class="text-[var(--arc-text-hint)]">
+          Настройки, локальные модели и защищённое хранилище секретов (Secret Vault) не будут затронуты.
+        </p>
+
+        <p v-if="clearError" class="text-[var(--status-err)] font-mono">
+          {{ clearError }}
+        </p>
+      </div>
+
+      <template #footer>
+        <div class="flex items-center justify-end gap-2.5 w-full">
+          <ArcButton
+            variant="secondary"
+            size="sm"
+            :disabled="clearingAll"
+            @click="isConfirmClearOpen = false"
+          >
+            Отмена
+          </ArcButton>
+          <ArcButton
+            variant="danger"
+            size="sm"
+            :disabled="clearingAll"
+            @click="handleClearAll"
+          >
+            {{ clearingAll ? 'Очистка...' : 'Очистить память' }}
+          </ArcButton>
+        </div>
+      </template>
+    </ArcModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useMemoryStore } from '../stores/memory.store';
 import { useSettingsStore } from '../../settings/stores/settings.store';
 import { storeToRefs } from 'pinia';
 import { LongTermMemoryEntry, MemoryCategory } from '../../../../shared/types/memory';
 import { AlertTriangle } from 'lucide-vue-next';
 import ArcButton from '../../../components/ui/ArcButton.vue';
+import ArcModal from '../../../components/ui/ArcModal.vue';
 import MemoryToolbar from './MemoryToolbar.vue';
 import MemoryGrid from './MemoryGrid.vue';
 import MemoryDetailModal from './MemoryDetailModal.vue';
@@ -104,6 +134,8 @@ const selectedDetailMemory = ref<LongTermMemoryEntry | null>(null);
 const editingMemory = ref<LongTermMemoryEntry | null>(null);
 const isFormModalOpen = ref(false);
 const isConfirmClearOpen = ref(false);
+const clearingAll = ref(false);
+const clearError = ref('');
 
 const searchQuery = ref('');
 const semanticSearch = ref(false);
@@ -112,9 +144,28 @@ const sortBy = ref<'newest' | 'oldest' | 'confidence' | 'access'>('newest');
 
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+const clearSummary = computed(() => {
+  const total = stats.value.totalEntries ?? entries.value.length;
+  const vectors = stats.value.vectorCount ?? 0;
+  const categoryKeys = Object.keys(stats.value.categories || {});
+  const fallbackCategories = new Set(entries.value.map((e) => e.category).filter(Boolean)).size;
+  return {
+    total,
+    vectors,
+    categories: categoryKeys.length > 0 ? categoryKeys.length : fallbackCategories
+  };
+});
+
 onMounted(() => {
   store.fetchAll();
   store.fetchStats();
+});
+
+onUnmounted(() => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
 });
 
 const handleRefresh = () => {
@@ -185,9 +236,21 @@ const handleDelete = async (id: string) => {
 };
 
 const handleClearAll = async () => {
-  await store.clearAll();
-  isConfirmClearOpen.value = false;
-  settingsStore.triggerSyncToast('Память полностью очищена', () => {});
+  clearingAll.value = true;
+  clearError.value = '';
+  try {
+    const res = await store.clearAll();
+    if (res.success) {
+      isConfirmClearOpen.value = false;
+      settingsStore.triggerSyncToast('Память полностью очищена', () => {});
+    } else {
+      const msg = res.error || 'Не удалось очистить память';
+      clearError.value = msg;
+      settingsStore.triggerSyncToast(`Ошибка очистки памяти: ${msg}`, () => {});
+    }
+  } finally {
+    clearingAll.value = false;
+  }
 };
 
 const handleExportJSON = () => {

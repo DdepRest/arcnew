@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onUnmounted } from 'vue';
 import { Server, Check, Globe, RefreshCw, Zap, Search } from 'lucide-vue-next';
 import ArcModal from '../../../../../components/ui/ArcModal.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { useAiConfigStore } from '../../../../../stores/aiConfig';
 import { normalizeOpenAiEndpoint } from '../../../../../../shared/utils/free-llm.util';
+import { validateProviderEndpoint } from '../../../logic/provider-validation';
 
 const props = defineProps<{
   show: boolean;
@@ -25,6 +26,17 @@ const makeActive = ref(true);
 const isTesting = ref(false);
 const isScanning = ref(false);
 const testFeedback = ref<{ status: 'success' | 'error'; message: string } | null>(null);
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCloseTimer() {
+  if (closeTimer) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
+}
+
+watch(() => props.show, (open) => { if (!open) clearCloseTimer(); });
+onUnmounted(clearCloseTimer);
 
 const quickPresets = [
   { label: 'FreeLLMAPI (31415)', host: '127.0.0.1:31415', name: 'FreeLLMAPI' },
@@ -67,65 +79,99 @@ async function scanForFreeLlm() {
 
 const computedEndpoint = computed(() => {
   const val = inputIp.value.trim();
-  if (!val) return 'http://127.0.0.1:31415/v1/chat/completions';
+  if (!val) return '';
   return normalizeOpenAiEndpoint(val);
 });
 
-async function handleSaveAndConnect() {
-  testFeedback.value = null;
-  isTesting.value = true;
+const endpointValidation = computed(() => validateProviderEndpoint(computedEndpoint.value));
 
+function buildProviderPayload(enabled: boolean) {
   const endpoint = computedEndpoint.value;
+  const cleanName = providerName.value.trim() || 'FreeLLMAPI';
+  const cleanModel = modelName.value.trim();
   const existing = aiStore.providers.find(
-    p => p.name.toLowerCase() === providerName.value.toLowerCase() || p.endpoint === endpoint
+    p => p.name.toLowerCase() === cleanName.toLowerCase() || p.endpoint === endpoint
   );
-
   const cleanKey = apiKey.value.trim();
   const providerId = existing ? existing.id : `freeapi_${Date.now()}`;
-  const provider = {
+
+  return {
     id: providerId,
-    name: providerName.value.trim() || 'FreeLLMAPI',
+    name: cleanName,
     type: 'local' as const,
     endpoint,
-    model: modelName.value.trim() || 'auto',
-    selectedModels: [modelName.value.trim() || 'auto'],
+    model: cleanModel || 'auto',
+    selectedModels: [cleanModel || 'auto'],
     routingStrategy: 'smart_route' as const,
-    priority: makeActive.value ? 1 : aiStore.providers.length + 1,
+    priority: enabled && makeActive.value ? 1 : (existing?.priority ?? aiStore.providers.length + 1),
     maxTokens: 2048,
     temperature: 0.7,
-    enabled: true,
+    enabled,
     apiKey: cleanKey,
     isExclusive: false,
     noAuthHeader: !Boolean(cleanKey)
   };
+}
+
+async function handleSaveDisabled() {
+  clearCloseTimer();
+  testFeedback.value = null;
+  if (!endpointValidation.value.valid) {
+    testFeedback.value = { status: 'error', message: endpointValidation.value.error || 'Некорректный адрес эндпоинта.' };
+    return;
+  }
+  isTesting.value = true;
+  try {
+    const provider = buildProviderPayload(false);
+    const saveRes = await aiStore.saveProvider(provider);
+    if (saveRes && saveRes.success === false) {
+      testFeedback.value = { status: 'error', message: saveRes.error || 'Не удалось сохранить профиль.' };
+      return;
+    }
+    testFeedback.value = {
+      status: 'success',
+      message: 'Профиль сохранён в отключённом состоянии (не проверен). Включите после проверки связи.'
+    };
+  } catch (err: any) {
+    testFeedback.value = { status: 'error', message: err?.message || String(err) };
+  } finally {
+    isTesting.value = false;
+  }
+}
+
+async function handleSaveAndConnect() {
+  clearCloseTimer();
+  testFeedback.value = null;
+
+  if (!endpointValidation.value.valid) {
+    testFeedback.value = { status: 'error', message: endpointValidation.value.error || 'Некорректный адрес эндпоинта.' };
+    return;
+  }
+
+  isTesting.value = true;
+  const provider = buildProviderPayload(true);
 
   try {
-    await aiStore.saveProvider(provider);
-
     const testRes = await aiStore.testConnection(provider);
-    if (testRes.success) {
-      testFeedback.value = {
-        status: 'success',
-        message: 'Соединение успешно установлено! Локальный шлюз готов к работе.'
-      };
-    } else {
-      testFeedback.value = {
-        status: 'error',
-        message: testRes.error || 'Сервер по указанному IP не ответил. Проверьте запущен ли локальный роутер.'
-      };
+    if (!testRes?.success) {
+      testFeedback.value = { status: 'error', message: testRes?.error || 'Сервер по указанному IP не ответил. Профиль не активирован.' };
+      return;
     }
 
-    emit('connected', provider);
-    if (testRes.success) {
-      setTimeout(() => {
-        emit('update:show', false);
-      }, 1400);
+    const saveRes = await aiStore.saveProvider(provider);
+    if (saveRes && saveRes.success === false) {
+      testFeedback.value = { status: 'error', message: saveRes.error || 'Связь проверена, но сохранить профиль не удалось.' };
+      return;
     }
+
+    testFeedback.value = { status: 'success', message: 'Соединение успешно установлено! Локальный шлюз сохранён и готов к работе.' };
+    emit('connected', provider);
+    closeTimer = setTimeout(() => {
+      closeTimer = null;
+      emit('update:show', false);
+    }, 1400);
   } catch (err: any) {
-    testFeedback.value = {
-      status: 'error',
-      message: err?.message || String(err)
-    };
+    testFeedback.value = { status: 'error', message: err?.message || String(err) };
   } finally {
     isTesting.value = false;
   }
@@ -212,13 +258,20 @@ async function handleSaveAndConnect() {
       </div>
 
       <!-- Live Resulting Endpoint Preview -->
-      <div class="p-2.5 bg-[var(--arc-plane)] border border-[var(--arc-hairline)] rounded-[10px] flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="p-2.5 bg-[var(--arc-plane)] border rounded-[10px] flex flex-wrap items-center justify-between gap-2 text-xs"
+        :class="endpointValidation.valid ? 'border-[var(--arc-hairline)]' : 'border-[var(--status-err)]/45'"
+      >
         <div class="flex items-center gap-2 min-w-0">
           <span class="font-sans text-[var(--arc-text-muted)] shrink-0">Эндпоинт:</span>
-          <span class="font-mono text-[var(--status-ok)] font-semibold truncate">{{ computedEndpoint }}</span>
+          <span class="font-mono font-semibold truncate" :class="endpointValidation.valid ? 'text-[var(--status-ok)]' : 'text-[var(--status-err)]'">
+            {{ computedEndpoint || 'не указан' }}
+          </span>
         </div>
-        <span class="px-2 py-0.5 rounded-[6px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] text-xs font-sans font-medium shrink-0">
+        <span v-if="endpointValidation.valid" class="px-2 py-0.5 rounded-[6px] bg-[var(--arc-block)] border border-[var(--status-ok)]/30 text-[var(--status-ok)] text-xs font-sans font-medium shrink-0">
           OpenAI-совместимый
+        </span>
+        <span v-else class="text-xs font-sans text-[var(--status-err)] shrink-0">
+          {{ endpointValidation.error }}
         </span>
       </div>
 
@@ -307,16 +360,27 @@ async function handleSaveAndConnect() {
           Отмена
         </button>
 
-        <button
-          type="button"
-          @click="handleSaveAndConnect"
-          :disabled="isTesting"
-          class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/45 text-xs font-sans font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw v-if="isTesting" class="w-3.5 h-3.5 animate-spin" />
-          <Zap v-else class="w-3.5 h-3.5" />
-          <span>{{ isTesting ? 'Проверка связи...' : 'Подключить и сохранить' }}</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            @click="handleSaveDisabled"
+            :disabled="isTesting || !endpointValidation.valid"
+            class="min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-[10px] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] border border-[var(--arc-hairline)] text-xs font-sans font-medium transition-colors cursor-pointer disabled:opacity-40"
+          >
+            Сохранить без активации
+          </button>
+
+          <button
+            type="button"
+            @click="handleSaveAndConnect"
+            :disabled="isTesting || !endpointValidation.valid"
+            class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/45 text-xs font-sans font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-40"
+          >
+            <RefreshCw v-if="isTesting" class="w-3.5 h-3.5 animate-spin" />
+            <Zap v-else class="w-3.5 h-3.5" />
+            <span>{{ isTesting ? 'Проверка связи...' : 'Проверить и активировать' }}</span>
+          </button>
+        </div>
       </div>
     </template>
   </ArcModal>

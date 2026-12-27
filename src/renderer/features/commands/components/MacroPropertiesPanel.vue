@@ -3,7 +3,7 @@
     v-if="selectedNode" 
     @keydown.stop 
     @keyup.stop 
-    class="w-72 border-l border-[var(--arc-hairline)] flex flex-col bg-[var(--arc-plane)] animate-in slide-in-from-right duration-200"
+    class="w-full max-h-56 lg:max-h-none lg:w-72 shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--arc-hairline)] flex flex-col bg-[var(--arc-plane)] animate-in slide-in-from-right duration-200"
   >
     <div 
       class="p-4 border-b border-[var(--arc-hairline)] flex items-center justify-between bg-[var(--arc-block)]"
@@ -84,7 +84,7 @@
     <div class="p-4 border-t border-[var(--arc-hairline)] bg-[var(--arc-block)]">
       <button 
         @click="$emit('deleteNode')" 
-        class="w-full py-2 bg-[var(--arc-plane)] hover:bg-[var(--status-err)] border border-[rgba(var(--status-err-rgb,239,68,68),0.3)] hover:border-[var(--status-err)] text-[var(--status-err)] hover:text-white transition duration-200 text-xs font-mono font-semibold rounded-[10px] flex items-center justify-center gap-2 cursor-pointer"
+        class="w-full py-2 bg-[var(--arc-plane)] hover:bg-[var(--status-err)] border border-[var(--status-err)]/30 hover:border-[var(--status-err)] text-[var(--status-err)] hover:text-white transition duration-200 text-xs font-mono font-semibold rounded-[10px] flex items-center justify-center gap-2 cursor-pointer"
         :style="{ boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)' }"
       >
         <Trash2 class="w-3.5 h-3.5" />

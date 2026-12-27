@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { maskSecrets } from '../../shared/utils/log-sanitizer';
 
 const MAX_LOGS = 500;
 const systemLogs = ref<string[]>([]);
@@ -7,23 +8,37 @@ let originalLog: any = null;
 let originalError: any = null;
 let originalWarn: any = null;
 
-function safeStringifyLog(obj: any): string {
-  if (typeof obj === 'string') return obj;
-  if (obj === null || obj === undefined || typeof obj !== 'object') return String(obj);
-  if (obj instanceof Error) return obj.message || String(obj);
-  try {
-    const seen = new WeakSet();
-    const str = JSON.stringify(obj, (_key, value) => {
-      if (typeof value === 'object' && value !== null) {
-        if (seen.has(value)) return '[Circular]';
-        seen.add(value);
-      }
-      return value;
-    });
-    return str && str.length > 600 ? str.slice(0, 600) + '…' : str;
-  } catch {
-    return String(obj);
+function formatLocalTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function safeStringifyLog(obj: any): string {
+  let raw: string;
+  if (typeof obj === 'string') {
+    raw = obj;
+  } else if (obj === null || obj === undefined || typeof obj !== 'object') {
+    raw = String(obj);
+  } else if (obj instanceof Error) {
+    raw = obj.message || String(obj);
+  } else {
+    try {
+      const seen = new WeakSet();
+      const str = JSON.stringify(obj, (_key, value) => {
+        if (typeof value === 'object' && value !== null) {
+          if (seen.has(value)) return '[Circular]';
+          seen.add(value);
+        }
+        return value;
+      });
+      raw = str && str.length > 600 ? str.slice(0, 600) + '…' : (str || '');
+    } catch {
+      raw = String(obj);
+    }
   }
+  return maskSecrets(raw);
 }
 
 export function initSysLogs() {
@@ -113,7 +128,7 @@ export function initSysLogs() {
       }
 
       const now = Date.now();
-      const ts = new Date().toISOString().substring(11, 19);
+      const ts = formatLocalTime(new Date(now));
 
       // Throttling: BuiltIn-LLM Download (at most once every 2 seconds in console, update last in UI)
       const isDownloadMsg = msg.includes('[BuiltIn-LLM Download]') || msg.includes('[BuiltIn-LLM] Download');

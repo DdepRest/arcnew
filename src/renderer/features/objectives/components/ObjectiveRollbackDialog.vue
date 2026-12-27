@@ -34,6 +34,29 @@
         </div>
       </div>
 
+      <!-- Impact Preview / Honest Preflight Disclosure -->
+      <div class="bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-xl p-4 flex flex-col gap-2 text-xs">
+        <span class="font-mono text-[var(--arc-text-hint)] uppercase tracking-widest">Предпросмотр влияния</span>
+        <template v-if="impactPreview && impactPreview.preflightStatus === 'available'">
+          <div class="grid grid-cols-2 gap-2 font-mono text-[var(--arc-text-secondary)]">
+            <div>Действия: <span class="text-[var(--arc-text-primary)]">{{ impactPreview.actionCount ?? '—' }}</span></div>
+            <div>Решения: <span class="text-[var(--arc-text-primary)]">{{ impactPreview.decisionCount ?? '—' }}</span></div>
+          </div>
+          <div v-if="impactPreview.actionTypes?.length" class="text-[var(--arc-text-secondary)]">
+            Типы: <span class="font-mono text-[var(--arc-text-primary)]">{{ impactPreview.actionTypes.join(', ') }}</span>
+          </div>
+          <div v-if="impactPreview.filesystemImpact" class="text-[var(--arc-text-secondary)]">
+            Файловая система: <span class="text-[var(--arc-text-primary)]">{{ impactPreview.filesystemImpact }}</span>
+          </div>
+          <div v-if="impactPreview.failurePolicy" class="text-[var(--arc-text-secondary)]">
+            Политика ошибок: <span class="text-[var(--arc-text-primary)]">{{ impactPreview.failurePolicy }}</span>
+          </div>
+        </template>
+        <p v-else class="text-[var(--arc-text-secondary)] leading-relaxed">
+          Предпросмотр недоступен: движок не предоставил перечень затрагиваемых действий, решений и файлов до запуска отката.
+        </p>
+      </div>
+
       <!-- Active Rollback Progress Bar (if in progress) -->
       <div v-if="isRollingBack" class="p-4 border border-[var(--status-err)]/40 bg-[var(--arc-block)] rounded-xl flex flex-col gap-3">
         <div class="flex justify-between items-center text-xs font-mono">
@@ -110,6 +133,15 @@ import { AlertTriangle, RotateCcw, ShieldAlert } from 'lucide-vue-next';
 import ArcModal from '../../../components/ui/ArcModal.vue';
 import ArcButton from '../../../components/ui/ArcButton.vue';
 
+export interface RollbackImpactPreview {
+  preflightStatus?: 'available' | 'unavailable';
+  actionCount?: number;
+  decisionCount?: number;
+  actionTypes?: string[];
+  filesystemImpact?: string;
+  failurePolicy?: string;
+}
+
 defineProps<{
   show: boolean;
   objectiveId: string;
@@ -117,6 +149,7 @@ defineProps<{
   isRollingBack: boolean;
   progress: { current: number; total: number; text: string } | null;
   resultSummary: { success: boolean; message: string } | null;
+  impactPreview?: RollbackImpactPreview | null;
 }>();
 
 const emit = defineEmits<{

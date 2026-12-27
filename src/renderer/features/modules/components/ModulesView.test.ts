@@ -142,6 +142,15 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
         const filtered = computed(() =>
           filterCapabilities(snapshot.value, activeFilter.value, searchFilter.value)
         );
+        const sectionHeading = computed(() =>
+          activeFilter.value === 'attention' ? 'Требуют внимания' : 'Реализованные подсистемы'
+        );
+        const sectionDotClass = computed(() =>
+          activeFilter.value === 'attention' ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-ok)]'
+        );
+        const sectionSummaryText = computed(() =>
+          `Готовы: ${snapshot.value.summary.ready} · Деградация: ${snapshot.value.summary.degraded} · Недоступны: ${snapshot.value.summary.unavailable + snapshot.value.summary.error}`
+        );
         const formattedSnapshotTime = computed(() => formatCheckedAt(snapshot.value.checkedAt));
         return {
           Cpu: StubIcon,
@@ -154,6 +163,9 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
           filterTabs,
           setFilter: (v: string) => { activeFilter.value = v as ModulesViewFilter; },
           filtered,
+          sectionHeading,
+          sectionDotClass,
+          sectionSummaryText,
           formattedSnapshotTime,
           badgeFor: (cap: any) => getCapabilityBadge(cap.lifecycleState, cap.health),
           getCapabilityIcon,
@@ -236,6 +248,8 @@ describe('S3-04: ModulesView & SystemStore Unified Capability Registry', () => {
     expect(isAttentionRequired(snap.capabilities.find((c) => c.id === 'memory-engine')!)).toBe(true);
 
     expect(getCapabilityBadge('planned', 'ready').label).toBe('Запланировано в v1.1');
+    expect(getCapabilityBadge('planned', 'ready').dotClass).toContain('--arc-text-muted');
+    expect(getCapabilityBadge('planned', 'ready').textClass).toContain('--arc-text-muted');
     expect(getCapabilityBadge('implemented', 'degraded').textClass).toContain('--status-warn');
     expect(getCapabilityBadge('implemented', 'error').textClass).toContain('--status-err');
     expect(getCapabilityBadge('implemented', 'ready').textClass).toContain('--status-ok');
