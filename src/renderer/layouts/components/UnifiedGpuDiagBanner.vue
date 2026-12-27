@@ -7,10 +7,10 @@
     class="w-full pointer-events-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3.5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.85)] flex flex-col gap-2"
   >
     <div class="flex items-start justify-between gap-2.5">
-      <div class="min-w-0 flex flex-col gap-0.5">
-        <div class="flex items-center gap-2 min-w-0 flex-wrap">
+      <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+        <div class="flex items-center gap-2 min-w-0">
           <span class="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0 animate-pulse" />
-          <span class="text-xs font-mono font-semibold text-[var(--arc-text-primary)] truncate">
+          <span class="text-xs font-mono font-semibold text-[var(--arc-text-primary)] truncate min-w-0">
             {{ bannerTitle }}
           </span>
           <span

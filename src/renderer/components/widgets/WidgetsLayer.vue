@@ -14,7 +14,7 @@
         <div
           class="fixed right-3 pointer-events-auto z-40 flex items-center gap-1.5"
           :style="{
-            top: 'calc(var(--arc-shell-top, 38px) + 10px)',
+            top: mobileTriggerTopStyle,
             right: 'calc(12px + var(--arc-safe-right, 0px))'
           }"
         >
@@ -35,9 +35,9 @@
             v-if="!mobileDrawerCollapsed"
             class="fixed inset-x-2.5 max-w-[440px] mx-auto z-45 overflow-y-auto overflow-x-hidden arc-scroll flex flex-col gap-3 p-3 pb-10 pointer-events-auto bg-[var(--arc-frame)] rounded-[14px] border border-white/[0.12] shadow-[0_16px_48px_rgba(0,0,0,0.85)] touch-pan-y"
             :style="{
-              top: 'calc(var(--arc-shell-top, 38px) + 52px)',
+              top: mobileDrawerTopStyle,
               bottom: 'calc(72px + var(--arc-safe-bottom, 0px))',
-              maxHeight: 'calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - 124px)'
+              maxHeight: mobileDrawerMaxHeightStyle
             }"
           >
             <!-- Drawer Header (In-flow) -->
@@ -197,9 +197,21 @@ import {
 
 const props = withDefaults(defineProps<{
   isCanvasActive?: boolean;
+  topBannerBottomOffset?: number;
 }>(), {
-  isCanvasActive: false
+  isCanvasActive: false,
+  topBannerBottomOffset: 0
 });
+
+const mobileTriggerTopStyle = computed(() =>
+  `calc(var(--arc-shell-top, 38px) + ${props.topBannerBottomOffset > 0 ? Math.round(props.topBannerBottomOffset) : 10}px)`
+);
+const mobileDrawerTopStyle = computed(() =>
+  `calc(var(--arc-shell-top, 38px) + ${props.topBannerBottomOffset > 0 ? Math.round(props.topBannerBottomOffset) + 44 : 52}px)`
+);
+const mobileDrawerMaxHeightStyle = computed(() =>
+  `calc(var(--arc-shell-h, 100vh) - var(--arc-shell-top, 38px) - ${props.topBannerBottomOffset > 0 ? Math.round(props.topBannerBottomOffset) + 116 : 124}px)`
+);
 
 const settingsStore = useSettingsStore();
 const uiStore = useUIStore();

@@ -154,4 +154,24 @@ describe('Overlay stacking order & navigation clearance (ARC-142 P4)', () => {
     expect(gpuBanner).not.toContain('top-[94px]');
     expect(gpuBanner).not.toContain('absolute left-1/2');
   });
+
+  it('coordinates mobile WidgetsLayer offset with measured banner stack height and constrains desktop stack width between expanded docks (ARC-146)', () => {
+    const cmd = readRendererFile('layouts/CommandCenter.vue');
+    expect(cmd).toContain('ref="bannerStackRef"');
+    expect(cmd).toContain(':topBannerBottomOffset="topBannerBottomOffset"');
+    expect(cmd).toContain('new ResizeObserver');
+    expect(cmd).toContain('disconnectBannerObserver()');
+    expect(cmd).toContain('lg:max-w-[calc(100%-684px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))]');
+
+    const widgets = readRendererFile('components/widgets/WidgetsLayer.vue');
+    expect(widgets).toContain('topBannerBottomOffset?: number;');
+    expect(widgets).toContain('top: mobileTriggerTopStyle');
+    expect(widgets).toContain('top: mobileDrawerTopStyle');
+    expect(widgets).toContain('maxHeight: mobileDrawerMaxHeightStyle');
+
+    const gpuBanner = readRendererFile('layouts/components/UnifiedGpuDiagBanner.vue');
+    expect(gpuBanner).toContain('min-w-0 flex-1 flex flex-col gap-0.5');
+    expect(gpuBanner).toContain('truncate min-w-0');
+  });
 });
+

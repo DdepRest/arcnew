@@ -128,16 +128,19 @@
     />
 
     <!-- Unified System Widgets Overlay -->
-    <WidgetsLayer :isCanvasActive="isCanvasActive" />
+    <WidgetsLayer
+      :isCanvasActive="isCanvasActive"
+      :topBannerBottomOffset="topBannerBottomOffset"
+    />
 
     <!-- Unified Core Top Banner Stack (AudioActivationBanner + GPU Validation Banner) -->
     <div
+      ref="bannerStackRef"
       data-testid="core-top-banner-stack"
-      class="absolute left-1/2 -translate-x-1/2 z-50 w-[560px] max-w-[calc(100%-24px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))] flex flex-col items-center gap-2 pointer-events-none"
+      class="absolute left-1/2 -translate-x-1/2 z-50 w-[560px] flex flex-col items-center gap-2 pointer-events-none"
+      :class="bannerStackWidthClass"
       :style="{
-        top: settingsStore.tabBarPosition === 'top'
-          ? 'calc(var(--arc-shell-top, 38px) + 56px)'
-          : 'calc(var(--arc-shell-top, 38px) + 16px)'
+        top: `calc(var(--arc-shell-top, 38px) + ${stackBaseTopPx}px)`
       }"
     >
       <AudioActivationBanner
@@ -230,14 +233,46 @@ const isEcoActive = computed(() => Boolean(ecoStore.isEcoActive));
 const { mobileWorkspace, syncCanvasState } = useViewportContract();
 
 const isWorkspacesExpanded = ref(false);
+const bannerStackRef = ref<HTMLElement | null>(null);
+const bannerStackHeight = ref(0);
 
 let unregister: (() => void) | null = null;
+let bannerResizeObserver: ResizeObserver | null = null;
+
+function syncBannerStackHeight(entryHeight?: number): void {
+  const raw = typeof entryHeight === 'number'
+    ? entryHeight
+    : (bannerStackRef.value ? bannerStackRef.value.getBoundingClientRect().height : 0);
+  const next = Math.max(0, Math.ceil(raw));
+  if (next !== bannerStackHeight.value) bannerStackHeight.value = next;
+}
+
+function disconnectBannerObserver(): void {
+  if (bannerResizeObserver) {
+    bannerResizeObserver.disconnect();
+    bannerResizeObserver = null;
+  }
+}
 
 onMounted(() => {
   unregister = registerSingleton('CommandCenter');
+  syncBannerStackHeight();
+  if (bannerStackRef.value && typeof ResizeObserver !== 'undefined') {
+    bannerResizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const blockSize = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height;
+      syncBannerStackHeight(blockSize);
+    });
+    try {
+      bannerResizeObserver.observe(bannerStackRef.value, { box: 'border-box' });
+    } catch {
+      bannerResizeObserver.observe(bannerStackRef.value);
+    }
+  }
 });
 
 onUnmounted(() => {
+  disconnectBannerObserver();
   if (unregister) {
     unregister();
     unregister = null;
@@ -246,6 +281,7 @@ onUnmounted(() => {
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    disconnectBannerObserver();
     if (unregister) {
       unregister();
       unregister = null;
@@ -287,6 +323,19 @@ const {
   initializeCamera,
   stopCamera
 } = useCommandCenter();
+
+const stackBaseTopPx = computed(() => (settingsStore.tabBarPosition === 'top' ? 56 : 16));
+const topBannerBottomOffset = computed(() =>
+  bannerStackHeight.value > 0 ? stackBaseTopPx.value + bannerStackHeight.value + 10 : 0
+);
+const isAnyDesktopDockExpanded = computed(
+  () => !settingsStore.leftDockCollapsed || !settingsStore.rightDockCollapsed
+);
+const bannerStackWidthClass = computed(() =>
+  isAnyDesktopDockExpanded.value
+    ? 'max-w-[calc(100%-24px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))] lg:max-w-[calc(100%-684px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))]'
+    : 'max-w-[calc(100%-24px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))]'
+);
 
 watch(
   isCanvasActive,
