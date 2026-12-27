@@ -95,7 +95,10 @@
           class="flex flex-col gap-0.5 break-words"
         >
           <div class="flex items-start gap-2 group/log">
-            <span class="text-[var(--arc-text-muted)] text-xs shrink-0 mt-0.5 tabular-nums">[{{ formatTime(group.lastTimestamp) }}]</span>
+            <span class="text-[var(--arc-text-muted)] text-xs shrink-0 mt-0.5 tabular-nums">
+              <template v-if="group.count > 1">[{{ formatTime(group.firstTimestamp) }} – {{ formatTime(group.lastTimestamp) }}]</template>
+              <template v-else>[{{ formatTime(group.lastTimestamp) }}]</template>
+            </span>
             <span 
               class="font-bold text-xs uppercase shrink-0 mt-0.5"
               :class="getLevelColor(group.log.level)"
@@ -108,7 +111,7 @@
             </span>
             <button
               type="button"
-              @click="copyLogEntry(group.log, group.count, group.lastTimestamp)"
+              @click="copyLogEntry(group)"
               class="shrink-0 p-1 rounded-[4px] text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition-colors cursor-pointer opacity-70 hover:opacity-100"
               :title="copiedLogId === group.log.id ? 'Скопировано' : 'Копировать запись'"
               :aria-label="copiedLogId === group.log.id ? 'Скопировано' : 'Копировать запись'"
@@ -117,6 +120,20 @@
               <Copy v-else class="w-3 h-3" />
             </button>
           </div>
+          <details
+            v-if="group.count > 1"
+            class="ml-14 mt-1 bg-[var(--arc-input)] rounded-[8px] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] text-xs"
+            :style="{ boxShadow: 'inset 0 2px 6px rgba(0, 0, 0, 0.7)' }"
+          >
+            <summary class="px-2.5 py-1.5 cursor-pointer select-none text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)]">
+              Повторы ({{ group.count }}) — временные метки
+            </summary>
+            <ul class="px-2.5 pb-2 pt-1 space-y-0.5 border-t border-[var(--arc-divider)] tabular-nums">
+              <li v-for="(occ, occIdx) in group.occurrences" :key="occ.id">
+                #{{ occIdx + 1 }} [{{ formatTime(occ.timestamp) }}]
+              </li>
+            </ul>
+          </details>
           <details
             v-if="group.log.details"
             class="ml-14 mt-1 bg-[var(--arc-input)] rounded-[8px] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] text-xs"
@@ -142,11 +159,16 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { Copy, Check } from 'lucide-vue-next';
-import { useTerminalStore, type LogEntry, type LogLevel } from '../../stores/terminal.store';
+import { useTerminalStore, type LogLevel } from '../../stores/terminal.store';
 import { useUIStore } from '../../stores/ui.store';
 import { useViewportContract } from '../../composables/useViewportContract';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import AdaptiveCapturePanel from './AdaptiveCapturePanel.vue';
+import {
+  formatGroupedLogCopyPayload,
+  groupTerminalLogs,
+  type GroupedLogEntry
+} from './terminal-log-grouping';
 
 const isDevMode = Boolean(import.meta.env.DEV);
 const terminalStore = useTerminalStore();
@@ -169,31 +191,9 @@ useEscapeLayer({
   label: 'ReactorTerminalOverlay'
 });
 
-interface GroupedLogEntry {
-  log: LogEntry;
-  count: number;
-  lastTimestamp: LogEntry['timestamp'];
-}
-
-const groupedLogs = computed<GroupedLogEntry[]>(() => {
-  const result: GroupedLogEntry[] = [];
-  for (const log of terminalStore.filteredLogs) {
-    const serializedDetails = log.details ? formatDetails(log.details) : '';
-    const prev = result[result.length - 1];
-    if (
-      prev &&
-      prev.log.level === log.level &&
-      prev.log.message === log.message &&
-      (prev.log.details ? formatDetails(prev.log.details) : '') === serializedDetails
-    ) {
-      prev.count += 1;
-      prev.lastTimestamp = log.timestamp;
-    } else {
-      result.push({ log, count: 1, lastTimestamp: log.timestamp });
-    }
-  }
-  return result;
-});
+const groupedLogs = computed<GroupedLogEntry[]>(() =>
+  groupTerminalLogs(terminalStore.filteredLogs, formatDetails)
+);
 
 watch(() => terminalStore.filteredLogs.length, () => {
   nextTick(() => {
@@ -210,13 +210,11 @@ onBeforeUnmount(() => {
   }
 });
 
-const copyLogEntry = async (log: LogEntry, count: number, timestamp: LogEntry['timestamp']) => {
-  const suffix = count > 1 ? ` (×${count})` : '';
-  const detailsText = log.details ? `\n${formatDetails(log.details)}` : '';
-  const payload = `[${formatTime(timestamp)}] ${log.level} ${log.message}${suffix}${detailsText}`;
+const copyLogEntry = async (group: GroupedLogEntry) => {
+  const payload = formatGroupedLogCopyPayload(group, formatTime, formatDetails);
   try {
     await navigator.clipboard?.writeText(payload);
-    copiedLogId.value = log.id;
+    copiedLogId.value = group.log.id;
     if (copyResetTimer) clearTimeout(copyResetTimer);
     copyResetTimer = setTimeout(() => {
       copiedLogId.value = null;

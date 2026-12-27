@@ -118,6 +118,12 @@ body {
   -webkit-backdrop-filter: blur(6px);
 }
 
+.arc-modal-backdrop {
+  background-color: var(--arc-modal-backdrop, rgba(0, 0, 0, 0.72));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
 .arc-glass-header {
   background-color: var(--arc-glass-header, rgba(10, 10, 10, 0.72));
   backdrop-filter: blur(10px);

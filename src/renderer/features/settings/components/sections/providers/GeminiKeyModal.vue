@@ -7,6 +7,7 @@ import {
 import ArcModal from '../../../../../components/ui/ArcModal.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { useAiConfigStore } from '../../../../../stores/aiConfig';
+import { buildGeminiSavePlan, findAnyGeminiProvider, GEMINI_OPENAI_ENDPOINT } from '../../../logic/provider-identity';
 
 const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void; (e: 'saved', key: string): void }>();
@@ -21,6 +22,7 @@ const isSaving = ref(false);
 const testStatus = ref<{ status: 'idle' | 'loading' | 'success' | 'error'; message?: string }>({ status: 'idle' });
 const existingKeyMasked = ref('');
 const isEncryptedVault = ref(false);
+const pendingReplace = ref<{ id: string; name: string; model: string } | null>(null);
 
 const GEMINI_MODELS = [
   { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', tag: 'Рекомендуется', desc: 'Ультра-быстрая и мощная модель по умолчанию' },
@@ -35,6 +37,7 @@ const hasValidInput = computed(() => apiKey.value.trim().length >= 10);
 const loadInitialState = async () => {
   testStatus.value = { status: 'idle' };
   verifiedSignature.value = null;
+  pendingReplace.value = null;
   
   if (window.api && (window.api as any).settingsIsSafeStorageAvailable) {
     try {
@@ -46,10 +49,7 @@ const loadInitialState = async () => {
   }
 
   let currentKey = '';
-  const geminiProvider = aiStore.providers.find(p => 
-    (p.name && p.name.toLowerCase().includes('gemini')) || 
-    (p.endpoint && p.endpoint.includes('generativelanguage'))
-  );
+  const geminiProvider = findAnyGeminiProvider(aiStore.providers);
 
   if (geminiProvider && geminiProvider.apiKey) {
     currentKey = geminiProvider.apiKey;
@@ -83,11 +83,8 @@ const loadInitialState = async () => {
   }
 };
 
-watch(() => props.show, (isOpen) => {
-  if (isOpen) {
-    loadInitialState();
-  }
-});
+watch(() => props.show, (isOpen) => { if (isOpen) loadInitialState(); });
+watch([apiKey, selectedModel], () => { pendingReplace.value = null; });
 
 const handleClose = () => {
   emit('update:show', false);
@@ -112,16 +109,9 @@ const testCurrentKey = async () => {
 
   try {
     const testProvider = {
-      id: 'gemini_test_' + Date.now(),
-      name: 'Google Gemini API',
-      type: 'cloud' as const,
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-      model: selectedModel.value,
-      apiKey: key,
-      maxTokens: 50,
-      temperature: 0.1,
-      enabled: true,
-      priority: 1
+      id: 'gemini_test_' + Date.now(), name: 'Google Gemini API', type: 'cloud' as const,
+      endpoint: GEMINI_OPENAI_ENDPOINT, model: selectedModel.value, apiKey: key,
+      maxTokens: 50, temperature: 0.1, enabled: true, priority: 1
     };
 
     const res = await aiStore.testConnection(testProvider);
@@ -145,66 +135,41 @@ const testCurrentKey = async () => {
   }
 };
 
-const handleSave = async (activate: boolean = true) => {
+const handleSave = async (activate: boolean = true, confirmedReplaceId?: string | null) => {
   const key = apiKey.value.trim();
   if (!key) return;
   if (activate && !isVerifiedForCurrentInput.value) {
     testStatus.value = { status: 'error', message: 'Сначала успешно проверьте ключ, либо сохраните профиль без активации.' };
     return;
   }
-
+  const plan = buildGeminiSavePlan({
+    providers: aiStore.providers, apiKey: key, model: selectedModel.value,
+    makePrimary: makePrimaryInRouter.value, activate,
+    isVerified: isVerifiedForCurrentInput.value, confirmedReplaceId: confirmedReplaceId ?? null
+  });
+  if (plan.mode === 'needs_replace_confirmation' && plan.existing) {
+    pendingReplace.value = { id: plan.existing.id, name: plan.existing.name, model: plan.existing.model };
+    return;
+  }
   isSaving.value = true;
   try {
-    if (window.api && (window.api as any).settingsSetKey) {
+    if (plan.shouldWriteVault && window.api && (window.api as any).settingsSetKey) {
       await (window.api as any).settingsSetKey('gemini_api_key', key);
     }
-
-    const existingIndex = aiStore.providers.findIndex(p => 
-      (p.name && p.name.toLowerCase().includes('gemini')) || 
-      (p.endpoint && p.endpoint.includes('generativelanguage'))
-    );
-    const existing = existingIndex !== -1 ? aiStore.providers[existingIndex] : undefined;
-    const providerId = existing ? existing.id : 'gemini';
-    const shouldActivate = activate && isVerifiedForCurrentInput.value;
-
-    const updatedProvider = {
-      id: providerId,
-      name: 'Google Gemini API',
-      type: 'cloud' as const,
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-      model: selectedModel.value,
-      selectedModels: [selectedModel.value],
-      routingStrategy: 'smart_route' as const,
-      priority: shouldActivate && makePrimaryInRouter.value
-        ? 1
-        : (existing ? existing.priority : aiStore.providers.length + 1),
-      maxTokens: 4096,
-      temperature: 0.7,
-      enabled: shouldActivate,
-      apiKey: key,
-      isExclusive: shouldActivate ? makePrimaryInRouter.value : false
-    };
-
-    const saveRes = await aiStore.saveProvider(updatedProvider);
+    const saveRes = await aiStore.saveProvider(plan.provider);
     if (saveRes && saveRes.success === false) {
       testStatus.value = { status: 'error', message: 'Не удалось сохранить ключ: ' + (saveRes.error || 'ошибка сохранения') };
       return;
     }
-
-    if (shouldActivate) {
+    pendingReplace.value = null;
+    if (activate && isVerifiedForCurrentInput.value) {
       if (makePrimaryInRouter.value) {
-        aiStore.providers.forEach(p => {
-          if (p.id !== providerId) {
-            p.isExclusive = false;
-            if (p.priority === 1) p.priority = 2;
-          }
-        });
+        aiStore.providers.forEach(p => { if (p.id !== plan.provider.id) { p.isExclusive = false; if (p.priority === 1) p.priority = 2; } });
       }
-      await aiStore.resetQuarantine(providerId);
+      await aiStore.resetQuarantine(plan.provider.id);
     } else {
-      aiStore.clearProviderTestState(providerId);
+      aiStore.clearProviderTestState(plan.provider.id);
     }
-
     emit('saved', key);
     handleClose();
   } catch (err: any) {
@@ -327,6 +292,14 @@ const handleSave = async (activate: boolean = true) => {
           description="Назначить Gemini основным шлюзом и сбросить карантин ошибок 401."
           wrapper-class="w-full"
         />
+      </div>
+
+      <div v-if="pendingReplace" class="p-3 rounded-[12px] border border-[var(--status-warn)]/45 bg-[var(--arc-plane)] text-xs space-y-2">
+        <p class="text-[var(--arc-text-primary)] leading-relaxed">Будет заменён активный профиль <span class="font-mono font-semibold">{{ pendingReplace.name }}</span> ({{ pendingReplace.model }}) и ключ в Secret Vault.</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" @click="handleSave(true, pendingReplace.id)" :disabled="isSaving" class="px-3 py-1.5 rounded-[8px] border border-[var(--status-warn)]/50 bg-[var(--arc-block)] text-[var(--status-warn)] font-semibold cursor-pointer">Подтвердить замену</button>
+          <button type="button" @click="pendingReplace = null" class="px-3 py-1.5 rounded-[8px] border border-[var(--arc-hairline)] text-[var(--arc-text-muted)] cursor-pointer">Отмена</button>
+        </div>
       </div>
 
       <!-- Test Status Box -->

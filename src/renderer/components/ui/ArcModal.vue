@@ -3,7 +3,7 @@
     <Transition name="modal-fade">
       <div 
         v-if="show" 
-        class="fixed inset-0 z-[50000] flex items-center justify-center p-4 md:p-6 arc-glass-veil select-none transition duration-300"
+        class="fixed inset-0 z-[50000] flex items-center justify-center p-4 md:p-6 arc-modal-backdrop select-none transition duration-300"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
@@ -76,32 +76,15 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { X } from 'lucide-vue-next';
-import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
+import { ESCAPE_PRIORITY, registerEscapeLayer } from '../../composables/useEscapeLayer';
 import {
-  resolveDialogTabFocusTarget,
-  restorePreviousFocus
-} from '../security/approval-dialog.helpers';
+  createModalScrollLock,
+  resolveInitialModalFocus,
+  restoreModalFocusSafely,
+  trapModalTabFocus
+} from './arc-modal.helpers';
 
-let openModalCount = 0;
-let savedBodyOverflow = '';
-
-function lockBodyScroll() {
-  if (typeof document === 'undefined' || !document.body) return;
-  if (openModalCount === 0) {
-    savedBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-  }
-  openModalCount++;
-}
-
-function unlockBodyScroll() {
-  if (typeof document === 'undefined' || !document.body) return;
-  if (openModalCount <= 0) return;
-  openModalCount--;
-  if (openModalCount === 0) {
-    document.body.style.overflow = savedBodyOverflow;
-  }
-}
+const sharedScrollLock = createModalScrollLock();
 
 const props = withDefaults(defineProps<{
   show: boolean;
@@ -128,6 +111,7 @@ const modalBoxRef = ref<HTMLElement | null>(null);
 const closeButtonRef = ref<HTMLButtonElement | null>(null);
 let previouslyFocusedElement: HTMLElement | null = null;
 let hasScrollLock = false;
+let unregisterEscape: (() => void) | null = null;
 
 const close = () => {
   emit('close');
@@ -138,6 +122,13 @@ const handleBackdropClick = () => {
     close();
   }
 };
+
+function releaseEscapeLayer() {
+  if (unregisterEscape) {
+    unregisterEscape();
+    unregisterEscape = null;
+  }
+}
 
 function getFocusableElements(): HTMLElement[] {
   if (!modalBoxRef.value) return [];
@@ -151,15 +142,14 @@ function getFocusableElements(): HTMLElement[] {
 function handleDialogKeydown(e: KeyboardEvent) {
   if (e.key !== 'Tab' || !modalBoxRef.value) return;
   const focusables = getFocusableElements();
-  if (focusables.length === 0) {
+  const result = trapModalTabFocus(
+    focusables,
+    document.activeElement as HTMLElement | null,
+    modalBoxRef.value,
+    e.shiftKey
+  );
+  if (result.handled) {
     e.preventDefault();
-    modalBoxRef.value.focus();
-    return;
-  }
-  const nextFocus = resolveDialogTabFocusTarget(focusables, document.activeElement, e.shiftKey);
-  if (nextFocus) {
-    e.preventDefault();
-    nextFocus.focus();
   }
 }
 
@@ -171,25 +161,35 @@ function onOpen() {
     }
   }
   if (!hasScrollLock) {
-    lockBodyScroll();
+    sharedScrollLock.lock();
     hasScrollLock = true;
   }
+  releaseEscapeLayer();
+  unregisterEscape = registerEscapeLayer({
+    priority: ESCAPE_PRIORITY.OVERLAY,
+    isActive: () => props.show,
+    onEscape: () => {
+      close();
+    },
+    label: 'ArcModal'
+  });
   nextTick(() => {
     const focusables = getFocusableElements();
-    const target = focusables.find((el) => el !== closeButtonRef.value) || closeButtonRef.value || modalBoxRef.value;
+    const target = resolveInitialModalFocus(focusables, closeButtonRef.value, modalBoxRef.value);
     target?.focus();
   });
 }
 
 function onClose() {
+  releaseEscapeLayer();
   if (hasScrollLock) {
-    unlockBodyScroll();
+    sharedScrollLock.unlock();
     hasScrollLock = false;
   }
   const target = previouslyFocusedElement;
   previouslyFocusedElement = null;
   nextTick(() => {
-    restorePreviousFocus(target);
+    restoreModalFocusSafely(target);
   });
 }
 
@@ -211,24 +211,20 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  releaseEscapeLayer();
   if (hasScrollLock) {
-    unlockBodyScroll();
+    sharedScrollLock.unlock();
     hasScrollLock = false;
   }
   if (previouslyFocusedElement) {
-    restorePreviousFocus(previouslyFocusedElement);
+    restoreModalFocusSafely(previouslyFocusedElement);
     previouslyFocusedElement = null;
   }
 });
 
-useEscapeLayer({
-  priority: ESCAPE_PRIORITY.OVERLAY,
-  isActive: () => props.show,
-  onEscape: () => {
-    close();
-  },
-  label: 'ArcModal'
-});
+if (import.meta.hot) {
+  import.meta.hot.dispose(releaseEscapeLayer);
+}
 </script>
 
 <style scoped>

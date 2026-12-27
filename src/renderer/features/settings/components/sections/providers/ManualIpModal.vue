@@ -6,6 +6,7 @@ import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { useAiConfigStore } from '../../../../../stores/aiConfig';
 import { normalizeOpenAiEndpoint } from '../../../../../../shared/utils/free-llm.util';
 import { validateProviderEndpoint } from '../../../logic/provider-validation';
+import { buildManualSavePlan } from '../../../logic/provider-identity';
 
 const props = defineProps<{
   show: boolean;
@@ -26,16 +27,10 @@ const makeActive = ref(true);
 const isTesting = ref(false);
 const isScanning = ref(false);
 const testFeedback = ref<{ status: 'success' | 'error'; message: string } | null>(null);
+const pendingReplace = ref<{ id: string; name: string; endpoint: string } | null>(null);
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearCloseTimer() {
-  if (closeTimer) {
-    clearTimeout(closeTimer);
-    closeTimer = null;
-  }
-}
-
-watch(() => props.show, (open) => { if (!open) clearCloseTimer(); });
+const clearCloseTimer = () => { if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; } };
+watch(() => props.show, (open) => { if (!open) { clearCloseTimer(); pendingReplace.value = null; } });
 onUnmounted(clearCloseTimer);
 
 const quickPresets = [
@@ -85,52 +80,41 @@ const computedEndpoint = computed(() => {
 
 const endpointValidation = computed(() => validateProviderEndpoint(computedEndpoint.value));
 
-function buildProviderPayload(enabled: boolean) {
-  const endpoint = computedEndpoint.value;
-  const cleanName = providerName.value.trim() || 'FreeLLMAPI';
-  const cleanModel = modelName.value.trim();
-  const existing = aiStore.providers.find(
-    p => p.name.toLowerCase() === cleanName.toLowerCase() || p.endpoint === endpoint
-  );
-  const cleanKey = apiKey.value.trim();
-  const providerId = existing ? existing.id : `freeapi_${Date.now()}`;
+watch([inputIp, providerName, modelName, apiKey], () => { pendingReplace.value = null; });
 
-  return {
-    id: providerId,
-    name: cleanName,
-    type: 'local' as const,
-    endpoint,
-    model: cleanModel || 'auto',
-    selectedModels: [cleanModel || 'auto'],
-    routingStrategy: 'smart_route' as const,
-    priority: enabled && makeActive.value ? 1 : (existing?.priority ?? aiStore.providers.length + 1),
-    maxTokens: 2048,
-    temperature: 0.7,
+function getSavePlan(enabled: boolean, confirmedReplaceId?: string | null) {
+  return buildManualSavePlan({
+    providers: aiStore.providers,
+    endpoint: computedEndpoint.value,
+    name: providerName.value,
+    model: modelName.value,
+    apiKey: apiKey.value,
+    makeActive: makeActive.value,
     enabled,
-    apiKey: cleanKey,
-    isExclusive: false,
-    noAuthHeader: !Boolean(cleanKey)
-  };
+    confirmedReplaceId
+  });
 }
 
 async function handleSaveDisabled() {
   clearCloseTimer();
   testFeedback.value = null;
+  pendingReplace.value = null;
   if (!endpointValidation.value.valid) {
     testFeedback.value = { status: 'error', message: endpointValidation.value.error || 'Некорректный адрес эндпоинта.' };
     return;
   }
   isTesting.value = true;
   try {
-    const provider = buildProviderPayload(false);
-    const saveRes = await aiStore.saveProvider(provider);
+    const plan = getSavePlan(false);
+    const saveRes = await aiStore.saveProvider(plan.provider);
     if (saveRes && saveRes.success === false) {
       testFeedback.value = { status: 'error', message: saveRes.error || 'Не удалось сохранить профиль.' };
       return;
     }
+    const preserved = plan.existing?.enabled ? ' Действующий рабочий профиль не затронут.' : '';
     testFeedback.value = {
       status: 'success',
-      message: 'Профиль сохранён в отключённом состоянии (не проверен). Включите после проверки связи.'
+      message: `Профиль сохранён в отключённом состоянии (не проверен).${preserved}`
     };
   } catch (err: any) {
     testFeedback.value = { status: 'error', message: err?.message || String(err) };
@@ -139,37 +123,36 @@ async function handleSaveDisabled() {
   }
 }
 
-async function handleSaveAndConnect() {
+async function handleSaveAndConnect(confirmedReplaceId?: string | null) {
   clearCloseTimer();
   testFeedback.value = null;
-
   if (!endpointValidation.value.valid) {
     testFeedback.value = { status: 'error', message: endpointValidation.value.error || 'Некорректный адрес эндпоинта.' };
     return;
   }
-
+  const plan = getSavePlan(true, confirmedReplaceId ?? null);
   isTesting.value = true;
-  const provider = buildProviderPayload(true);
-
   try {
-    const testRes = await aiStore.testConnection(provider);
+    const testRes = await aiStore.testConnection({ ...plan.provider, id: `manual_test_${Date.now()}` });
     if (!testRes?.success) {
-      testFeedback.value = { status: 'error', message: testRes?.error || 'Сервер по указанному IP не ответил. Профиль не активирован.' };
+      pendingReplace.value = null;
+      testFeedback.value = { status: 'error', message: testRes?.error || 'Сервер не ответил. Существующий профиль сохранён без изменений.' };
       return;
     }
-
-    const saveRes = await aiStore.saveProvider(provider);
+    if (plan.mode === 'needs_replace_confirmation' && plan.existing) {
+      pendingReplace.value = { id: plan.existing.id, name: plan.existing.name, endpoint: plan.existing.endpoint };
+      testFeedback.value = { status: 'success', message: 'Связь проверена. Подтвердите замену существующего активного профиля.' };
+      return;
+    }
+    const saveRes = await aiStore.saveProvider(plan.provider);
     if (saveRes && saveRes.success === false) {
       testFeedback.value = { status: 'error', message: saveRes.error || 'Связь проверена, но сохранить профиль не удалось.' };
       return;
     }
-
-    testFeedback.value = { status: 'success', message: 'Соединение успешно установлено! Локальный шлюз сохранён и готов к работе.' };
-    emit('connected', provider);
-    closeTimer = setTimeout(() => {
-      closeTimer = null;
-      emit('update:show', false);
-    }, 1400);
+    pendingReplace.value = null;
+    testFeedback.value = { status: 'success', message: 'Соединение установлено! Локальный шлюз сохранён и готов к работе.' };
+    emit('connected', plan.provider);
+    closeTimer = setTimeout(() => { closeTimer = null; emit('update:show', false); }, 1400);
   } catch (err: any) {
     testFeedback.value = { status: 'error', message: err?.message || String(err) };
   } finally {
@@ -335,6 +318,16 @@ async function handleSaveAndConnect() {
         />
       </div>
 
+      <div v-if="pendingReplace" class="p-3 rounded-[12px] border border-[var(--status-warn)]/45 bg-[var(--arc-plane)] text-xs space-y-2">
+        <p class="text-[var(--arc-text-primary)] leading-relaxed">
+          Будет заменён активный профиль <span class="font-mono font-semibold">{{ pendingReplace.name }}</span> ({{ pendingReplace.endpoint }}).
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" @click="handleSaveAndConnect(pendingReplace.id)" :disabled="isTesting" class="px-3 py-1.5 rounded-[8px] border border-[var(--status-warn)]/50 bg-[var(--arc-block)] text-[var(--status-warn)] font-semibold cursor-pointer">Подтвердить замену</button>
+          <button type="button" @click="pendingReplace = null" class="px-3 py-1.5 rounded-[8px] border border-[var(--arc-hairline)] text-[var(--arc-text-muted)] cursor-pointer">Отмена</button>
+        </div>
+      </div>
+
       <!-- Test Feedback Status Banner -->
       <div 
         v-if="testFeedback" 
@@ -372,7 +365,7 @@ async function handleSaveAndConnect() {
 
           <button
             type="button"
-            @click="handleSaveAndConnect"
+            @click="handleSaveAndConnect()"
             :disabled="isTesting || !endpointValidation.valid"
             class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--status-ok)] border border-[var(--status-ok)]/45 text-xs font-sans font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-40"
           >

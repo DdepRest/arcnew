@@ -6,6 +6,8 @@ export const useMemoryStore = defineStore('memory', {
     entries: [] as LongTermMemoryEntry[],
     loading: false,
     searchLoading: false,
+    statsLoaded: false,
+    statsError: null as string | null,
     stats: {
       totalEntries: 0,
       vectorCount: 0,
@@ -133,9 +135,19 @@ export const useMemoryStore = defineStore('memory', {
     },
     async fetchStats() {
       try {
-        this.stats = await window.api.memoryGetStats();
-      } catch (e) {
+        const res = await window.api.memoryGetStats();
+        if (res && typeof res === 'object') {
+          this.stats = res;
+          this.statsLoaded = true;
+          this.statsError = null;
+        } else {
+          this.statsLoaded = false;
+          this.statsError = 'Некорректный ответ статистики памяти';
+        }
+      } catch (e: any) {
         console.error("Failed to fetch memory stats", e);
+        this.statsLoaded = false;
+        this.statsError = e?.message || 'Не удалось загрузить статистику памяти';
       }
     }
   }

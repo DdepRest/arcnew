@@ -61,7 +61,7 @@
 
       <div class="space-y-3 text-xs leading-relaxed">
         <p class="text-[var(--arc-text-secondary)]">
-          Будут безвозвратно удалены все факты и эмбеддинги из раздела «Память».
+          Будут безвозвратно удалены все записи долговременной памяти во всех категориях и их векторные эмбеддинги (индексы семантического поиска).
         </p>
 
         <div class="bg-[var(--arc-block)] border border-[var(--arc-hairline)] rounded-[10px] p-3 space-y-1.5 font-mono">
@@ -79,8 +79,12 @@
           </div>
         </div>
 
+        <p v-if="!statsLoaded" class="text-[var(--status-warn)] font-mono">
+          {{ statsError || 'Статистика памяти ещё не загружена — точные количества недоступны.' }}
+        </p>
+
         <p class="text-[var(--arc-text-hint)]">
-          Настройки, локальные модели и защищённое хранилище секретов (Secret Vault) не будут затронуты.
+          Настройки, локальные модели, журнал поведенческих событий, восстановление базы данных и защищённое хранилище секретов (Secret Vault) не будут затронуты.
         </p>
 
         <p v-if="clearError" class="text-[var(--status-err)] font-mono">
@@ -128,7 +132,7 @@ import MemoryFormModal from './MemoryFormModal.vue';
 
 const store = useMemoryStore();
 const settingsStore = useSettingsStore();
-const { entries, loading, searchLoading, stats } = storeToRefs(store);
+const { entries, loading, searchLoading, stats, statsLoaded, statsError } = storeToRefs(store);
 
 const selectedDetailMemory = ref<LongTermMemoryEntry | null>(null);
 const editingMemory = ref<LongTermMemoryEntry | null>(null);
@@ -145,14 +149,18 @@ const sortBy = ref<'newest' | 'oldest' | 'confidence' | 'access'>('newest');
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 const clearSummary = computed(() => {
-  const total = stats.value.totalEntries ?? entries.value.length;
-  const vectors = stats.value.vectorCount ?? 0;
+  if (!statsLoaded.value) {
+    return {
+      total: '—',
+      vectors: '—',
+      categories: '—'
+    };
+  }
   const categoryKeys = Object.keys(stats.value.categories || {});
-  const fallbackCategories = new Set(entries.value.map((e) => e.category).filter(Boolean)).size;
   return {
-    total,
-    vectors,
-    categories: categoryKeys.length > 0 ? categoryKeys.length : fallbackCategories
+    total: String(stats.value.totalEntries),
+    vectors: String(stats.value.vectorCount),
+    categories: String(categoryKeys.length)
   };
 });
 

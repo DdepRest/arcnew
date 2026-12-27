@@ -83,10 +83,17 @@
       :entropyState="entropyState"
       :entropyColorClass="entropyColorClass"
       :stabilityBadgeClass="stabilityBadgeClass"
+      :entropyStatus="entropyStatus"
+      :entropyError="entropyError"
+      :coherenceStatus="coherenceStatus"
+      :coherenceError="coherenceError"
+      :predictionsStatus="predictionsStatus"
+      :predictionsError="predictionsError"
       :coherenceHistory="coherenceHistory"
       :predictionNodes="predictionNodes"
       :safeSlice="safeSlice"
       @toggleAutoApprove="toggleAutoApprove"
+      @retry="loadData"
     />
 
     <!-- Rollback Protocol Dialog (Action Sheet) -->
@@ -97,6 +104,7 @@
       :isRollingBack="isRollingBack"
       :progress="uiStore.rollbackProgress"
       :resultSummary="rollbackResult"
+      :impactPreview="{ preflightStatus: 'unavailable' }"
       @close="closeRollbackDialog"
       @confirm="confirmRollback"
     />
@@ -138,6 +146,12 @@ const {
   entropyState,
   entropyColorClass,
   stabilityBadgeClass,
+  entropyStatus,
+  entropyError,
+  coherenceStatus,
+  coherenceError,
+  predictionsStatus,
+  predictionsError,
   toggleAutoApprove,
   showCreateForm,
   onObjectiveCreated,
@@ -148,6 +162,7 @@ const {
   filterDecisionsForSelected,
   graphNodesScaled,
   graphLinksScaled,
+  loadData,
   toggleNodeExclusion,
   approveRoute,
   modifyRoute,

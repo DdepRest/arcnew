@@ -1,0 +1,100 @@
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  canConfirmRollback,
+  createEmptyEntropyState,
+  createInFlightGuard,
+  normalizeEntropyState,
+  requiresRollbackAcknowledgment,
+  resolveArrayFeedStatus
+} from './objectives-diagnostics';
+
+describe('Objective diagnostics lifecycle & rollback disclosure (ARC-143)', () => {
+  const diagnosticsSource = fs.readFileSync(
+    path.resolve(__dirname, '../components/DiagnosticsSection.vue'),
+    'utf-8'
+  );
+  const rollbackSource = fs.readFileSync(
+    path.resolve(__dirname, '../components/ObjectiveRollbackDialog.vue'),
+    'utf-8'
+  );
+  const viewSource = fs.readFileSync(
+    path.resolve(__dirname, '../components/ObjectivesView.vue'),
+    'utf-8'
+  );
+
+  it('starts with unavailable null entropy metrics instead of fabricated defaults', () => {
+    const initial = createEmptyEntropyState();
+    expect(initial.entropy).toBeNull();
+    expect(initial.state).toBeNull();
+    expect(initial.autoApprove).toBeNull();
+    expect(initial.systemMode).toBeNull();
+    expect(initial.coherenceIndex).toBeNull();
+    expect(initial.coherenceData).toBeNull();
+  });
+
+  it('distinguishes real numeric 0 entropy from missing/invalid entropy', () => {
+    const zero = normalizeEntropyState({ entropy: 0, state: 'QUIESCENT', autoApprove: false });
+    expect(zero?.entropy).toBe(0);
+    expect(zero?.state).toBe('QUIESCENT');
+    expect(zero?.autoApprove).toBe(false);
+
+    const missing = normalizeEntropyState({ entropy: Number.NaN, state: '  ' });
+    expect(missing?.entropy).toBeNull();
+    expect(missing?.state).toBeNull();
+    expect(missing?.autoApprove).toBeNull();
+
+    expect(normalizeEntropyState(null)).toBeNull();
+    expect(diagnosticsSource).toContain('v-if="entropyValue !== null"');
+    expect(diagnosticsSource).toContain('data-testid="entropy-unavailable"');
+  });
+
+  it('classifies array feeds explicitly into ready, empty, and error states', () => {
+    expect(resolveArrayFeedStatus([{ id: '1' }])).toBe('ready');
+    expect(resolveArrayFeedStatus([])).toBe('empty');
+    expect(resolveArrayFeedStatus(null)).toBe('error');
+    expect(resolveArrayFeedStatus(undefined)).toBe('error');
+    expect(diagnosticsSource).toContain("coherenceStatus === 'loading'");
+    expect(diagnosticsSource).toContain("coherenceStatus === 'error'");
+    expect(diagnosticsSource).toContain('История когерентности пока пуста.');
+    expect(diagnosticsSource).not.toContain('Сбор данных когерентности...');
+  });
+
+  it('prevents overlapping polling / retry requests via in-flight guard', async () => {
+    const guard = createInFlightGuard();
+    let release!: () => void;
+    const task = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+
+    const p1 = guard.run(task);
+    const p2 = guard.run(task);
+    expect(guard.isInFlight()).toBe(true);
+    expect(task).toHaveBeenCalledTimes(1);
+    expect(p1).toBe(p2);
+
+    release();
+    await p1;
+    expect(guard.isInFlight()).toBe(false);
+
+    const task2 = vi.fn(async () => {});
+    await guard.run(task2);
+    expect(task2).toHaveBeenCalledTimes(1);
+  });
+
+  it('gates destructive rollback confirmation behind explicit acknowledgment when preflight is unavailable', () => {
+    expect(requiresRollbackAcknowledgment(undefined)).toBe(true);
+    expect(requiresRollbackAcknowledgment(null)).toBe(true);
+    expect(requiresRollbackAcknowledgment({ preflightStatus: 'unavailable' })).toBe(true);
+    expect(requiresRollbackAcknowledgment({ preflightStatus: 'available' })).toBe(false);
+
+    expect(canConfirmRollback({ preflightStatus: 'unavailable' }, false, false)).toBe(false);
+    expect(canConfirmRollback({ preflightStatus: 'unavailable' }, true, false)).toBe(true);
+    expect(canConfirmRollback({ preflightStatus: 'available' }, false, false)).toBe(true);
+    expect(canConfirmRollback({ preflightStatus: 'available' }, true, true)).toBe(false);
+
+    expect(rollbackSource).not.toContain('Файловые модификации будут восстановлены из теневых копий.');
+    expect(rollbackSource).toContain('acknowledgedUnavailablePreflight');
+    expect(rollbackSource).toContain(':disabled="!confirmAllowed"');
+    expect(viewSource).toContain(':impactPreview="{ preflightStatus: \'unavailable\' }"');
+  });
+});

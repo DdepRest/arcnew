@@ -2,6 +2,14 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useUIStore } from '../../../stores/ui.store';
 import { useSettingsStore } from '../../settings/stores/settings.store';
 import { useObjectiveRouteGraph } from './useObjectiveRouteGraph';
+import {
+  createEmptyEntropyState,
+  createInFlightGuard,
+  fetchArrayFeed,
+  fetchEntropyFeed,
+  type DiagnosticsFeedStatus,
+  type ObjectiveEntropyState
+} from '../logic/objectives-diagnostics';
 
 export function useObjectives() {
   const uiStore = useUIStore();
@@ -47,25 +55,22 @@ export function useObjectives() {
     reloadData: () => loadData()
   });
 
-  const entropyState = ref({
-    entropy: 0.12,
-    state: 'QUIESCENT',
-    autoApprove: true,
-    systemMode: 'EVOLUTIONARY_EXECUTION',
-    rateThrottleFactor: 1.0,
-    coherenceIndex: 0.70,
-    coherenceData: {
-      coherenceIndex: 0.70, epCount: 0, xpCount: 0, spCount: 0,
-      stabilityDrift: 0.05, explorationFreedom: false, suppressionSensitivity: 'NORMAL'
-    }
-  });
+  const entropyState = ref<ObjectiveEntropyState>(createEmptyEntropyState());
+  const entropyStatus = ref<DiagnosticsFeedStatus>('idle');
+  const entropyError = ref<string | null>(null);
+  const coherenceStatus = ref<DiagnosticsFeedStatus>('idle');
+  const coherenceError = ref<string | null>(null);
+  const predictionsStatus = ref<DiagnosticsFeedStatus>('idle');
+  const predictionsError = ref<string | null>(null);
+  const loadGuard = createInFlightGuard();
 
   const entropyColorClass = computed(() => {
     const ent = entropyState.value.entropy;
-    if (ent >= 0.7) return 'text-[var(--status-err)] bg-[var(--status-err)]';
-    if (ent >= 0.4) return 'text-[var(--status-warn)] bg-[var(--status-warn)]';
-    if (ent < 0.2) return 'text-[var(--status-ok)] bg-[var(--status-ok)]';
-    return 'text-[var(--accent)] bg-[var(--accent)]';
+    if (ent === null) return 'text-[var(--arc-text-muted)]';
+    if (ent >= 0.7) return 'text-[var(--status-err)]';
+    if (ent >= 0.4) return 'text-[var(--status-warn)]';
+    if (ent < 0.2) return 'text-[var(--status-ok)]';
+    return 'text-[var(--accent)]';
   });
 
   const stabilityBadgeClass = computed(() => {
@@ -77,7 +82,7 @@ export function useObjectives() {
   });
 
   const toggleAutoApprove = async () => {
-    if (window.api) {
+    if (window.api && entropyState.value.autoApprove !== null) {
       const newVal = !entropyState.value.autoApprove;
       await window.api.objectiveSetAutoApprove({ autoApprove: newVal });
       entropyState.value.autoApprove = newVal;
@@ -154,66 +159,81 @@ export function useObjectives() {
     });
   });
 
-  const loadData = async () => {
-    if (window.api) {
-      try {
-        const list = await window.api.objectiveGetAll();
-        objectives.value = list || [];
+  const loadData = (): Promise<void> => loadGuard.run(async () => {
+    if (!window.api) {
+      entropyStatus.value = 'error';
+      entropyError.value = 'API диагностики недоступно.';
+      coherenceStatus.value = 'error';
+      coherenceError.value = 'API истории когерентности недоступно.';
+      predictionsStatus.value = 'error';
+      predictionsError.value = 'API прогнозов недоступно.';
+      return;
+    }
 
-        const decs = await window.api.decisionGetAll();
-        decisions.value = decs || [];
+    if (entropyStatus.value === 'idle') entropyStatus.value = 'loading';
+    if (coherenceStatus.value === 'idle') coherenceStatus.value = 'loading';
+    if (predictionsStatus.value === 'idle') predictionsStatus.value = 'loading';
 
-        const g = await window.api.objectiveGetGraph();
-        graph.value = g || { nodes: [], links: [] };
+    try {
+      const list = await window.api.objectiveGetAll();
+      objectives.value = list || [];
 
-        try {
-          if (window.api.decisionGetPredictionNodes) {
-            const preds = await window.api.decisionGetPredictionNodes();
-            predictionNodes.value = preds || [];
-          }
-        } catch (err) {
-          console.warn("Failed to fetch prediction nodes:", err);
+      const decs = await window.api.decisionGetAll();
+      decisions.value = decs || [];
+
+      const g = await window.api.objectiveGetGraph();
+      graph.value = g || { nodes: [], links: [] };
+
+      const [predsRes, histRes, entRes] = await Promise.all([
+        fetchArrayFeed(
+          window.api.decisionGetPredictionNodes,
+          'Метод decisionGetPredictionNodes недоступен.',
+          'Некорректный ответ сервиса прогнозов.',
+          'Ошибка загрузки прогнозов регулятора.'
+        ),
+        fetchArrayFeed(
+          window.api.decisionGetCoherenceHistory ? () => window.api.decisionGetCoherenceHistory(25) : undefined,
+          'Метод decisionGetCoherenceHistory недоступен.',
+          'Некорректный ответ истории когерентности.',
+          'Ошибка загрузки истории когерентности.'
+        ),
+        fetchEntropyFeed(window.api.objectiveGetEntropyState)
+      ]);
+      predictionsStatus.value = predsRes.status;
+      predictionsError.value = predsRes.error;
+      predictionNodes.value = predsRes.data;
+      coherenceStatus.value = histRes.status;
+      coherenceError.value = histRes.error;
+      coherenceHistory.value = histRes.data;
+      entropyState.value = entRes.data;
+      entropyStatus.value = entRes.status;
+      entropyError.value = entRes.error;
+
+      if (list && list.length > 0 && !selectedObjId.value) {
+        selectedObjId.value = list[0].id;
+        loadRouteMap(list[0].id);
+      } else if (selectedObjId.value) {
+        const currentObj = list?.find((o: any) => o.id === selectedObjId.value);
+        if (currentObj && currentObj.status === 'DRAFT' && !currentRouteMap.value) {
+          loadRouteMap(selectedObjId.value);
         }
-
-        try {
-          if (window.api.decisionGetCoherenceHistory) {
-            const hist = await window.api.decisionGetCoherenceHistory(25);
-            coherenceHistory.value = hist || [];
-          }
-        } catch (err) {
-          console.warn("Failed to fetch coherence history:", err);
-        }
-
-        try {
-          const ent: any = await window.api.objectiveGetEntropyState();
-          if (ent) {
-            entropyState.value = {
-              ...entropyState.value,
-              ...ent,
-              coherenceData: {
-                ...((entropyState.value as any).coherenceData || {}),
-                ...(ent.coherenceData || {})
-              }
-            };
-          }
-        } catch (err) {
-          console.warn("Failed to fetch engine loop entropy:", err);
-        }
-
-        if (list && list.length > 0 && !selectedObjId.value) {
-          selectedObjId.value = list[0].id;
-          loadRouteMap(list[0].id);
-        } else if (selectedObjId.value) {
-          const currentObj = list?.find((o: any) => o.id === selectedObjId.value);
-          if (currentObj && currentObj.status === 'DRAFT' && !currentRouteMap.value) {
-            loadRouteMap(selectedObjId.value);
-          }
-        }
-      } catch (e) {
-        console.error("Failed to load Objective OS data:", e);
+      }
+    } catch (e: any) {
+      console.error("Failed to load Objective OS data:", e);
+      if (entropyStatus.value === 'loading') {
+        entropyStatus.value = 'error';
+        entropyError.value = e?.message || 'Ошибка загрузки данных целей.';
+      }
+      if (coherenceStatus.value === 'loading') {
+        coherenceStatus.value = 'error';
+        coherenceError.value = e?.message || 'Ошибка загрузки данных целей.';
+      }
+      if (predictionsStatus.value === 'loading') {
+        predictionsStatus.value = 'error';
+        predictionsError.value = e?.message || 'Ошибка загрузки данных целей.';
       }
     }
-  };
+  });
 
   const openRollbackDialog = () => {
     if (!selectedObjId.value || !selectedObj.value) return;
@@ -363,6 +383,7 @@ export function useObjectives() {
     selectedObjId, isRollingBack, showRollbackDialog, rollbackResult,
     containerRef, draggingNodeId, hasDraftObjective, startDrag, onDragMove,
     stopDrag, getNodeCoords, entropyState, entropyColorClass, stabilityBadgeClass,
+    entropyStatus, entropyError, coherenceStatus, coherenceError, predictionsStatus, predictionsError,
     toggleAutoApprove, showCreateForm, onObjectiveCreated, selectedObj,
     completedCount, avgProgress, systemHealthIndex, filterDecisionsForSelected,
     graphNodesScaled, graphLinksScaled, loadData, toggleNodeExclusion,

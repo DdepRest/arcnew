@@ -134,6 +134,7 @@
   /* ========================================================================= */
   --arc-glass-pop: rgba(22, 22, 22, 0.78);
   --arc-glass-veil: rgba(0, 0, 0, 0.32);
+  --arc-modal-backdrop: rgba(0, 0, 0, 0.72);
   --arc-glass-header: rgba(10, 10, 10, 0.72);
   --arc-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 0 0 1px rgba(255, 255, 255, 0.03), 0 18px 48px rgba(0, 0, 0, 0.80);
   --arc-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 120px);
