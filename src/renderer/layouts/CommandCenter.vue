@@ -70,6 +70,7 @@
       :isUnhandledTab="isUnhandledTab"
       :isCameraActive="isCameraActive"
       :videoPlayer="videoPlayer"
+      :showAudioPrompt="showAudioPrompt"
       @closeProjection="closeProjection"
       @selectFile="selectedFile = $event"
       @triggerAction="triggerWorkspaceAction"
@@ -129,11 +130,25 @@
     <!-- Unified System Widgets Overlay -->
     <WidgetsLayer :isCanvasActive="isCanvasActive" />
 
-    <!-- Active GPU Validation Progress Overlay (shown when Settings closes to load Reactor) -->
-    <UnifiedGpuDiagBanner
-      :isCanvasActive="isCanvasActive"
-      :tabBarPosition="settingsStore.tabBarPosition"
-    />
+    <!-- Unified Core Top Banner Stack (AudioActivationBanner + GPU Validation Banner) -->
+    <div
+      data-testid="core-top-banner-stack"
+      class="absolute left-1/2 -translate-x-1/2 z-50 w-[560px] max-w-[calc(100%-24px-var(--arc-safe-left,0px)-var(--arc-safe-right,0px))] flex flex-col items-center gap-2 pointer-events-none"
+      :style="{
+        top: settingsStore.tabBarPosition === 'top'
+          ? 'calc(var(--arc-shell-top, 38px) + 56px)'
+          : 'calc(var(--arc-shell-top, 38px) + 16px)'
+      }"
+    >
+      <AudioActivationBanner
+        variant="core"
+        :show="showAudioPrompt && !isCanvasActive"
+      />
+      <UnifiedGpuDiagBanner
+        :isCanvasActive="isCanvasActive"
+        :tabBarPosition="settingsStore.tabBarPosition"
+      />
+    </div>
 
     <!-- Spotlight Search Overlay -->
     <SpotlightSearch />
@@ -196,12 +211,19 @@ import AwakeningOverlay from './components/AwakeningOverlay.vue';
 import HolographicProjectionPanel from './components/HolographicProjectionPanel.vue';
 import NeuralLyricsOverlay from './components/NeuralLyricsOverlay.vue';
 import UnifiedGpuDiagBanner from './components/UnifiedGpuDiagBanner.vue';
+import AudioActivationBanner from '../components/ui/AudioActivationBanner.vue';
 import WidgetsLayer from '../components/widgets/WidgetsLayer.vue';
 
 import { useCommandCenter } from './composables/useCommandCenter';
 import { useEcoStore } from '../stores/eco.store';
 import { registerSingleton } from '../utils/arcGhostDetector';
 import { useViewportContract } from '../composables/useViewportContract';
+
+withDefaults(defineProps<{
+  showAudioPrompt?: boolean;
+}>(), {
+  showAudioPrompt: false
+});
 
 const ecoStore = useEcoStore();
 const isEcoActive = computed(() => Boolean(ecoStore.isEcoActive));

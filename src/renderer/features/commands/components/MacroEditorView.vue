@@ -11,6 +11,8 @@
       @run="handleRun"
     />
 
+    <AudioActivationBanner variant="workspace" :show="showAudioPrompt" />
+
     <div class="flex-1 flex overflow-hidden">
       <!-- Node Palette -->
       <MacroPalette 
@@ -83,6 +85,13 @@ import { useMacroEditor } from '../composables/useMacroEditor';
 import MacroEditorHeader from './MacroEditorHeader.vue';
 import MacroPalette from './MacroPalette.vue';
 import MacroPropertiesPanel from './MacroPropertiesPanel.vue';
+import AudioActivationBanner from '../../../components/ui/AudioActivationBanner.vue';
+
+withDefaults(defineProps<{
+  showAudioPrompt?: boolean;
+}>(), {
+  showAudioPrompt: false
+});
 
 const {
   isOpen,

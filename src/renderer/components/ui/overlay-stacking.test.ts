@@ -123,4 +123,35 @@ describe('Overlay stacking order & navigation clearance (ARC-142 P4)', () => {
     const panel = readRendererFile('layouts/components/HolographicProjectionPanel.vue');
     expect(panel).toContain('<KeepAlive :max="8">');
   });
+
+  it('integrates AudioActivationBanner into workspace flex slots and unified Core top stack (ARC-146)', () => {
+    const appVue = readRendererFile('App.vue');
+    expect(appVue).not.toContain('right-6 z-30');
+    expect(appVue).not.toContain('bottom: \'calc(64px + var(--arc-shell-bottom, 0px))\'');
+    expect(appVue).toContain('<CommandCenter :show-audio-prompt="isAppReady && !wizardOpen" />');
+    expect(appVue).toContain('<MacroEditorView :show-audio-prompt="isAppReady && !wizardOpen" />');
+
+    const panel = readRendererFile('layouts/components/HolographicProjectionPanel.vue');
+    const bannerIdx = panel.indexOf('<AudioActivationBanner');
+    const keepAliveIdx = panel.indexOf('<KeepAlive :max="8">');
+    expect(bannerIdx).toBeGreaterThan(-1);
+    expect(bannerIdx).toBeLessThan(keepAliveIdx);
+
+    const macroView = readRendererFile('features/commands/components/MacroEditorView.vue');
+    const macroHeaderIdx = macroView.indexOf('<MacroEditorHeader');
+    const macroBannerIdx = macroView.indexOf('<AudioActivationBanner');
+    expect(macroBannerIdx).toBeGreaterThan(macroHeaderIdx);
+
+    const cmd = readRendererFile('layouts/CommandCenter.vue');
+    expect(cmd).toContain('data-testid="core-top-banner-stack"');
+    expect(cmd).toContain('flex flex-col items-center gap-2 pointer-events-none');
+    expect(cmd).toContain('<AudioActivationBanner');
+    expect(cmd).toContain('<UnifiedGpuDiagBanner');
+
+    const gpuBanner = readRendererFile('layouts/components/UnifiedGpuDiagBanner.vue');
+    expect(gpuBanner).toContain('w-full pointer-events-auto');
+    expect(gpuBanner).not.toContain('top-[54px]');
+    expect(gpuBanner).not.toContain('top-[94px]');
+    expect(gpuBanner).not.toContain('absolute left-1/2');
+  });
 });

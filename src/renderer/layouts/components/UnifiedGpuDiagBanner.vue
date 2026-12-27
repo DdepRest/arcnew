@@ -4,8 +4,7 @@
     :data-testid="activeTestId"
     role="status"
     aria-live="polite"
-    class="absolute left-1/2 -translate-x-1/2 z-50 w-[560px] max-w-[calc(100%-24px)] pointer-events-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3.5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.85)] flex flex-col gap-2"
-    :class="tabBarPosition === 'top' ? 'top-[94px]' : 'top-[54px]'"
+    class="w-full pointer-events-auto rounded-[12px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] px-3.5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.85)] flex flex-col gap-2"
   >
     <div class="flex items-start justify-between gap-2.5">
       <div class="min-w-0 flex flex-col gap-0.5">

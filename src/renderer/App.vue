@@ -9,8 +9,8 @@
       class="absolute inset-0 flex selection:bg-[var(--accent)] selection:text-white transition-opacity duration-1000"
       :class="isAppReady ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'"
     >
-      <CommandCenter />
-      <MacroEditorView />
+      <CommandCenter :show-audio-prompt="isAppReady && !wizardOpen" />
+      <MacroEditorView :show-audio-prompt="isAppReady && !wizardOpen" />
       <ModelDownloadOverlay />
       <DownloadNotificationDock />
       <SyncToast />
@@ -18,29 +18,6 @@
     </main>
 
     <FirstRunWizardModal v-if="wizardOpen" />
-
-    <div
-      v-if="isAppReady && !wizardOpen && !audioManager.isUnlocked.value"
-      class="absolute right-6 z-30 flex flex-col items-end pointer-events-auto"
-      :style="{ bottom: 'calc(64px + var(--arc-shell-bottom, 0px))' }"
-      @click="audioManager.resume()"
-    >
-      <div
-        class="bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] p-4 cursor-pointer hover:bg-[var(--arc-hover)] transition-colors shadow-2xl group flex items-center gap-3"
-        :style="{ backgroundImage: 'var(--arc-sheen)' }"
-      >
-        <div class="w-10 h-10 rounded-full bg-[var(--arc-block)] border border-[var(--arc-hairline)] flex items-center justify-center group-hover:scale-110 transition-transform">
-          <svg v-if="(settingsStore as any).audioActivationMode === 'click'" class="w-5 h-5 text-[var(--status-ok)]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5 19h4l5 5V0L9 5H5v14z" /></svg>
-          <svg v-else class="w-5 h-5 text-[var(--accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
-        </div>
-        <div class="flex flex-col">
-          <span v-if="(settingsStore as any).audioActivationMode === 'click'" class="text-[var(--arc-text-primary)] text-sm font-medium">Включить звук</span>
-          <span v-else class="text-[var(--arc-text-primary)] text-sm font-medium">Скажите 'АРК'</span>
-          <span v-if="(settingsStore as any).audioActivationMode === 'click'" class="text-[var(--arc-text-muted)] text-xs tracking-wider uppercase font-mono">Кликните для разблокировки</span>
-          <span v-else class="text-[var(--arc-text-muted)] text-xs tracking-wider uppercase font-mono">Для активации аудио</span>
-        </div>
-      </div>
-    </div>
 
     <div
       class="absolute inset-0 flex flex-col items-center justify-center bg-black transition-opacity duration-1000 z-[9999]"
@@ -90,7 +67,6 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { audioManager } from './composables/useAudioManager';
 import { useSettingsStore } from './features/settings/stores/settings.store';
 import { useAppThemeAndEcoWatchers } from './composables/useAppThemeAndEcoWatchers';
 import { useAppMusicAndSoundscape } from './composables/useAppMusicAndSoundscape';

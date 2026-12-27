@@ -22,6 +22,7 @@
         <div 
           class="w-full h-full flex flex-col relative z-10 overflow-hidden bg-[var(--arc-plane)]"
         >
+          <AudioActivationBanner variant="workspace" :show="showAudioPrompt" />
           <!-- Mounting Container for Workspace Tabs -->
           <div class="flex-1 min-h-0 overflow-hidden relative z-10 h-full flex flex-col bg-transparent">
             <Transition name="tab-crossfade" mode="out-in">
@@ -80,6 +81,7 @@ if (import.meta.hot) {
 import FallbackTabView from '../../components/ui/FallbackTabView.vue';
 import FilesTabView from '../../features/files/components/FilesTabView.vue';
 import VisionTabView from '../../features/vision/components/VisionTabView.vue';
+import AudioActivationBanner from '../../components/ui/AudioActivationBanner.vue';
 
 function defineResilientAsyncView(loader: () => Promise<any>) {
   return defineAsyncComponent({
@@ -105,7 +107,7 @@ const ObjectivesView = defineResilientAsyncView(() => import('../../features/obj
 const TranscriptionView = defineResilientAsyncView(() => import('../../features/transcription/components/TranscriptionView.vue'));
 const UpdatesHistorySection = defineResilientAsyncView(() => import('../../features/settings/components/UpdatesHistorySection.vue'));
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   isCanvasActive: boolean;
   tabBarPosition: string;
   activeTab: string;
@@ -116,7 +118,10 @@ const props = defineProps<{
   isUnhandledTab: boolean;
   isCameraActive: boolean;
   videoPlayer?: any;
-}>();
+  showAudioPrompt?: boolean;
+}>(), {
+  showAudioPrompt: false
+});
 
 const emit = defineEmits<{
   (e: 'closeProjection'): void;
