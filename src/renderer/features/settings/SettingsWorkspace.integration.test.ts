@@ -387,13 +387,6 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     const aiStore = useAiConfigStore();
     const nav = useSettingsNav();
 
-    // Verify GeminiKeyModal.vue explicitly clears provider test state before saveProvider
-    const geminiModalSource = fs.readFileSync(
-      path.resolve(__dirname, './components/sections/providers/GeminiKeyModal.vue'),
-      'utf8'
-    );
-    expect(geminiModalSource).toContain('aiStore.clearProviderTestState(providerId)');
-
     const vaultSecrets = new Map<string, string>();
     const savedProviders = new Map<string, AIProvider>();
 

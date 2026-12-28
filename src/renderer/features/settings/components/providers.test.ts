@@ -547,17 +547,20 @@ describe('Providers & Settings Vue Unit Tests', () => {
   });
 
   describe('ARC-143 — ManualIpModal & GeminiKeyModal verification-before-activation guards', () => {
-    it('enforces endpoint validation, test-before-save, and disabled save in ManualIpModal', () => {
+    it('enforces endpoint validation, test-before-save, disabled save, and replace confirmation in ManualIpModal', () => {
       const src = fs.readFileSync(
         path.resolve(__dirname, './sections/providers/ManualIpModal.vue'),
         'utf-8'
       );
       expect(src).toContain('validateProviderEndpoint');
       expect(src).toContain('handleSaveDisabled');
-      expect(src).toContain('buildProviderPayload(false)');
-      const testIdx = src.indexOf('await aiStore.testConnection(provider)');
-      const saveIdx = src.indexOf('await aiStore.saveProvider(provider)', testIdx);
-      expect(testIdx).toBeGreaterThan(-1);
+      expect(src).toContain('buildManualSavePlan');
+      expect(src).toContain('pendingReplace');
+      const connectBlockStart = src.indexOf('async function handleSaveAndConnect');
+      expect(connectBlockStart).toBeGreaterThan(-1);
+      const testIdx = src.indexOf('await aiStore.testConnection(', connectBlockStart);
+      const saveIdx = src.indexOf('await aiStore.saveProvider(plan.provider)', testIdx);
+      expect(testIdx).toBeGreaterThan(connectBlockStart);
       expect(saveIdx).toBeGreaterThan(testIdx);
       expect(src).toContain('onUnmounted(clearCloseTimer)');
     });

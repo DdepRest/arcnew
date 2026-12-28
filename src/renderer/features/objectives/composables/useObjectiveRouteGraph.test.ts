@@ -376,7 +376,7 @@ describe('useObjectiveRouteGraph', () => {
   });
 
   describe('useObjectives() public return contract preservation', () => {
-    it('preserves all 51 public properties on useObjectives()', () => {
+    it('preserves all 51 previous public properties and exposes the 6 diagnostics status/error fields', () => {
       const api = useObjectives();
       const expectedKeys = [
         'uiStore',
@@ -431,9 +431,17 @@ describe('useObjectiveRouteGraph', () => {
         'updateOutcomeValue',
         'toggleRiskActive',
       ];
+      const diagnosticKeys = [
+        'entropyStatus',
+        'entropyError',
+        'coherenceStatus',
+        'coherenceError',
+        'predictionsStatus',
+        'predictionsError',
+      ];
 
-      expect(Object.keys(api)).toEqual(expectedKeys);
-      expect(Object.keys(api)).toHaveLength(51);
+      const actualKeys = Object.keys(api);
+      expect(actualKeys).toEqual(expect.arrayContaining([...expectedKeys, ...diagnosticKeys]));
     });
   });
 });

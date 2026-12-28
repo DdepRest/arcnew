@@ -2,9 +2,11 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  applyRefreshFeedResult,
   canConfirmRollback,
   createEmptyEntropyState,
   createInFlightGuard,
+  markRefreshFailure,
   normalizeEntropyState,
   requiresRollbackAcknowledgment,
   resolveArrayFeedStatus
@@ -96,5 +98,52 @@ describe('Objective diagnostics lifecycle & rollback disclosure (ARC-143)', () =
     expect(rollbackSource).toContain('acknowledgedUnavailablePreflight');
     expect(rollbackSource).toContain(':disabled="!confirmAllowed"');
     expect(viewSource).toContain(':impactPreview="{ preflightStatus: \'unavailable\' }"');
+  });
+
+  it('transitions diagnostics from ready to error on refresh failure while preserving last known valid data', () => {
+    const previousEntropy = normalizeEntropyState({ entropy: 0.31, state: 'NOMINAL', autoApprove: true })!;
+    const afterFeedError = applyRefreshFeedResult('ready', previousEntropy, {
+      status: 'error',
+      error: 'RPC timeout',
+      data: createEmptyEntropyState()
+    });
+    expect(afterFeedError.status).toBe('error');
+    expect(afterFeedError.error).toBe('RPC timeout');
+    expect(afterFeedError.data).toEqual(previousEntropy);
+
+    const prevHistory = [{ id: 'c1', coherenceIndex: 0.82 }];
+    const afterHistError = applyRefreshFeedResult('ready', prevHistory, {
+      status: 'error',
+      error: 'History unavailable',
+      data: []
+    });
+    expect(afterHistError.status).toBe('error');
+    expect(afterHistError.error).toBe('History unavailable');
+    expect(afterHistError.data).toEqual(prevHistory);
+
+    const emptyFeedError = applyRefreshFeedResult('idle', [], {
+      status: 'error',
+      error: 'Initial load failed',
+      data: []
+    });
+    expect(emptyFeedError.status).toBe('error');
+    expect(emptyFeedError.data).toEqual([]);
+
+    expect(markRefreshFailure(new Error('DB locked'))).toEqual({
+      status: 'error',
+      error: 'DB locked'
+    });
+    expect(markRefreshFailure(null)).toEqual({
+      status: 'error',
+      error: 'Ошибка загрузки данных целей.'
+    });
+
+    const composableSource = fs.readFileSync(
+      path.resolve(__dirname, '../composables/useObjectives.ts'),
+      'utf-8'
+    );
+    expect(composableSource).toContain('applyRefreshFeedResult(');
+    expect(composableSource).toContain('markRefreshFailure(e)');
+    expect(composableSource).not.toContain("if (entropyStatus.value === 'loading')");
   });
 });

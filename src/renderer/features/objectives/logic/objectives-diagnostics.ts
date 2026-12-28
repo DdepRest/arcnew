@@ -173,3 +173,28 @@ export async function fetchEntropyFeed(
     };
   }
 }
+
+export function applyRefreshFeedResult<T>(
+  prevStatus: DiagnosticsFeedStatus,
+  prevData: T,
+  result: DiagnosticsFeedResult<T>
+): DiagnosticsFeedResult<T> {
+  if (result.status === 'error') {
+    return {
+      status: 'error',
+      error: result.error,
+      data: prevStatus === 'ready' ? prevData : result.data
+    };
+  }
+  return result;
+}
+
+export interface DiagnosticsStatusState {
+  status: DiagnosticsFeedStatus;
+  error: string | null;
+}
+
+export function markRefreshFailure(err: unknown, fallback = 'Ошибка загрузки данных целей.'): DiagnosticsStatusState {
+  const message = (err as any)?.message || fallback;
+  return { status: 'error', error: String(message) };
+}

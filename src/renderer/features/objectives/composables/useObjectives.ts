@@ -3,10 +3,12 @@ import { useUIStore } from '../../../stores/ui.store';
 import { useSettingsStore } from '../../settings/stores/settings.store';
 import { useObjectiveRouteGraph } from './useObjectiveRouteGraph';
 import {
+  applyRefreshFeedResult,
   createEmptyEntropyState,
   createInFlightGuard,
   fetchArrayFeed,
   fetchEntropyFeed,
+  markRefreshFailure,
   type DiagnosticsFeedStatus,
   type ObjectiveEntropyState
 } from '../logic/objectives-diagnostics';
@@ -199,15 +201,18 @@ export function useObjectives() {
         ),
         fetchEntropyFeed(window.api.objectiveGetEntropyState)
       ]);
-      predictionsStatus.value = predsRes.status;
-      predictionsError.value = predsRes.error;
-      predictionNodes.value = predsRes.data;
-      coherenceStatus.value = histRes.status;
-      coherenceError.value = histRes.error;
-      coherenceHistory.value = histRes.data;
-      entropyState.value = entRes.data;
-      entropyStatus.value = entRes.status;
-      entropyError.value = entRes.error;
+      const nextPreds = applyRefreshFeedResult(predictionsStatus.value, predictionNodes.value, predsRes);
+      predictionsStatus.value = nextPreds.status;
+      predictionsError.value = nextPreds.error;
+      predictionNodes.value = nextPreds.data;
+      const nextHist = applyRefreshFeedResult(coherenceStatus.value, coherenceHistory.value, histRes);
+      coherenceStatus.value = nextHist.status;
+      coherenceError.value = nextHist.error;
+      coherenceHistory.value = nextHist.data;
+      const nextEnt = applyRefreshFeedResult(entropyStatus.value, entropyState.value, entRes);
+      entropyState.value = nextEnt.data;
+      entropyStatus.value = nextEnt.status;
+      entropyError.value = nextEnt.error;
 
       if (list && list.length > 0 && !selectedObjId.value) {
         selectedObjId.value = list[0].id;
@@ -220,18 +225,13 @@ export function useObjectives() {
       }
     } catch (e: any) {
       console.error("Failed to load Objective OS data:", e);
-      if (entropyStatus.value === 'loading') {
-        entropyStatus.value = 'error';
-        entropyError.value = e?.message || 'Ошибка загрузки данных целей.';
-      }
-      if (coherenceStatus.value === 'loading') {
-        coherenceStatus.value = 'error';
-        coherenceError.value = e?.message || 'Ошибка загрузки данных целей.';
-      }
-      if (predictionsStatus.value === 'loading') {
-        predictionsStatus.value = 'error';
-        predictionsError.value = e?.message || 'Ошибка загрузки данных целей.';
-      }
+      const failure = markRefreshFailure(e);
+      entropyStatus.value = failure.status;
+      entropyError.value = failure.error;
+      coherenceStatus.value = failure.status;
+      coherenceError.value = failure.error;
+      predictionsStatus.value = failure.status;
+      predictionsError.value = failure.error;
     }
   });
 

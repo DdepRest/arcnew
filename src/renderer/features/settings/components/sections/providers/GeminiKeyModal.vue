@@ -7,7 +7,7 @@ import {
 import ArcModal from '../../../../../components/ui/ArcModal.vue';
 import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { useAiConfigStore } from '../../../../../stores/aiConfig';
-import { buildGeminiSavePlan, findAnyGeminiProvider, GEMINI_OPENAI_ENDPOINT } from '../../../logic/provider-identity';
+import { buildGeminiSavePlan, findAnyGeminiProvider, GEMINI_OPENAI_ENDPOINT, isMaskedSecretPlaceholder } from '../../../logic/provider-identity';
 
 const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void; (e: 'saved', key: string): void }>();
@@ -19,7 +19,7 @@ const selectedModel = ref('gemini-2.5-flash');
 const makePrimaryInRouter = ref(true);
 const isTesting = ref(false);
 const isSaving = ref(false);
-const testStatus = ref<{ status: 'idle' | 'loading' | 'success' | 'error'; message?: string }>({ status: 'idle' });
+const testStatus = ref<{ status: 'idle' | 'loading' | 'success' | 'warning' | 'error'; message?: string }>({ status: 'idle' });
 const existingKeyMasked = ref('');
 const isEncryptedVault = ref(false);
 const pendingReplace = ref<{ id: string; name: string; model: string } | null>(null);
@@ -32,7 +32,10 @@ const GEMINI_MODELS = [
 const verifiedSignature = ref<string | null>(null);
 const currentSignature = computed(() => `${apiKey.value.trim()}|${selectedModel.value}`);
 const isVerifiedForCurrentInput = computed(() => Boolean(verifiedSignature.value && verifiedSignature.value === currentSignature.value));
-const hasValidInput = computed(() => apiKey.value.trim().length >= 10);
+const hasValidInput = computed(() => {
+  const trimmed = apiKey.value.trim();
+  return trimmed.length >= 10 && !isMaskedSecretPlaceholder(trimmed);
+});
 
 const loadInitialState = async () => {
   testStatus.value = { status: 'idle' };
@@ -49,19 +52,28 @@ const loadInitialState = async () => {
   }
 
   let currentKey = '';
+  let hasStoredKey = false;
   const geminiProvider = findAnyGeminiProvider(aiStore.providers);
 
-  if (geminiProvider && geminiProvider.apiKey) {
-    currentKey = geminiProvider.apiKey;
+  if (geminiProvider) {
     if (geminiProvider.model && GEMINI_MODELS.some(m => m.id === geminiProvider.model)) {
       selectedModel.value = geminiProvider.model;
+    }
+    if (geminiProvider.apiKey) {
+      if (isMaskedSecretPlaceholder(geminiProvider.apiKey)) {
+        hasStoredKey = true;
+      } else {
+        currentKey = geminiProvider.apiKey;
+      }
+    } else if ((geminiProvider as any).hasApiKey) {
+      hasStoredKey = true;
     }
   }
 
   if (!currentKey && window.api && (window.api as any).settingsGetKey) {
     try {
       const res = await (window.api as any).settingsGetKey('gemini_api_key');
-      if (res && res.success && res.value) {
+      if (res && res.success && res.value && !isMaskedSecretPlaceholder(res.value)) {
         currentKey = res.value;
       }
     } catch {
@@ -72,14 +84,10 @@ const loadInitialState = async () => {
   if (currentKey) {
     apiKey.value = currentKey;
     const trimmed = currentKey.trim();
-    if (trimmed.length > 8) {
-      existingKeyMasked.value = `${trimmed.slice(0, 6)}••••••••${trimmed.slice(-4)}`;
-    } else {
-      existingKeyMasked.value = '••••••••';
-    }
+    existingKeyMasked.value = trimmed.length > 8 ? `${trimmed.slice(0, 6)}••••••••${trimmed.slice(-4)}` : '••••••••';
   } else {
     apiKey.value = '';
-    existingKeyMasked.value = '';
+    existingKeyMasked.value = hasStoredKey ? '••••••••' : '';
   }
 };
 
@@ -99,8 +107,8 @@ const openAiStudio = () => {
 
 const testCurrentKey = async () => {
   const key = apiKey.value.trim();
-  if (!key) {
-    testStatus.value = { status: 'error', message: 'Введите ключ API перед проверкой.' };
+  if (!key || isMaskedSecretPlaceholder(key)) {
+    testStatus.value = { status: 'error', message: 'Введите реальный ключ API перед проверкой.' };
     return;
   }
 
@@ -137,7 +145,10 @@ const testCurrentKey = async () => {
 
 const handleSave = async (activate: boolean = true, confirmedReplaceId?: string | null) => {
   const key = apiKey.value.trim();
-  if (!key) return;
+  if (!key || isMaskedSecretPlaceholder(key)) {
+    testStatus.value = { status: 'error', message: 'Введите реальный ключ API (маскированное значение нельзя сохранить).' };
+    return;
+  }
   if (activate && !isVerifiedForCurrentInput.value) {
     testStatus.value = { status: 'error', message: 'Сначала успешно проверьте ключ, либо сохраните профиль без активации.' };
     return;
@@ -167,11 +178,15 @@ const handleSave = async (activate: boolean = true, confirmedReplaceId?: string 
         aiStore.providers.forEach(p => { if (p.id !== plan.provider.id) { p.isExclusive = false; if (p.priority === 1) p.priority = 2; } });
       }
       await aiStore.resetQuarantine(plan.provider.id);
-    } else {
-      aiStore.clearProviderTestState(plan.provider.id);
+      emit('saved', key);
+      handleClose();
+      return;
     }
-    emit('saved', key);
-    handleClose();
+    aiStore.clearProviderTestState(plan.provider.id);
+    testStatus.value = {
+      status: 'warning',
+      message: 'Сохранены только метаданные отключённого черновика. Непроверенный ключ НЕ записан в Secret Vault и не заменил существующие профили — введите и проверьте ключ перед активацией.'
+    };
   } catch (err: any) {
     testStatus.value = { status: 'error', message: 'Не удалось сохранить ключ: ' + (err.message || String(err)) };
   } finally {
@@ -309,11 +324,13 @@ const handleSave = async (activate: boolean = true, confirmedReplaceId?: string 
         :class="{
           'border-[var(--arc-hairline)] text-[var(--arc-text-secondary)]': testStatus.status === 'loading',
           'border-[var(--status-ok)]/30 text-[var(--status-ok)]': testStatus.status === 'success',
+          'border-[var(--status-warn)]/40 text-[var(--status-warn)]': testStatus.status === 'warning',
           'border-[var(--status-err)]/30 text-[var(--status-err)]': testStatus.status === 'error'
         }"
       >
         <RefreshCw v-if="testStatus.status === 'loading'" class="w-4 h-4 animate-spin shrink-0 text-[var(--arc-text-muted)]" />
         <CheckCircle2 v-else-if="testStatus.status === 'success'" class="w-4 h-4 shrink-0 text-[var(--status-ok)]" />
+        <AlertTriangle v-else-if="testStatus.status === 'warning'" class="w-4 h-4 shrink-0 text-[var(--status-warn)]" />
         <AlertTriangle v-else-if="testStatus.status === 'error'" class="w-4 h-4 shrink-0 text-[var(--status-err)]" />
         <span class="font-sans leading-relaxed">{{ testStatus.message }}</span>
       </div>
