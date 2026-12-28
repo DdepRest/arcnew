@@ -128,6 +128,10 @@ export function formatReadableModelName(rawModel: string, providerName?: string)
   return seg.length <= 24 ? seg : `${seg.slice(0, 22)}…`;
 }
 
+export function isOllamaProvider(p: AIProvider): boolean {
+  return p.type === 'local' && (p.endpoint.includes('11434') || Boolean(p.name?.toLowerCase().includes('ollama')) || p.id.toLowerCase().includes('ollama'));
+}
+
 export function isProviderConnectedAndConfigured(
   p: AIProvider,
   quarantinedIds: Set<string>,
@@ -135,10 +139,7 @@ export function isProviderConnectedAndConfigured(
   probe?: ProviderProbeRecord
 ): boolean {
   if (!p || !p.endpoint || quarantinedIds.has(p.id)) return false;
-  const isOllama =
-    p.type === 'local' &&
-    (p.endpoint.includes('11434') || p.name?.toLowerCase().includes('ollama') || p.id.toLowerCase().includes('ollama'));
-  if (isOllama) return ollamaOnline || Boolean(probe?.online);
+  if (isOllamaProvider(p)) return ollamaOnline || Boolean(probe?.online);
 
   if (p.type === 'cloud') {
     const hasKey = Boolean(p.apiKey && p.apiKey.trim().length > 0);
@@ -220,61 +221,50 @@ export function assembleConnectedModels(params: {
   const ggufEntries = collectGgufCandidateFiles(params.builtinLLMModel);
   const forcedOffline = Boolean(params.forcedOfflineMode);
 
-  for (const [file, label] of ggufEntries.entries()) {
-    const isDownloaded = params.downloadedGgufSet.has(file);
-    const isActive = params.useLocalLLM && params.localLLMModel === 'builtin' && params.builtinLLMModel === file;
-    if (!isDownloaded && !isActive) continue;
-    const id = getCanonicalModelId(file, 'builtin');
-    if (list.some((m) => m.id === id)) continue;
-    const isVerified = Boolean(
-      isDownloaded &&
-      params.verifiedInference?.engine === 'builtin' &&
-      params.verifiedInference?.model === file
-    );
-    const pingStatus: ModelPingStatus = isVerified ? 'verified' : isDownloaded ? 'installed' : 'standby';
-    const sourceLabel = isVerified
-      ? 'GGUF · Инференс подтверждён'
-      : isDownloaded
-        ? 'GGUF · На диске (не проверялась)'
-        : 'GGUF · Встроенная';
-    list.push(
-      buildComposerModelOption(
-        { id, name: label, modelKey: file, provider: 'local', isLocal: true, localKind: 'builtin', pingStatus, sourceLabel },
-        params.customEfforts,
-        params.favIds
-      )
-    );
-  }
-
-  if (params.ollamaOnline) {
-    const ollamaKeys = new Set<string>(params.ollamaInstalledModels);
-    if (params.localLLMModel && params.localLLMModel !== 'builtin') ollamaKeys.add(params.localLLMModel);
-    if (ollamaKeys.size === 0) ollamaKeys.add('llama3.2');
-    for (const oKey of ollamaKeys) {
-      const id = getCanonicalModelId(oKey, 'ollama');
+  if (params.useLocalLLM) {
+    for (const [file, label] of ggufEntries.entries()) {
+      const isDownloaded = params.downloadedGgufSet.has(file);
+      const isActive = params.localLLMModel === 'builtin' && params.builtinLLMModel === file;
+      if (!isDownloaded && !isActive) continue;
+      const id = getCanonicalModelId(file, 'builtin');
       if (list.some((m) => m.id === id)) continue;
       const isVerified = Boolean(
-        params.verifiedInference?.engine === 'ollama' &&
-        params.verifiedInference?.model === oKey
+        isDownloaded && params.verifiedInference?.engine === 'builtin' && params.verifiedInference?.model === file
       );
-      const pingStatus: ModelPingStatus = isVerified ? 'verified' : 'online';
+      const pingStatus: ModelPingStatus = isVerified ? 'verified' : isDownloaded ? 'installed' : 'standby';
       const sourceLabel = isVerified
-        ? (params.ollamaLatencyMs ? `Ollama · Инференс OK (${params.ollamaLatencyMs} ms)` : 'Ollama · Инференс подтверждён')
-        : (params.ollamaLatencyMs ? `Ollama · Сервер ${params.ollamaLatencyMs} ms` : 'Ollama · Сервер онлайн');
-      list.push(
-        buildComposerModelOption(
+        ? 'GGUF · Инференс подтверждён'
+        : isDownloaded ? 'GGUF · На диске (не проверялась)' : 'GGUF · Встроенная';
+      list.push(buildComposerModelOption(
+        { id, name: label, modelKey: file, provider: 'local', isLocal: true, localKind: 'builtin', pingStatus, sourceLabel },
+        params.customEfforts, params.favIds
+      ));
+    }
+    if (params.ollamaOnline) {
+      const ollamaKeys = new Set<string>(params.ollamaInstalledModels);
+      if (params.localLLMModel && params.localLLMModel !== 'builtin') ollamaKeys.add(params.localLLMModel);
+      if (ollamaKeys.size === 0) ollamaKeys.add('llama3.2');
+      for (const oKey of ollamaKeys) {
+        const id = getCanonicalModelId(oKey, 'ollama');
+        if (list.some((m) => m.id === id)) continue;
+        const isVerified = Boolean(params.verifiedInference?.engine === 'ollama' && params.verifiedInference?.model === oKey);
+        const pingStatus: ModelPingStatus = isVerified ? 'verified' : 'online';
+        const sourceLabel = isVerified
+          ? (params.ollamaLatencyMs ? `Ollama · Инференс OK (${params.ollamaLatencyMs} ms)` : 'Ollama · Инференс подтверждён')
+          : (params.ollamaLatencyMs ? `Ollama · Сервер ${params.ollamaLatencyMs} ms` : 'Ollama · Сервер онлайн');
+        list.push(buildComposerModelOption(
           {
             id, name: `Ollama · ${formatReadableModelName(oKey)}`, modelKey: oKey, provider: 'ollama',
             isLocal: true, localKind: 'ollama', pingStatus, latencyMs: params.ollamaLatencyMs, sourceLabel,
           },
-          params.customEfforts,
-          params.favIds
-        )
-      );
+          params.customEfforts, params.favIds
+        ));
+      }
     }
   }
 
   for (const p of params.providers) {
+    if (!params.useLocalLLM && isOllamaProvider(p)) continue;
     const probe = params.providerProbes[p.id];
     if (!isProviderConnectedAndConfigured(p, params.quarantinedIds, params.ollamaOnline, probe)) continue;
     const configuredModels =

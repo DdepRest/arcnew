@@ -24,6 +24,7 @@ import {
   formatReadableModelName,
   collectGgufCandidateFiles,
   assembleConnectedModels,
+  isComposerModelEligible,
   resolveDisplayedComposerModel,
   type ProviderBadgeType,
   type ModelFilterTab,
@@ -293,7 +294,13 @@ export function useComposerModels() {
 
   async function selectModel(modelId: string) {
     const target = models.value.find((m) => m.id === modelId);
-    if (!target || target.offlineExcluded) return;
+    if (
+      !target ||
+      !isComposerModelEligible(target, {
+        forcedOfflineMode: Boolean(settingsStore.forcedOfflineMode),
+        useLocalLLM: Boolean(settingsStore.useLocalLLM),
+      })
+    ) return;
     activeModelId.value = target.id;
     autoMode.value = false;
     applyEffortToSettings(target.effort, target);
@@ -328,7 +335,14 @@ export function useComposerModels() {
 
   function setModelEffort(modelId: string, effort: EffortLevel) {
     const target = models.value.find((m) => m.id === modelId);
-    const validEffort = target && target.efforts.includes(effort) ? effort : 'Auto';
+    if (
+      !target ||
+      !isComposerModelEligible(target, {
+        forcedOfflineMode: Boolean(settingsStore.forcedOfflineMode),
+        useLocalLLM: Boolean(settingsStore.useLocalLLM),
+      })
+    ) return;
+    const validEffort = target.efforts.includes(effort) ? effort : 'Auto';
     customEfforts.value = { ...customEfforts.value, [modelId]: validEffort };
     try { localStorage.setItem(EFFORT_STORAGE_KEY, JSON.stringify(customEfforts.value)); } catch {}
     applyEffortToSettings(validEffort, target);

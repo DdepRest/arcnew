@@ -99,7 +99,7 @@ describe('SettingsSummaryStrip (real SFC SSR)', () => {
                 wrap: false
               },
               {
-                label: 'Диагностика',
+                label: 'Готовность рантайма',
                 value: 'Активна: gigaam-ctc · Выбрана: zipformer-ru',
                 valueKind: 'prose',
                 detail: 'Очень длинная строка диагностики для узкого экрана',
@@ -115,10 +115,14 @@ describe('SettingsSummaryStrip (real SFC SSR)', () => {
     const html = await renderToString(app);
 
     expect(html).toContain('grid-cols-2 lg:grid-cols-4');
-    // wrap: false keeps default truncate and line-clamp-2
+    // wrap: false keeps default truncate on label, value, and line-clamp-2 on detail
+    expect(html).toMatch(/text-\[var\(--arc-text-hint\)\] truncate"[^>]*title="Короткое"/);
     expect(html).toMatch(/font-semibold truncate font-mono[^"]*"[^>]*title="АКТИВЕН"/);
     expect(html).toMatch(/line-clamp-2 sm:truncate"[^>]*title="Обычная строка"/);
-    // wrap: true aligns dot to top line and wraps on mobile with sm:truncate
+    // wrap: true allows label, value, and detail to wrap on mobile with sm:truncate
+    expect(html).toMatch(
+      /text-\[var\(--arc-text-hint\)\] whitespace-normal break-words \[overflow-wrap:anywhere\] leading-snug sm:truncate"[^>]*title="Готовность рантайма"/
+    );
     expect(html).toContain('items-start');
     expect(html).toContain('mt-[6px]');
     expect(html).toMatch(

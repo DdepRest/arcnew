@@ -160,7 +160,7 @@ describe('Composer eligibility matrix resolveDisplayedComposerModel (ARC-147)', 
     ).toBe(builtinId);
   });
 
-  it('Row 2: forcedOffline=false, useLocalLLM=false excludes saved builtin and Ollama', () => {
+  it('Row 2: forcedOffline=false, useLocalLLM=false excludes builtin, Ollama, and Ollama provider entries', () => {
     const models = assembleConnectedModels({
       downloadedGgufSet: new Set([DEFAULT_BUILTIN_GGUF]),
       useLocalLLM: false,
@@ -169,12 +169,25 @@ describe('Composer eligibility matrix resolveDisplayedComposerModel (ARC-147)', 
       builtinLLMModel: DEFAULT_BUILTIN_GGUF,
       ollamaOnline: true,
       ollamaInstalledModels: ['llama3.2'],
-      providers: [makeCloudProvider()],
+      providers: [
+        makeCloudProvider(),
+        makeCustomLocalProvider({
+          id: 'ollama',
+          name: 'Ollama',
+          endpoint: 'http://127.0.0.1:11434',
+          model: 'llama3.2',
+        }),
+      ],
       quarantinedIds: new Set(),
       providerProbes: {},
       customEfforts: {},
       favIds: [],
     });
+
+    expect(models.some((m) => m.localKind === 'builtin')).toBe(false);
+    expect(models.some((m) => m.localKind === 'ollama')).toBe(false);
+    expect(models.some((m) => m.providerId === 'ollama')).toBe(false);
+    expect(models.map((m) => m.id)).toEqual([cloudId]);
 
     expect(
       resolveDisplayedComposerModel({
@@ -275,6 +288,9 @@ describe('Composer eligibility matrix resolveDisplayedComposerModel (ARC-147)', 
       favIds: [],
     });
 
+    expect(models.some((m) => m.localKind === 'builtin' || m.localKind === 'ollama')).toBe(false);
+    expect(models.some((m) => m.id === customLocalId)).toBe(true);
+
     const pickedFromBuiltin = resolveDisplayedComposerModel({
       models,
       savedActiveModelId: builtinId,
@@ -311,6 +327,8 @@ describe('Composer eligibility matrix resolveDisplayedComposerModel (ARC-147)', 
       customEfforts: {},
       favIds: [],
     });
+
+    expect(models.some((m) => m.localKind === 'builtin' || m.localKind === 'ollama')).toBe(false);
 
     for (const savedId of [builtinId, ollamaId, cloudId]) {
       const picked = resolveDisplayedComposerModel({

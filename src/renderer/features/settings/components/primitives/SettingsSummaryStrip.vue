@@ -18,7 +18,11 @@
             ]
       "
     >
-      <span class="text-xs font-sans font-medium text-[var(--arc-text-hint)] truncate">
+      <span
+        class="text-xs font-sans font-medium text-[var(--arc-text-hint)]"
+        :class="item.wrap ? 'whitespace-normal break-words [overflow-wrap:anywhere] leading-snug sm:truncate' : 'truncate'"
+        :title="item.label"
+      >
         {{ item.label }}
       </span>
       <div

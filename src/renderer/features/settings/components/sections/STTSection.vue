@@ -83,7 +83,8 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
     value: sttStatus.value.providerDisplay,
     valueKind: 'prose',
     detail: sttStatus.value.providerDetail,
-    tone: settingsStore.sttProvider ? 'accent' : 'off'
+    tone: settingsStore.sttProvider ? 'accent' : 'off',
+    wrap: true
   },
   {
     label: 'Готовность',

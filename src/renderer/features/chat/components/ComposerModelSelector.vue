@@ -141,8 +141,8 @@
         <div v-for="m in visibleModels" :key="m.id" class="flex flex-col">
           <div
             role="menuitem"
-            :tabindex="m.offlineExcluded ? -1 : 0"
-            :aria-disabled="m.offlineExcluded ? 'true' : undefined"
+            :tabindex="isRowBlocked(m) ? -1 : 0"
+            :aria-disabled="isRowBlocked(m) ? 'true' : undefined"
             @click.stop="handleSelectModel(m.id)"
             @keydown.enter.prevent="handleSelectModel(m.id)"
             @mouseenter="onRowMouseEnter(m.id)"
@@ -151,7 +151,7 @@
             :aria-label="formatRowTitle(m)"
             :class="[
               'aic-model-row min-h-[44px] lg:min-h-0',
-              m.offlineExcluded ? 'opacity-50 cursor-not-allowed' : '',
+              isRowBlocked(m) ? 'opacity-50 cursor-not-allowed' : '',
               m.id === hoveredModelId && searchQuery.trim().length === 0 ? 'active-hover' : '',
               !autoMode && m.id === activeModel.id ? 'selected-row' : ''
             ]"
@@ -253,6 +253,7 @@ const props = defineProps<{
   autoMode: boolean;
   modelMenuOpen: boolean;
   isPinging?: boolean;
+  useLocalLLM?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -280,8 +281,10 @@ function getPingDotColor(status?: ModelPingStatus): string {
   return 'var(--arc-text-muted)';
 }
 
+const isRowBlocked = (m: ComposerModelOption) => Boolean(m.offlineExcluded || (props.useLocalLLM === false && (m.localKind === 'builtin' || m.localKind === 'ollama')));
 function formatPingDotTitle(m: ComposerModelOption): string {
   if (m.offlineExcluded) return 'Недоступна при принудительном офлайн-режиме';
+  if (props.useLocalLLM === false && (m.localKind === 'builtin' || m.localKind === 'ollama')) return 'Локальный ИИ отключён в настройках';
   if (m.pingStatus === 'verified') return 'Подтверждённый локальный инференс в текущей сессии (не гарантирует маршрут следующего запроса)';
   if (m.pingStatus === 'online') return 'Соединение подтверждено; инференс модели не проверялся';
   if (m.pingStatus === 'checking') return 'Идёт проверка соединения';
@@ -290,14 +293,12 @@ function formatPingDotTitle(m: ComposerModelOption): string {
   return m.sourceLabel;
 }
 function formatTriggerTitle(m: ComposerModelOption): string {
-  return m.id === 'route:none'
-    ? `Выбранная модель: отсутствует · ${m.sourceLabel}`
-    : `Выбранная модель: ${m.name} · Мышление: ${m.effort} (${m.sourceLabel}). ${formatPingDotTitle(m)}`;
+  return m.id === 'route:none' ? `Выбранная модель: отсутствует · ${m.sourceLabel}` : `Выбранная модель: ${m.name} · Мышление: ${m.effort} (${m.sourceLabel}). ${formatPingDotTitle(m)}`;
 }
 function formatRowTitle(m: ComposerModelOption): string {
-  return m.offlineExcluded
-    ? `${m.name} — недоступна в офлайн-режиме · ${m.sourceLabel}`
-    : `${m.name} · ${m.sourceLabel} · ${m.capabilityLabel}. ${formatPingDotTitle(m)}`;
+  if (m.offlineExcluded) return `${m.name} — недоступна в офлайн-режиме · ${m.sourceLabel}`;
+  if (isRowBlocked(m)) return `${m.name} — локальный ИИ отключён · ${m.sourceLabel}`;
+  return `${m.name} · ${m.sourceLabel} · ${m.capabilityLabel}. ${formatPingDotTitle(m)}`;
 }
 
 const favCount = computed(() => props.models.filter((m) => m.isFav).length);
@@ -371,24 +372,19 @@ function handleToggleAutoInMenu() {
 
 function handleSelectModel(id: string) {
   const target = props.models.find((m) => m.id === id);
-  if (target?.offlineExcluded) return;
+  if (!target || isRowBlocked(target)) return;
   emit('select-model', id);
   emit('update:modelMenuOpen', false);
   hoveredModelId.value = null;
 }
-
 function handleSelectEffort(effort: EffortLevel) {
-  if (!hoveredModelId.value) return;
-  emit('select-effort', { modelId: hoveredModelId.value, effort });
+  const target = hoveredModelId.value ? props.models.find((m) => m.id === hoveredModelId.value) : null;
+  if (!target || isRowBlocked(target)) return;
+  emit('select-effort', { modelId: target.id, effort });
   emit('update:modelMenuOpen', false);
   hoveredModelId.value = null;
 }
-
-function onRowMouseEnter(id: string) {
-  clearHideEffortTimeout();
-  isHoveringModelRow.value = true;
-  hoveredModelId.value = id;
-}
+function onRowMouseEnter(id: string) { clearHideEffortTimeout(); isHoveringModelRow.value = true; hoveredModelId.value = id; }
 function onRowMouseLeave() { isHoveringModelRow.value = false; scheduleHideEffortSubmenu(); }
 function onEffortMenuEnter() { clearHideEffortTimeout(); isHoveringEffortMenu.value = true; }
 function onEffortMenuLeave() { isHoveringEffortMenu.value = false; scheduleHideEffortSubmenu(); }
