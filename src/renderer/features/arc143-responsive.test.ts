@@ -131,7 +131,8 @@ describe('ARC-143 responsive layout & nested Escape contracts', () => {
       // ArcModal owns OVERLAY (80); SessionSidebar must NOT duplicate it for SessionBulkModals
       expect(sidebar).not.toContain('ESCAPE_PRIORITY.OVERLAY');
       expect(sidebar).not.toContain("label: 'SessionBulkModals'");
-      expect(arcModal).toContain('priority: ESCAPE_PRIORITY.OVERLAY');
+      expect(arcModal).toContain('escapePriority: ESCAPE_PRIORITY.OVERLAY');
+      expect(arcModal).toContain('priority: props.escapePriority');
       expect(arcModal).toContain("label: 'ArcModal'");
       expect(bulkModals).toContain('@close="!isOperating && $emit(\'closeTrash\')"');
       expect(bulkModals).toContain('@close="!isOperating && $emit(\'closePermanentDelete\')"');

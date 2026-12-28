@@ -158,4 +158,68 @@ describe('ArcModal backdrop, accessibility & behavioral guarantees (ARC-143)', (
     const ev3 = makeEscapeEvent();
     expect(dispatchEscape(ev3)).toBe(false);
   });
+
+  it('declares optional zIndexClass and escapePriority props with backward-compatible defaults and binds them cleanly (ARC-148-T1.1)', () => {
+    expect(source).toContain('zIndexClass?: string;');
+    expect(source).toContain('escapePriority?: number;');
+    expect(source).toContain("zIndexClass: 'z-[50000]'");
+    expect(source).toContain('escapePriority: ESCAPE_PRIORITY.OVERLAY');
+
+    const backdropMatch = source.match(/<div\s+v-if="show"[\s\S]*?role="dialog"/);
+    expect(backdropMatch).not.toBeNull();
+    const backdropTag = backdropMatch![0];
+    const staticClassMatch = backdropTag.match(/(?<!:)\bclass="([^"]*)"/);
+    expect(staticClassMatch).not.toBeNull();
+    expect(staticClassMatch![1]).not.toContain('z-[50000]');
+    expect(backdropTag).toContain(':class="zIndexClass"');
+    expect(backdropTag).not.toContain("|| 'z-[50000]'");
+
+    const escapeRegistrationMatch = source.match(/registerEscapeLayer\(\{[\s\S]*?\}\);/);
+    expect(escapeRegistrationMatch).not.toBeNull();
+    expect(escapeRegistrationMatch![0]).toContain('priority: props.escapePriority');
+    expect(escapeRegistrationMatch![0]).not.toContain('priority: ESCAPE_PRIORITY.OVERLAY');
+    expect(escapeRegistrationMatch![0]).toContain("label: 'ArcModal'");
+  });
+
+  it('dispatcher prioritizes MODAL_CRITICAL above OVERLAY regardless of registration order', () => {
+    const orderA: string[] = [];
+    const unregisterOverlayFirst = registerEscapeLayer({
+      priority: ESCAPE_PRIORITY.OVERLAY,
+      isActive: () => true,
+      onEscape: () => { orderA.push('overlay'); },
+      label: 'OverlayLayer'
+    });
+    const unregisterCriticalSecond = registerEscapeLayer({
+      priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
+      isActive: () => true,
+      onEscape: () => { orderA.push('critical'); },
+      label: 'CriticalLayer'
+    });
+
+    expect(dispatchEscape(makeEscapeEvent())).toBe(true);
+    expect(orderA).toEqual(['critical']);
+    unregisterCriticalSecond();
+    unregisterOverlayFirst();
+
+    resetEscapeLayersForTests();
+
+    const orderB: string[] = [];
+    const unregisterCriticalFirst = registerEscapeLayer({
+      priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
+      isActive: () => true,
+      onEscape: () => { orderB.push('critical'); },
+      label: 'CriticalLayer'
+    });
+    const unregisterOverlaySecond = registerEscapeLayer({
+      priority: ESCAPE_PRIORITY.OVERLAY,
+      isActive: () => true,
+      onEscape: () => { orderB.push('overlay'); },
+      label: 'OverlayLayer'
+    });
+
+    expect(dispatchEscape(makeEscapeEvent())).toBe(true);
+    expect(orderB).toEqual(['critical']);
+    unregisterOverlaySecond();
+    unregisterCriticalFirst();
+  });
 });

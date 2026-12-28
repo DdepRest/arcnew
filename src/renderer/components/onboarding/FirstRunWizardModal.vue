@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useSettingsStore } from '../../features/settings/stores/settings.store';
+import { useSecurityStore } from '../../stores/security.store';
 import { createWizardFlowController } from './composables/useFirstRunWizard';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
 import AiModeStep from './steps/AiModeStep.vue';
@@ -8,6 +9,7 @@ import VoiceMicStep from './steps/VoiceMicStep.vue';
 import GraphicsStep from './steps/GraphicsStep.vue';
 
 const settingsStore = useSettingsStore();
+const securityStore = useSecurityStore();
 const totalSteps = 3;
 
 const aiStepRef = ref<any>(null);
@@ -69,7 +71,7 @@ function onSkipAiStep() {
 
 useEscapeLayer({
   priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
-  isActive: () => true,
+  isActive: () => !securityStore.isDialogOpen,
   onEscape: () => {
     void skipWizard();
   },

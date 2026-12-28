@@ -3,7 +3,8 @@
     <Transition name="modal-fade">
       <div 
         v-if="show" 
-        class="fixed inset-0 z-[50000] flex items-center justify-center p-4 md:p-6 arc-modal-backdrop select-none transition duration-300"
+        class="fixed inset-0 flex items-center justify-center p-4 md:p-6 arc-modal-backdrop select-none transition duration-300"
+        :class="zIndexClass"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
@@ -92,9 +93,13 @@ const props = withDefaults(defineProps<{
   subtitle?: string;
   maxWidth?: string;
   closeOnBackdrop?: boolean;
+  zIndexClass?: string;
+  escapePriority?: number;
 }>(), {
   maxWidth: 'max-w-2xl',
-  closeOnBackdrop: true
+  closeOnBackdrop: true,
+  zIndexClass: 'z-[50000]',
+  escapePriority: ESCAPE_PRIORITY.OVERLAY
 });
 
 const emit = defineEmits<{
@@ -166,7 +171,7 @@ function onOpen() {
   }
   releaseEscapeLayer();
   unregisterEscape = registerEscapeLayer({
-    priority: ESCAPE_PRIORITY.OVERLAY,
+    priority: props.escapePriority,
     isActive: () => props.show,
     onEscape: () => {
       close();
