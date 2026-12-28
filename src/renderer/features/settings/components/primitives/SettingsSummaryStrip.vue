@@ -21,15 +21,24 @@
       <span class="text-xs font-sans font-medium text-[var(--arc-text-hint)] truncate">
         {{ item.label }}
       </span>
-      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <div
+        class="flex gap-1.5 sm:gap-2 min-w-0"
+        :class="item.wrap ? 'items-start' : 'items-center'"
+      >
         <span
           v-if="item.tone && item.tone !== 'default'"
           class="w-2 h-2 rounded-full shrink-0"
-          :class="dotClass(item.tone)"
+          :class="[dotClass(item.tone), item.wrap ? 'mt-[6px]' : '']"
         ></span>
         <span
-          class="text-[13px] sm:text-[14px] font-semibold truncate"
-          :class="[valueFontClass(item.valueKind), valueClass(item.tone)]"
+          class="text-[13px] sm:text-[14px] font-semibold"
+          :class="[
+            item.wrap
+              ? 'whitespace-normal break-words [overflow-wrap:anywhere] leading-snug sm:truncate'
+              : 'truncate',
+            valueFontClass(item.valueKind),
+            valueClass(item.tone)
+          ]"
           :title="item.value"
         >
           {{ item.value }}
@@ -37,7 +46,8 @@
       </div>
       <span
         v-if="item.detail"
-        class="text-xs font-sans text-[var(--arc-text-hint)] leading-snug line-clamp-2 sm:truncate"
+        class="text-xs font-sans text-[var(--arc-text-hint)] leading-snug"
+        :class="item.wrap ? 'whitespace-normal break-words [overflow-wrap:anywhere] sm:truncate' : 'line-clamp-2 sm:truncate'"
         :title="item.detail"
       >
         {{ item.detail }}
@@ -55,6 +65,7 @@ export interface SummaryStripItem {
   valueKind?: SummaryValueKind;
   detail?: string;
   tone?: 'default' | 'ok' | 'warn' | 'err' | 'accent' | 'off';
+  wrap?: boolean;
 }
 
 export type SummaryItem = SummaryStripItem;

@@ -10,7 +10,7 @@ import {
 export type { ComposerMode, EffortLevel, ConcreteEffortLevel };
 export type ProviderBadgeType = 'local' | 'ollama' | 'openai' | 'spark' | 'kimi';
 export type ModelFilterTab = 'fav' | 'all';
-export type ModelPingStatus = 'online' | 'verified' | 'checking' | 'standby';
+export type ModelPingStatus = 'verified' | 'online' | 'checking' | 'installed' | 'configured' | 'standby';
 
 export interface ComposerModelOption {
   id: string;
@@ -26,6 +26,7 @@ export interface ComposerModelOption {
   modelKey: string;
   isLocal?: boolean;
   localKind?: 'builtin' | 'ollama';
+  offlineExcluded?: boolean;
   isFav: boolean;
   pingStatus: ModelPingStatus;
   latencyMs?: number;
@@ -149,6 +150,9 @@ export function isProviderConnectedAndConfigured(
   return Boolean(p.enabled || probe?.online);
 }
 
+export const OFFLINE_NO_LOCAL_MODEL_MESSAGE =
+  'Локальная модель недоступна при принудительном офлайн-режиме';
+
 export function buildComposerModelOption(
   params: {
     id: string;
@@ -159,6 +163,7 @@ export function buildComposerModelOption(
     providerName?: string;
     isLocal?: boolean;
     localKind?: 'builtin' | 'ollama';
+    offlineExcluded?: boolean;
     pingStatus: ModelPingStatus;
     latencyMs?: number;
     sourceLabel: string;
@@ -197,19 +202,23 @@ export function collectGgufCandidateFiles(activeBuiltinModel?: string): Map<stri
 export function assembleConnectedModels(params: {
   downloadedGgufSet: Set<string>;
   useLocalLLM: boolean;
+  forcedOfflineMode?: boolean;
   localLLMModel: string;
   builtinLLMModel: string;
   ollamaOnline: boolean;
   ollamaInstalledModels: string[];
   ollamaLatencyMs?: number;
+  verifiedInference?: { engine: 'builtin' | 'ollama'; model: string } | null;
   providers: AIProvider[];
   quarantinedIds: Set<string>;
   providerProbes: Record<string, ProviderProbeRecord>;
+  getProviderTestState?: (p: AIProvider) => { status: string } | null;
   customEfforts: Record<string, EffortLevel>;
   favIds: string[];
 }): ComposerModelOption[] {
   const list: ComposerModelOption[] = [];
   const ggufEntries = collectGgufCandidateFiles(params.builtinLLMModel);
+  const forcedOffline = Boolean(params.forcedOfflineMode);
 
   for (const [file, label] of ggufEntries.entries()) {
     const isDownloaded = params.downloadedGgufSet.has(file);
@@ -217,18 +226,20 @@ export function assembleConnectedModels(params: {
     if (!isDownloaded && !isActive) continue;
     const id = getCanonicalModelId(file, 'builtin');
     if (list.some((m) => m.id === id)) continue;
+    const isVerified = Boolean(
+      isDownloaded &&
+      params.verifiedInference?.engine === 'builtin' &&
+      params.verifiedInference?.model === file
+    );
+    const pingStatus: ModelPingStatus = isVerified ? 'verified' : isDownloaded ? 'installed' : 'standby';
+    const sourceLabel = isVerified
+      ? 'GGUF · Инференс подтверждён'
+      : isDownloaded
+        ? 'GGUF · На диске (не проверялась)'
+        : 'GGUF · Встроенная';
     list.push(
       buildComposerModelOption(
-        {
-          id,
-          name: label,
-          modelKey: file,
-          provider: 'local',
-          isLocal: true,
-          localKind: 'builtin',
-          pingStatus: isDownloaded ? 'verified' : 'standby',
-          sourceLabel: isDownloaded ? 'GGUF · Установлена' : 'GGUF · Встроенная',
-        },
+        { id, name: label, modelKey: file, provider: 'local', isLocal: true, localKind: 'builtin', pingStatus, sourceLabel },
         params.customEfforts,
         params.favIds
       )
@@ -242,18 +253,19 @@ export function assembleConnectedModels(params: {
     for (const oKey of ollamaKeys) {
       const id = getCanonicalModelId(oKey, 'ollama');
       if (list.some((m) => m.id === id)) continue;
+      const isVerified = Boolean(
+        params.verifiedInference?.engine === 'ollama' &&
+        params.verifiedInference?.model === oKey
+      );
+      const pingStatus: ModelPingStatus = isVerified ? 'verified' : 'online';
+      const sourceLabel = isVerified
+        ? (params.ollamaLatencyMs ? `Ollama · Инференс OK (${params.ollamaLatencyMs} ms)` : 'Ollama · Инференс подтверждён')
+        : (params.ollamaLatencyMs ? `Ollama · Сервер ${params.ollamaLatencyMs} ms` : 'Ollama · Сервер онлайн');
       list.push(
         buildComposerModelOption(
           {
-            id,
-            name: `Ollama · ${formatReadableModelName(oKey)}`,
-            modelKey: oKey,
-            provider: 'ollama',
-            isLocal: true,
-            localKind: 'ollama',
-            pingStatus: 'online',
-            latencyMs: params.ollamaLatencyMs,
-            sourceLabel: params.ollamaLatencyMs ? `Ollama · ${params.ollamaLatencyMs} ms` : 'Ollama · Онлайн',
+            id, name: `Ollama · ${formatReadableModelName(oKey)}`, modelKey: oKey, provider: 'ollama',
+            isLocal: true, localKind: 'ollama', pingStatus, latencyMs: params.ollamaLatencyMs, sourceLabel,
           },
           params.customEfforts,
           params.favIds
@@ -272,30 +284,39 @@ export function assembleConnectedModels(params: {
           ? [p.model]
           : probe?.discoveredModels?.slice(0, 5) || [];
 
+    const testState = params.getProviderTestState?.(p) ?? null;
+    const hasConnectionEvidence = Boolean(probe?.online || testState?.status === 'success');
+    const isOfflineExcluded = forcedOffline && p.type !== 'local';
+
     for (const mKey of configuredModels) {
       if (!mKey) continue;
       const id = getCanonicalModelId(mKey, undefined, p.id);
       if (list.some((item) => item.id === id)) continue;
-      const pingStatus: ModelPingStatus = probe?.checking
-        ? 'checking'
-        : probe?.online
-          ? 'online'
-          : p.enabled
-            ? 'verified'
-            : 'standby';
+      const pingStatus: ModelPingStatus = isOfflineExcluded
+        ? 'standby'
+        : probe?.checking
+          ? 'checking'
+          : hasConnectionEvidence
+            ? 'online'
+            : p.enabled
+              ? 'configured'
+              : 'standby';
+      const sourceLabel = isOfflineExcluded
+        ? `${p.name} · Недоступна в офлайн-режиме`
+        : probe?.checking
+          ? `${p.name} · Проверка…`
+          : hasConnectionEvidence
+            ? (probe?.latencyMs ? `${p.name} · Соединение ${probe.latencyMs} ms` : `${p.name} · Соединение OK`)
+            : p.enabled
+              ? `${p.name} · Настроена (не проверялась)`
+              : `${p.name} · Отключена`;
       list.push(
         buildComposerModelOption(
           {
-            id,
-            name: formatReadableModelName(mKey, p.name),
-            modelKey: mKey,
+            id, name: formatReadableModelName(mKey, p.name), modelKey: mKey,
             provider: inferProviderBadge(`${p.name} ${mKey} ${p.endpoint}`, p.type === 'local'),
-            providerId: p.id,
-            providerName: p.name,
-            isLocal: p.type === 'local',
-            pingStatus,
-            latencyMs: probe?.latencyMs,
-            sourceLabel: probe?.latencyMs ? `${p.name} · ${probe.latencyMs} ms` : `${p.name} · Подключен`,
+            providerId: p.id, providerName: p.name, isLocal: p.type === 'local',
+            offlineExcluded: isOfflineExcluded || undefined, pingStatus, latencyMs: probe?.latencyMs, sourceLabel,
           },
           params.customEfforts,
           params.favIds
@@ -305,4 +326,68 @@ export function assembleConnectedModels(params: {
   }
 
   return list;
+}
+
+export function isComposerModelEligible(
+  model: ComposerModelOption,
+  settings: { forcedOfflineMode: boolean; useLocalLLM: boolean }
+): boolean {
+  if (model.id === 'route:none' || model.offlineExcluded) return false;
+  const isBuiltInOrOllama = model.localKind === 'builtin' || model.localKind === 'ollama';
+  if (!settings.useLocalLLM && isBuiltInOrOllama) return false;
+  if (settings.forcedOfflineMode && (!model.isLocal || (model.localKind === 'builtin' && model.pingStatus === 'standby'))) {
+    return false;
+  }
+  return true;
+}
+
+export function buildNoEligibleModelOption(
+  forcedOfflineMode: boolean,
+  customEfforts: Record<string, EffortLevel> = {},
+  favIds: string[] = []
+): ComposerModelOption {
+  return buildComposerModelOption(
+    {
+      id: 'route:none', name: forcedOfflineMode ? 'Нет локальной модели' : 'Модель не выбрана',
+      modelKey: 'none', provider: 'local', isLocal: false, pingStatus: 'standby',
+      sourceLabel: forcedOfflineMode ? OFFLINE_NO_LOCAL_MODEL_MESSAGE : 'Нет допустимой модели',
+    },
+    customEfforts, favIds
+  );
+}
+
+export function resolveDisplayedComposerModel(params: {
+  models: ComposerModelOption[];
+  savedActiveModelId: string;
+  forcedOfflineMode: boolean;
+  useLocalLLM: boolean;
+  localLLMModel: string;
+  builtinLLMModel: string;
+  enabledProvider?: Pick<AIProvider, 'id' | 'model' | 'type'> | null;
+  customEfforts?: Record<string, EffortLevel>;
+  favIds?: string[];
+}): ComposerModelOption {
+  const { forcedOfflineMode, useLocalLLM } = params;
+  const eligible = params.models.filter((m) => isComposerModelEligible(m, { forcedOfflineMode, useLocalLLM }));
+  if (eligible.length === 0) return buildNoEligibleModelOption(forcedOfflineMode, params.customEfforts, params.favIds);
+  if (params.savedActiveModelId) {
+    const explicit = eligible.find((m) => m.id === params.savedActiveModelId);
+    if (explicit) return explicit;
+  }
+  if (useLocalLLM) {
+    const targetId = params.localLLMModel === 'builtin'
+      ? getCanonicalModelId(params.builtinLLMModel || DEFAULT_BUILTIN_GGUF, 'builtin')
+      : getCanonicalModelId(params.localLLMModel || 'llama3.2', 'ollama');
+    const matchLocal = eligible.find((m) => m.id === targetId);
+    if (matchLocal) return matchLocal;
+  }
+  if (params.enabledProvider) {
+    const pId = params.enabledProvider.id;
+    const pModel = (params.enabledProvider.model || '').toLowerCase();
+    const matchProvider =
+      eligible.find((m) => m.providerId === pId && m.modelKey.toLowerCase() === pModel) ||
+      eligible.find((m) => m.providerId === pId);
+    if (matchProvider) return matchProvider;
+  }
+  return eligible[0];
 }

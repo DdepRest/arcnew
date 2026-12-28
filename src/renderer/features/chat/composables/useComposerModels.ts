@@ -2,6 +2,7 @@ import { ref, computed, watch } from 'vue';
 import { useAiConfigStore } from '../../../stores/aiConfig';
 import { useSettingsStore } from '../../settings/stores/settings.store';
 import { useUIStore } from '../../../stores/ui.store';
+import { getLocalEngineSessionState } from '../../settings/composables/useLocalAIEngine';
 import {
   resolveEffectiveEffort,
   EFFORT_TOKEN_BUDGET,
@@ -21,9 +22,9 @@ import {
   DEFAULT_BUILTIN_GGUF,
   getCanonicalModelId,
   formatReadableModelName,
-  buildComposerModelOption,
   collectGgufCandidateFiles,
   assembleConnectedModels,
+  resolveDisplayedComposerModel,
   type ProviderBadgeType,
   type ModelFilterTab,
   type ModelPingStatus,
@@ -90,6 +91,7 @@ export function useComposerModels() {
   const aiConfigStore = useAiConfigStore();
   const settingsStore = useSettingsStore();
   const uiStore = useUIStore();
+  const localSession = getLocalEngineSessionState();
 
   watch(mode, (val) => {
     try { localStorage.setItem(COMPOSER_MODE_STORAGE_KEY, val); } catch {}
@@ -205,11 +207,11 @@ export function useComposerModels() {
             providerProbes.value = {
               ...providerProbes.value,
               [p.id]: {
-                online: pingOk || (Boolean(p.enabled) && (hasKey || Boolean(p.modelsUpdatedAt))),
+                online: pingOk,
                 checking: false,
                 latencyMs: pingOk ? elapsed : prev?.latencyMs,
                 discoveredModels: discovered.length > 0 ? discovered : prev?.discoveredModels || [],
-                verifiedAt: Date.now(),
+                verifiedAt: pingOk ? Date.now() : prev?.verifiedAt,
               },
             };
           } catch {
@@ -239,58 +241,38 @@ export function useComposerModels() {
     return assembleConnectedModels({
       downloadedGgufSet: downloadedGgufSet.value,
       useLocalLLM: Boolean(settingsStore.useLocalLLM),
+      forcedOfflineMode: Boolean(settingsStore.forcedOfflineMode),
       localLLMModel: settingsStore.localLLMModel || 'builtin',
       builtinLLMModel: settingsStore.builtinLLMModel || DEFAULT_BUILTIN_GGUF,
       ollamaOnline: ollamaOnline.value,
       ollamaInstalledModels: ollamaInstalledModels.value,
       ollamaLatencyMs: ollamaLatencyMs.value,
+      verifiedInference: localSession.verifiedInference.value,
       providers: Array.isArray(aiConfigStore.providers) ? aiConfigStore.providers : [],
       quarantinedIds,
       providerProbes: providerProbes.value,
+      getProviderTestState: (p) =>
+        typeof aiConfigStore.getProviderTestState === 'function' ? aiConfigStore.getProviderTestState(p) : null,
       customEfforts: customEfforts.value,
       favIds: favIds.value,
     });
   });
 
-  const fallbackModel = computed<ComposerModelOption>(() => {
-    const file = settingsStore.builtinLLMModel || DEFAULT_BUILTIN_GGUF;
-    return buildComposerModelOption(
-      {
-        id: getCanonicalModelId(file, 'builtin'),
-        name: formatReadableModelName(file),
-        modelKey: file,
-        provider: 'local',
-        isLocal: true,
-        localKind: 'builtin',
-        pingStatus: 'standby',
-        sourceLabel: 'Локальное ядро A.R.C.',
-      },
-      customEfforts.value,
-      favIds.value
-    );
-  });
-
   const activeModel = computed<ComposerModelOption>(() => {
-    if (activeModelId.value) {
-      const explicit = models.value.find((m) => m.id === activeModelId.value);
-      if (explicit) return explicit;
-    }
-    if (settingsStore.useLocalLLM) {
-      const targetId =
-        settingsStore.localLLMModel === 'builtin'
-          ? getCanonicalModelId(settingsStore.builtinLLMModel || DEFAULT_BUILTIN_GGUF, 'builtin')
-          : getCanonicalModelId(settingsStore.localLLMModel || 'llama3.2', 'ollama');
-      return models.value.find((m) => m.id === targetId) || models.value[0] || fallbackModel.value;
-    }
-    const enabledProvider = Array.isArray(aiConfigStore.providers) ? aiConfigStore.providers.find((p) => p.enabled) : null;
-    if (enabledProvider) {
-      const match =
-        models.value.find(
-          (m) => m.providerId === enabledProvider.id && m.modelKey.toLowerCase() === (enabledProvider.model || '').toLowerCase()
-        ) || models.value.find((m) => m.providerId === enabledProvider.id);
-      if (match) return match;
-    }
-    return models.value[0] || fallbackModel.value;
+    const enabledProvider = Array.isArray(aiConfigStore.providers)
+      ? aiConfigStore.providers.find((p) => p.enabled) || null
+      : null;
+    return resolveDisplayedComposerModel({
+      models: models.value,
+      savedActiveModelId: activeModelId.value,
+      forcedOfflineMode: Boolean(settingsStore.forcedOfflineMode),
+      useLocalLLM: Boolean(settingsStore.useLocalLLM),
+      localLLMModel: settingsStore.localLLMModel || 'builtin',
+      builtinLLMModel: settingsStore.builtinLLMModel || DEFAULT_BUILTIN_GGUF,
+      enabledProvider,
+      customEfforts: customEfforts.value,
+      favIds: favIds.value,
+    });
   });
 
   function applyEffortToSettings(effort: EffortLevel, target?: ComposerModelOption) {
@@ -311,7 +293,7 @@ export function useComposerModels() {
 
   async function selectModel(modelId: string) {
     const target = models.value.find((m) => m.id === modelId);
-    if (!target) return;
+    if (!target || target.offlineExcluded) return;
     activeModelId.value = target.id;
     autoMode.value = false;
     applyEffortToSettings(target.effort, target);

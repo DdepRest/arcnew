@@ -25,6 +25,52 @@ export {
   type TtsDependenciesDiag
 };
 
+export interface SttLoadingStateInput {
+  isDownloading: boolean;
+  taskType: 'download' | 'loading' | 'stt-download' | null | string;
+  currentFilename?: string | null;
+  progressPercent?: number | string | null;
+  uiLoadingProgress?: number | null;
+  uiLoadingModel?: string | null;
+  selectedModelFallback?: string | null;
+}
+
+export interface SttLoadingStateResult {
+  isLoading: boolean;
+  progress: number | null;
+  modelLabel: string | null;
+  source: 'download' | 'worker' | 'none';
+}
+
+function parseProgressPercent(raw: number | string | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = typeof raw === 'number' ? raw : Number.parseFloat(raw);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.min(100, Math.max(0, Math.round(parsed)));
+}
+
+export function resolveSttLoadingState(input: SttLoadingStateInput): SttLoadingStateResult {
+  if (input.isDownloading && input.taskType === 'stt-download') {
+    const progress = parseProgressPercent(input.progressPercent) ?? 0;
+    const modelLabel =
+      (input.currentFilename && input.currentFilename.trim()) ||
+      (input.selectedModelFallback && input.selectedModelFallback.trim()) ||
+      null;
+    return { isLoading: true, progress, modelLabel, source: 'download' };
+  }
+  if (input.uiLoadingProgress !== null && input.uiLoadingProgress !== undefined) {
+    const progress = parseProgressPercent(input.uiLoadingProgress);
+    if (progress !== null) {
+      const modelLabel =
+        (input.uiLoadingModel && input.uiLoadingModel.trim()) ||
+        (input.selectedModelFallback && input.selectedModelFallback.trim()) ||
+        null;
+      return { isLoading: true, progress, modelLabel, source: 'worker' };
+    }
+  }
+  return { isLoading: false, progress: null, modelLabel: null, source: 'none' };
+}
+
 export interface SttStatusInput {
   sttProvider: 'sherpa' | 'whisper' | 'native' | string;
   sttEngine: 'gigaam' | 'legacy' | string;
@@ -34,7 +80,10 @@ export interface SttStatusInput {
   sttStatusChecking: boolean;
   sttEngineReady: boolean;
   activeEngineName: string;
+  activeModelId?: string | null;
+  loadedModelIds?: string[];
   loadingProgress: number | null;
+  loadingModelLabel?: string | null;
   lastError?: string | null;
   modelsInstalled?: boolean | null;
   missingReason?: string | null;
@@ -53,9 +102,13 @@ export interface SttStatusResult {
   readinessTone: SubsystemTone;
   providerDisplay: string;
   providerDetail: string;
+  activeModelDisplay: string | null;
 }
 
 export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResult {
+  const activeModelDisplay =
+    input.activeModelId && input.activeModelId.trim() ? input.activeModelId.trim() : null;
+
   const providerDisplay =
     input.sttProvider === 'sherpa' ? 'Sherpa ONNX (Локальный)'
       : input.sttProvider === 'whisper' ? 'OpenAI Whisper'
@@ -72,15 +125,20 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
     return {
       setupState: 'unknown', readinessLayer: 'none', headerLabel: 'НЕ ВЫБРАН', headerTone: 'off',
       badgeLabel: 'НЕ ВЫБРАН', badgeTone: 'off', readinessLabel: 'Не выбран',
-      readinessDetail: 'Провайдер STT не задан', readinessTone: 'off', providerDisplay, providerDetail
+      readinessDetail: 'Провайдер STT не задан', readinessTone: 'off', providerDisplay, providerDetail,
+      activeModelDisplay
     };
   }
 
   if (input.loadingProgress !== null && input.loadingProgress !== undefined) {
+    const loadingDetail = input.loadingModelLabel && input.loadingModelLabel.trim()
+      ? `Загрузка: ${input.loadingModelLabel.trim()}`
+      : 'Загрузка весов нейросети';
     return {
       setupState: 'checking', readinessLayer: 'none', headerLabel: `ПРОВЕРКА · ${input.loadingProgress}%`, headerTone: 'warn',
       badgeLabel: `Инициализация · ${input.loadingProgress}%`, badgeTone: 'warn', readinessLabel: `Проверка (${input.loadingProgress}%)`,
-      readinessDetail: 'Загрузка весов нейросети', readinessTone: 'warn', providerDisplay, providerDetail
+      readinessDetail: loadingDetail, readinessTone: 'warn', providerDisplay, providerDetail,
+      activeModelDisplay
     };
   }
 
@@ -96,7 +154,8 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
       badgeLabel: needsConsent ? 'Требуется установка' : 'Не скачано', badgeTone: 'warn',
       readinessLabel: 'Не скачано',
       readinessDetail: input.missingReason || 'Локальные веса STT не установлены — настройте контур в разделе «Модели»',
-      readinessTone: 'warn', providerDisplay, providerDetail
+      readinessTone: 'warn', providerDisplay, providerDetail,
+      activeModelDisplay
     };
   }
 
@@ -104,17 +163,26 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
     return {
       setupState: 'failed', readinessLayer: 'none', headerLabel: 'ОШИБКА STT', headerTone: 'err',
       badgeLabel: 'Ошибка контура', badgeTone: 'err', readinessLabel: 'Ошибка',
-      readinessDetail: input.lastError, readinessTone: 'err', providerDisplay, providerDetail
+      readinessDetail: input.lastError, readinessTone: 'err', providerDisplay, providerDetail,
+      activeModelDisplay
     };
   }
 
   if (input.sttProvider === 'sherpa') {
     if (input.sttEngineReady) {
-      const engineTag = (input.activeEngineName || input.sttEngine || 'gigaam').toUpperCase();
+      const engineTag = input.activeEngineName && input.activeEngineName.trim()
+        ? input.activeEngineName.trim().toUpperCase()
+        : null;
       return {
-        setupState: 'ready', readinessLayer: 'active', headerLabel: `ГОТОВ · ${engineTag}`, headerTone: 'ok',
-        badgeLabel: `Готов (${engineTag})`, badgeTone: 'ok', readinessLabel: `Готов (${engineTag})`,
-        readinessDetail: 'Подтверждено воркером IPC', readinessTone: 'ok', providerDisplay, providerDetail
+        setupState: 'ready', readinessLayer: 'active',
+        headerLabel: engineTag ? `ГОТОВ · ${engineTag}` : 'ГОТОВ',
+        headerTone: 'ok',
+        badgeLabel: engineTag ? `Готов (${engineTag})` : 'Готов',
+        badgeTone: 'ok',
+        readinessLabel: engineTag ? `Готов (${engineTag})` : 'Готов',
+        readinessDetail: 'Подтверждено воркером IPC',
+        readinessTone: 'ok', providerDisplay, providerDetail,
+        activeModelDisplay
       };
     }
 
@@ -122,7 +190,8 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
       return {
         setupState: 'unknown', readinessLayer: 'none', headerLabel: 'НЕИЗВЕСТНО · БЕЗ IPC', headerTone: 'off',
         badgeLabel: 'Нет IPC-канала', badgeTone: 'off', readinessLabel: 'Неизвестно',
-        readinessDetail: 'Локальный воркер недоступен в браузере', readinessTone: 'off', providerDisplay, providerDetail
+        readinessDetail: 'Локальный воркер недоступен в браузере', readinessTone: 'off', providerDisplay, providerDetail,
+        activeModelDisplay
       };
     }
 
@@ -130,7 +199,8 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
       return {
         setupState: 'checking', readinessLayer: 'none', headerLabel: 'ПРОВЕРКА STT...', headerTone: 'warn',
         badgeLabel: 'Проверка статуса...', badgeTone: 'warn', readinessLabel: 'Проверка...',
-        readinessDetail: 'Запрос состояния воркера', readinessTone: 'warn', providerDisplay, providerDetail
+        readinessDetail: 'Запрос состояния воркера', readinessTone: 'warn', providerDisplay, providerDetail,
+        activeModelDisplay
       };
     }
 
@@ -140,7 +210,8 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
       headerLabel: 'ВЫБРАН · НЕ ПРОВЕРЕН', headerTone: 'warn',
       badgeLabel: input.sttStatusChecked ? 'Ожидание запуска' : 'Выбран · не проверен', badgeTone: 'warn',
       readinessLabel: input.sttStatusChecked ? 'Не запущен' : 'Не проверен',
-      readinessDetail: 'Готовность не подтверждена воркером', readinessTone: 'warn', providerDisplay, providerDetail
+      readinessDetail: 'Готовность не подтверждена воркером', readinessTone: 'warn', providerDisplay, providerDetail,
+      activeModelDisplay
     };
   }
 
@@ -150,7 +221,8 @@ export function computeSttSubsystemStatus(input: SttStatusInput): SttStatusResul
     readinessDetail: input.isElectronAvailable && input.sttProvider === 'whisper'
       ? 'Desktop перенаправляет в Sherpa IPC'
       : 'Проверка при запуске распознавания',
-    readinessTone: 'warn', providerDisplay, providerDetail
+    readinessTone: 'warn', providerDisplay, providerDetail,
+    activeModelDisplay
   };
 }
 

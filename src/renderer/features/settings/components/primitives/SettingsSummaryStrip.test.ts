@@ -83,4 +83,50 @@ describe('SettingsSummaryStrip (real SFC SSR)', () => {
     expect(html).toMatch(/font-semibold truncate font-mono tabular-nums[^"]*"[^>]*title="65%"/);
     expect(html).toMatch(/font-semibold truncate font-mono (?!tabular-nums)[^"]*"[^>]*title="v1\.0\.12"/);
   });
+
+  it('removes mobile truncation when wrap=true while preserving grid layout and wrap=false defaults', async () => {
+    const app = createSSRApp(
+      defineComponent({
+        render() {
+          return h(SettingsSummaryStrip, {
+            items: [
+              {
+                label: 'Короткое',
+                value: 'АКТИВЕН',
+                valueKind: 'code',
+                detail: 'Обычная строка',
+                tone: 'ok',
+                wrap: false
+              },
+              {
+                label: 'Диагностика',
+                value: 'Активна: gigaam-ctc · Выбрана: zipformer-ru',
+                valueKind: 'prose',
+                detail: 'Очень длинная строка диагностики для узкого экрана',
+                tone: 'warn',
+                wrap: true
+              }
+            ]
+          });
+        }
+      })
+    );
+
+    const html = await renderToString(app);
+
+    expect(html).toContain('grid-cols-2 lg:grid-cols-4');
+    // wrap: false keeps default truncate and line-clamp-2
+    expect(html).toMatch(/font-semibold truncate font-mono[^"]*"[^>]*title="АКТИВЕН"/);
+    expect(html).toMatch(/line-clamp-2 sm:truncate"[^>]*title="Обычная строка"/);
+    // wrap: true aligns dot to top line and wraps on mobile with sm:truncate
+    expect(html).toContain('items-start');
+    expect(html).toContain('mt-[6px]');
+    expect(html).toMatch(
+      /whitespace-normal break-words \[overflow-wrap:anywhere\] leading-snug sm:truncate font-sans text-\[var\(--status-warn\)\]"[^>]*title="Активна: gigaam-ctc/
+    );
+    expect(html).toMatch(
+      /whitespace-normal break-words \[overflow-wrap:anywhere\] sm:truncate"[^>]*title="Очень длинная строка диагностики/
+    );
+    expect(html).not.toMatch(/line-clamp-2[^"]*"[^>]*title="Очень длинная строка диагностики/);
+  });
 });

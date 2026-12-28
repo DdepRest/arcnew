@@ -1,9 +1,14 @@
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useSettingsStore } from '../stores/settings.store';
+import { useUIStore } from '../../../stores/ui.store';
+import { useModelDownloadStore } from '../../modelDownload/stores/modelDownload.store';
+import { resolveSttLoadingState } from '../logic/voice-status';
 import type { VoiceModelSetupState } from '../../../../shared/utils/voice-model-state-machine';
 
 const sttEngineReady = ref(false);
 const activeEngineName = ref('');
+const activeModelId = ref<string | null>(null);
+const loadedModelIds = ref<string[]>([]);
 const sttStatusChecked = ref(false);
 const sttStatusChecking = ref(false);
 const sttLastError = ref<string | null>(null);
@@ -18,6 +23,8 @@ let initializedOnce = false;
 export function resetSttStatusStateForTests() {
   sttEngineReady.value = false;
   activeEngineName.value = '';
+  activeModelId.value = null;
+  loadedModelIds.value = [];
   sttStatusChecked.value = false;
   sttStatusChecking.value = false;
   sttLastError.value = null;
@@ -32,12 +39,28 @@ export function resetSttStatusStateForTests() {
 
 export function useSttStatus() {
   const settingsStore = useSettingsStore();
+  const uiStore = useUIStore();
+  const modelDownloadStore = useModelDownloadStore();
+
+  const sttLoadingState = computed(() =>
+    resolveSttLoadingState({
+      isDownloading: Boolean(modelDownloadStore.isDownloading),
+      taskType: modelDownloadStore.taskType,
+      currentFilename: modelDownloadStore.currentFilename,
+      progressPercent: modelDownloadStore.progressPercent,
+      uiLoadingProgress: uiStore.sttLoadingProgress,
+      uiLoadingModel: uiStore.sttLoadingModel,
+      selectedModelFallback: settingsStore.sttModel || null
+    })
+  );
 
   const applyEnginePayload = (
     payload: {
       ready?: boolean;
       activeEngine?: string;
       engine?: string;
+      activeModelId?: string | null;
+      loadedModelIds?: string[];
       error?: string | null;
       lastError?: string | null;
       modelsInstalled?: boolean;
@@ -58,13 +81,20 @@ export function useSttStatus() {
     if (payload.setupState) {
       sttSetupState.value = payload.setupState;
     }
+    if (payload.activeModelId !== undefined) {
+      activeModelId.value =
+        payload.activeModelId && String(payload.activeModelId).trim()
+          ? String(payload.activeModelId).trim()
+          : null;
+    }
+    if (Array.isArray(payload.loadedModelIds)) {
+      loadedModelIds.value = payload.loadedModelIds.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0
+      );
+    }
     const engine = payload.activeEngine || payload.engine;
     if (engine && engine !== 'none') {
       activeEngineName.value = engine;
-      if (engine === 'gigaam') {
-        settingsStore.sttEngine = 'gigaam';
-        settingsStore.sttModel = 'gigaam-ctc';
-      }
     } else if (engine === 'none') {
       activeEngineName.value = '';
     }
@@ -114,14 +144,8 @@ export function useSttStatus() {
     if (!initializedOnce && api) {
       initializedOnce = true;
       if (typeof api.onSttEngineReady === 'function') {
-        unsubscribeEngineReady = api.onSttEngineReady((data: any) => {
-          sttEngineReady.value = true;
-          sttStatusChecked.value = true;
-          sttLastError.value = null;
-          sttModelsInstalled.value = true;
-          sttMissingReason.value = null;
-          sttSetupState.value = 'ready';
-          applyEnginePayload(data);
+        unsubscribeEngineReady = api.onSttEngineReady(() => {
+          void refreshSttStatus();
         });
       }
     }
@@ -139,6 +163,9 @@ export function useSttStatus() {
   return {
     sttEngineReady,
     activeEngineName,
+    activeModelId,
+    loadedModelIds,
+    sttLoadingState,
     sttStatusChecked,
     sttStatusChecking,
     sttLastError,

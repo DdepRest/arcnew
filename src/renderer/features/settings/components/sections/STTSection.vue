@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useSettingsStore } from '../../stores/settings.store';
-import { useUIStore } from '../../../../stores/ui.store';
 import { useSttStatus } from '../../composables/useSttStatus';
 import { computeSttSubsystemStatus } from '../../logic/voice-status';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
@@ -16,12 +15,14 @@ import SttCorrectionsManager from './SttCorrectionsManager.vue';
 import { Mic } from 'lucide-vue-next';
 
 const settingsStore = useSettingsStore();
-const uiStore = useUIStore();
 const isElectronMode = typeof window !== 'undefined' && Boolean((window as any).api);
 
 const {
   sttEngineReady,
   activeEngineName,
+  activeModelId,
+  loadedModelIds,
+  sttLoadingState,
   sttStatusChecked,
   sttStatusChecking,
   sttLastError,
@@ -40,13 +41,41 @@ const sttStatus = computed(() =>
     sttStatusChecking: sttStatusChecking.value,
     sttEngineReady: sttEngineReady.value,
     activeEngineName: activeEngineName.value,
-    loadingProgress: uiStore.sttLoadingProgress,
+    activeModelId: activeModelId.value,
+    loadedModelIds: loadedModelIds.value,
+    loadingProgress: sttLoadingState.value.progress,
+    loadingModelLabel: sttLoadingState.value.modelLabel,
     lastError: sttLastError.value,
     modelsInstalled: sttModelsInstalled.value,
     missingReason: sttMissingReason.value,
     setupState: sttSetupState.value
   })
 );
+
+const readinessDetailText = computed(() => {
+  const active = sttStatus.value.activeModelDisplay;
+  const selected = settingsStore.sttModel?.trim() || null;
+  if (sttLoadingState.value.isLoading) {
+    return active && active !== sttLoadingState.value.modelLabel
+      ? `Активна: ${active} · ${sttStatus.value.readinessDetail}`
+      : sttStatus.value.readinessDetail;
+  }
+  if (active) {
+    return selected && selected !== active
+      ? `Активна: ${active} · Выбрана: ${selected}`
+      : `Активна: ${active} · ${sttStatus.value.readinessDetail}`;
+  }
+  return selected
+    ? `Выбрана: ${selected} · ${sttStatus.value.readinessDetail}`
+    : sttStatus.value.readinessDetail;
+});
+
+const engineGroupBadgeText = computed(() => {
+  const active = sttStatus.value.activeModelDisplay;
+  const selected = settingsStore.sttModel?.trim() || null;
+  if (active) return active;
+  return selected ? `Выбрана: ${selected}` : 'Не выбрана';
+});
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
   {
@@ -60,8 +89,9 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
     label: 'Готовность',
     value: sttStatus.value.readinessLabel,
     valueKind: 'prose',
-    detail: `${settingsStore.sttModel || 'gigaam-ctc'} · ${sttStatus.value.readinessDetail}`,
-    tone: sttStatus.value.readinessTone
+    detail: readinessDetailText.value,
+    tone: sttStatus.value.readinessTone,
+    wrap: true
   },
   {
     label: 'Постобработка ИИ',
@@ -103,7 +133,7 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
         indexLabel="01"
         title="Движок распознавания"
         description="Выбор сервиса и модели, которая переводит речь в текст."
-        :badgeText="settingsStore.sttModel || 'gigaam-ctc'"
+        :badgeText="engineGroupBadgeText"
       >
         <SettingsBlock>
           <SttEngineSelector />

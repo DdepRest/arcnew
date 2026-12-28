@@ -6,7 +6,8 @@
       type="button"
       @click.stop="handleOpenModelMenu"
       :class="['aic-model-trigger-btn w-full sm:w-auto max-w-full min-w-0 overflow-hidden', modelMenuOpen ? 'menu-open' : '']"
-      :title="`${activeModel.name} · Мышление: ${activeModel.effort} (${activeModel.sourceLabel})`"
+      :title="formatTriggerTitle(activeModel)"
+      :aria-label="formatTriggerTitle(activeModel)"
       aria-haspopup="true"
       :aria-expanded="modelMenuOpen"
     >
@@ -15,7 +16,7 @@
         <span class="font-medium text-[var(--arc-text-primary)] truncate min-w-0">{{ activeModel.name }}</span>
         <span class="font-normal text-[var(--arc-text-secondary)] shrink-0 whitespace-nowrap">{{ activeModel.effort }}</span>
       </span>
-      <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(activeModel.pingStatus) }" :title="activeModel.sourceLabel" />
+      <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(activeModel.pingStatus) }" :title="formatPingDotTitle(activeModel)" />
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" :class="['mt-0.5 shrink-0 text-[var(--arc-text-secondary)] transition-transform duration-200', modelMenuOpen ? 'rotate-180' : '']">
         <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
@@ -140,14 +141,17 @@
         <div v-for="m in visibleModels" :key="m.id" class="flex flex-col">
           <div
             role="menuitem"
-            tabindex="0"
+            :tabindex="m.offlineExcluded ? -1 : 0"
+            :aria-disabled="m.offlineExcluded ? 'true' : undefined"
             @click.stop="handleSelectModel(m.id)"
             @keydown.enter.prevent="handleSelectModel(m.id)"
             @mouseenter="onRowMouseEnter(m.id)"
             @mouseleave="onRowMouseLeave"
-            :title="`${m.sourceLabel} · ${m.capabilityLabel}`"
+            :title="formatRowTitle(m)"
+            :aria-label="formatRowTitle(m)"
             :class="[
               'aic-model-row min-h-[44px] lg:min-h-0',
+              m.offlineExcluded ? 'opacity-50 cursor-not-allowed' : '',
               m.id === hoveredModelId && searchQuery.trim().length === 0 ? 'active-hover' : '',
               !autoMode && m.id === activeModel.id ? 'selected-row' : ''
             ]"
@@ -164,15 +168,7 @@
                 :class="['aic-fav-star-btn', m.isFav ? 'starred' : '']"
                 :title="m.isFav ? 'Убрать из избранного' : 'В избранное'"
               >
-                <svg
-                  width="13.5"
-                  height="13.5"
-                  viewBox="0 0 16 16"
-                  :fill="m.isFav ? 'var(--accent)' : 'none'"
-                  :stroke="m.isFav ? 'var(--accent)' : 'currentColor'"
-                  stroke-width="1.3"
-                  stroke-linejoin="round"
-                >
+                <svg width="13.5" height="13.5" viewBox="0 0 16 16" :fill="m.isFav ? 'var(--accent)' : 'none'" :stroke="m.isFav ? 'var(--accent)' : 'currentColor'" stroke-width="1.3" stroke-linejoin="round">
                   <path d="M8 1.6L9.95 5.55L14.3 6.18L11.15 9.25L11.89 13.58L8 11.53L4.11 13.58L4.85 9.25L1.7 6.18L6.05 5.55L8 1.6Z" />
                 </svg>
               </button>
@@ -180,7 +176,7 @@
 
             <div class="flex items-center gap-1.5 shrink-0">
               <span v-if="m.latencyMs" class="text-xs font-mono tabular-nums text-[var(--arc-text-machine)]">{{ m.latencyMs }}ms</span>
-              <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(m.pingStatus) }" />
+              <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(m.pingStatus) }" :title="formatPingDotTitle(m)" />
               <svg v-if="!autoMode && m.id === activeModel.id" width="15" height="15" viewBox="0 0 16 16" fill="none" class="shrink-0 text-[var(--accent)]">
                 <path d="M3.2 8.5L6.5 11.8L13 4.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
@@ -279,9 +275,29 @@ const isHoveringEffortMenu = ref(false);
 let hideEffortTimer: ReturnType<typeof setTimeout> | null = null;
 
 function getPingDotColor(status?: ModelPingStatus): string {
-  if (status === 'online' || status === 'verified') return 'var(--status-ok)';
-  if (status === 'checking') return 'var(--status-warn)';
+  if (status === 'verified') return 'var(--status-ok)';
+  if (status === 'online' || status === 'checking') return 'var(--status-warn)';
   return 'var(--arc-text-muted)';
+}
+
+function formatPingDotTitle(m: ComposerModelOption): string {
+  if (m.offlineExcluded) return 'Недоступна при принудительном офлайн-режиме';
+  if (m.pingStatus === 'verified') return 'Подтверждённый локальный инференс в текущей сессии (не гарантирует маршрут следующего запроса)';
+  if (m.pingStatus === 'online') return 'Соединение подтверждено; инференс модели не проверялся';
+  if (m.pingStatus === 'checking') return 'Идёт проверка соединения';
+  if (m.pingStatus === 'installed') return 'Файл GGUF на диске; инференс не подтверждён';
+  if (m.pingStatus === 'configured') return 'Провайдер настроен; соединение не проверялось';
+  return m.sourceLabel;
+}
+function formatTriggerTitle(m: ComposerModelOption): string {
+  return m.id === 'route:none'
+    ? `Выбранная модель: отсутствует · ${m.sourceLabel}`
+    : `Выбранная модель: ${m.name} · Мышление: ${m.effort} (${m.sourceLabel}). ${formatPingDotTitle(m)}`;
+}
+function formatRowTitle(m: ComposerModelOption): string {
+  return m.offlineExcluded
+    ? `${m.name} — недоступна в офлайн-режиме · ${m.sourceLabel}`
+    : `${m.name} · ${m.sourceLabel} · ${m.capabilityLabel}. ${formatPingDotTitle(m)}`;
 }
 
 const favCount = computed(() => props.models.filter((m) => m.isFav).length);
@@ -354,6 +370,8 @@ function handleToggleAutoInMenu() {
 }
 
 function handleSelectModel(id: string) {
+  const target = props.models.find((m) => m.id === id);
+  if (target?.offlineExcluded) return;
   emit('select-model', id);
   emit('update:modelMenuOpen', false);
   hoveredModelId.value = null;

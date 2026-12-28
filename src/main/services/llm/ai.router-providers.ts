@@ -44,14 +44,35 @@ export function resolveActiveProvidersForRequest(params: {
   exclusiveProvider: AiProvider | undefined;
   activeProviders: AiProvider[];
   quarantinedExclusiveMessage?: string;
+  blockedOfflineMessage?: string;
 } {
   const { settings, reqStart, routeCallback } = params;
+  const isForcedOffline = Boolean(settings?.forcedOfflineMode);
+  const hasBuiltinRoute = Boolean(settings?.useLocalLLM && settings?.localLLMModel === 'builtin');
   const allProviders = providerManager.getProviders();
   const exclusiveProvider = allProviders.find(p => p.enabled && p.isExclusive);
   let activeProviders: AiProvider[] = [];
 
   if (exclusiveProvider) {
     console.info(`[Router] Exclusive mode ACTIVE. Targeting ONLY ${exclusiveProvider.name}`);
+    if (isForcedOffline && exclusiveProvider.type !== 'local') {
+      console.warn(`[Router] Blocking exclusive cloud provider ${exclusiveProvider.name} (reason: forcedOfflineMode)`);
+      if (routeCallback) {
+        routeCallback({
+          modelName: exclusiveProvider.name,
+          target: 'local',
+          cause: 'Принудительный офлайн-режим (облако заблокировано)',
+          step: 'ROUTER',
+          latency: Date.now() - reqStart
+        });
+      }
+      return {
+        allProviders,
+        exclusiveProvider,
+        activeProviders: [],
+        blockedOfflineMessage: `Облачный провайдер ${exclusiveProvider.name} заблокирован принудительным офлайн-режимом. Включён эксклюзивный режим — переключение на другие шлюзы заблокировано.`
+      };
+    }
     if (providerHealthManager.isQuarantined(exclusiveProvider.id)) {
       const health = providerHealthManager.getHealth(exclusiveProvider.id);
       const minsLeft = Math.max(1, Math.ceil((health.inQuarantineUntil - Date.now()) / 60000));
@@ -103,7 +124,7 @@ export function resolveActiveProvidersForRequest(params: {
     }
   }
 
-  if (!exclusiveProvider && settings?.useLocalLLM && settings?.forcedOfflineMode) {
+  if (isForcedOffline) {
     activeProviders = activeProviders.filter(p => p.type === 'local');
   }
 
@@ -111,7 +132,7 @@ export function resolveActiveProvidersForRequest(params: {
   const shouldForceCloud = settings?.cloudLlmInBackgroundEco ?? settings?.cloudLlmInGameMode ?? true;
   const isZeroGpuGateway = (p: AiProvider) => p.type === 'cloud' || isFreeLlmGateway(p);
 
-  if (!exclusiveProvider && isBackgroundEco && shouldForceCloud) {
+  if (!exclusiveProvider && !isForcedOffline && isBackgroundEco && shouldForceCloud) {
     const cloudProviders = activeProviders.filter(isZeroGpuGateway);
     if (cloudProviders.length > 0) {
       console.log('[AiRouter] Background Eco Mode is active & Cloud-only setting is ON: forcing Cloud/Gateway LLM to conserve GPU/CPU.');
@@ -119,6 +140,25 @@ export function resolveActiveProvidersForRequest(params: {
     } else {
       console.warn('[AiRouter] Background Eco Mode is active, but no Cloud LLM is available. Using local fallback.');
     }
+  }
+
+  if (isForcedOffline && !exclusiveProvider && activeProviders.length === 0 && !hasBuiltinRoute) {
+    if (routeCallback) {
+      routeCallback({
+        modelName: 'Офлайн-защита',
+        target: 'local',
+        cause: 'Принудительный офлайн-режим: нет локального маршрута',
+        step: 'ROUTER',
+        latency: Date.now() - reqStart
+      });
+    }
+    return {
+      allProviders,
+      exclusiveProvider,
+      activeProviders: [],
+      blockedOfflineMessage:
+        'Принудительный офлайн-режим активен: облачные LLM-провайдеры заблокированы, а доступные локальные модели или провайдеры не настроены.'
+    };
   }
 
   const requestedModelKey = String(settings?.activeModelKey || '').trim().toLowerCase();

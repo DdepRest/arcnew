@@ -129,10 +129,14 @@ export class AiRouter {
       text = text.replace(/^(\/nc|!nc)\s+/i, '');
     }
 
-    const { allProviders, exclusiveProvider, activeProviders, quarantinedExclusiveMessage } =
+    const { allProviders, exclusiveProvider, activeProviders, quarantinedExclusiveMessage, blockedOfflineMessage } =
       resolveActiveProvidersForRequest({ settings, reqStart, routeCallback });
     if (quarantinedExclusiveMessage) {
       callback(quarantinedExclusiveMessage, true);
+      return;
+    }
+    if (blockedOfflineMessage) {
+      callback(blockedOfflineMessage, true);
       return;
     }
 

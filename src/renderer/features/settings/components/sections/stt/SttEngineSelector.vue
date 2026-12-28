@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
-import { useUIStore } from '../../../../../stores/ui.store';
 import { useSttStatus } from '../../../composables/useSttStatus';
 import { computeSttSubsystemStatus } from '../../../logic/voice-status';
 import ArcSelect from '../../../../../components/ui/ArcSelect.vue';
 import { RefreshCw } from 'lucide-vue-next';
 
 const settingsStore = useSettingsStore();
-const uiStore = useUIStore();
 const isElectronMode = typeof window !== 'undefined' && Boolean((window as any).api);
 
 const {
   sttEngineReady,
   activeEngineName,
+  activeModelId,
+  loadedModelIds,
+  sttLoadingState,
   sttStatusChecked,
   sttStatusChecking,
   sttLastError,
@@ -34,7 +35,10 @@ const sttStatus = computed(() =>
     sttStatusChecking: sttStatusChecking.value,
     sttEngineReady: sttEngineReady.value,
     activeEngineName: activeEngineName.value,
-    loadingProgress: uiStore.sttLoadingProgress,
+    activeModelId: activeModelId.value,
+    loadedModelIds: loadedModelIds.value,
+    loadingProgress: sttLoadingState.value.progress,
+    loadingModelLabel: sttLoadingState.value.modelLabel,
     lastError: sttLastError.value,
     modelsInstalled: sttModelsInstalled.value,
     missingReason: sttMissingReason.value,
@@ -74,7 +78,6 @@ const setSttEngineAction = async (engine: 'gigaam' | 'legacy') => {
   } else if (settingsStore.sttModel === 'gigaam-ctc') {
     settingsStore.sttModel = 'zipformer-ru';
   }
-  applyEnginePayload({ ready: false, activeEngine: engine });
   if ((window as any).api?.setSttEngine) {
     try { await (window as any).api.setSttEngine(engine); } catch (err) {
       console.error('Failed to update STT engine mode:', err);
@@ -95,7 +98,6 @@ const reloadSttAction = async () => {
   const isGiga = settingsStore.sttModel === 'gigaam-ctc';
   const nextEngine = isGiga ? 'gigaam' : 'legacy';
   settingsStore.sttEngine = nextEngine;
-  applyEnginePayload({ ready: false, activeEngine: nextEngine });
   if ((window as any).api?.setSttEngine) {
     try { await (window as any).api.setSttEngine(nextEngine); } catch {}
   }
@@ -135,17 +137,17 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
   <div class="px-3.5 sm:px-5 py-3.5 flex flex-col gap-5">
     <!-- STT Loading Progress Indicator -->
     <div
-      v-if="uiStore.sttLoadingProgress !== null"
+      v-if="sttLoadingState.isLoading"
       class="bg-[var(--arc-well)] border border-[var(--arc-hairline)] rounded-[10px] p-3.5 flex items-center justify-between gap-3"
     >
       <div class="flex items-center gap-3 min-w-0">
         <RefreshCw class="w-4 h-4 text-[var(--accent)] animate-spin shrink-0" />
         <div class="flex flex-col min-w-0">
           <span class="text-xs font-semibold font-sans text-[var(--accent)]">Подготовка нейросети распознавания...</span>
-          <span class="text-xs font-sans text-[var(--arc-text-muted)] truncate">Модель: <span class="font-mono text-[var(--arc-text-primary)]">{{ uiStore.sttLoadingModel }}</span></span>
+          <span v-if="sttLoadingState.modelLabel" class="text-xs font-sans text-[var(--arc-text-muted)] truncate">Модель: <span class="font-mono text-[var(--arc-text-primary)]">{{ sttLoadingState.modelLabel }}</span></span>
         </div>
       </div>
-      <span class="text-xs font-mono font-bold text-[var(--accent)] tabular-nums shrink-0">{{ uiStore.sttLoadingProgress }}%</span>
+      <span class="text-xs font-mono font-bold text-[var(--accent)] tabular-nums shrink-0">{{ sttLoadingState.progress }}%</span>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -244,7 +246,7 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
 
       <!-- Sherpa Engine selector -->
       <div v-if="settingsStore.sttProvider === 'sherpa'" class="flex flex-col gap-2 lg:col-span-2">
-        <span class="text-xs font-sans font-medium text-[var(--arc-text-muted)]">Активная модель Sherpa</span>
+        <span class="text-xs font-sans font-medium text-[var(--arc-text-muted)]">Выбранная модель Sherpa</span>
         <ArcSelect
           :model-value="settingsStore.sttModel"
           :options="[
@@ -254,6 +256,12 @@ watch(() => settingsStore.sttProvider, (newProvider) => {
           ]"
           @update:model-value="val => { settingsStore.sttModel = val; reloadSttAction(); }"
         />
+        <span
+          v-if="sttStatus.activeModelDisplay && sttStatus.activeModelDisplay !== settingsStore.sttModel"
+          class="text-xs font-sans text-[var(--arc-text-hint)]"
+        >
+          Активна в воркере: <span class="font-mono text-[var(--arc-text-secondary)]">{{ sttStatus.activeModelDisplay }}</span>
+        </span>
       </div>
     </div>
   </div>

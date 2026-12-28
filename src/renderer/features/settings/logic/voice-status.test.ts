@@ -1,10 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import {
   computeSttSubsystemStatus,
   computeTtsSubsystemStatus,
+  resolveSttLoadingState,
   formatTtsEngineName,
   formatTtsProviderSetting
 } from './voice-status';
+import { useSttStatus, resetSttStatusStateForTests } from '../composables/useSttStatus';
+import { useSettingsStore } from '../stores/settings.store';
 
 describe('computeSttSubsystemStatus', () => {
   it('returns unverified warn status when sherpa is configured in Electron but worker is not ready yet', () => {
@@ -404,6 +408,173 @@ describe('computeTtsSubsystemStatus', () => {
     expect(ttsMissing.headerTone).toBe('warn');
     expect(ttsMissing.headerLabel).toBe('ТРЕБУЕТСЯ УСТАНОВКА');
     expect(ttsMissing.serverStatusTone).toBe('warn');
+  });
+});
+
+describe('ARC-147 STT runtime truth and loading state priority', () => {
+  afterEach(() => {
+    resetSttStatusStateForTests();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.doUnmock('vue');
+  });
+
+  it('never infers activeModelDisplay or engine tag from settingsStore.sttModel or hardcoded gigaam when runtime values are absent', () => {
+    const res = computeSttSubsystemStatus({
+      sttProvider: 'sherpa',
+      sttEngine: 'gigaam',
+      sttModel: 'zipformer-ru',
+      isElectronAvailable: true,
+      sttStatusChecked: true,
+      sttStatusChecking: false,
+      sttEngineReady: true,
+      activeEngineName: '',
+      activeModelId: null,
+      loadingProgress: null
+    });
+
+    expect(res.activeModelDisplay).toBeNull();
+    expect(res.headerLabel).toBe('ГОТОВ');
+    expect(res.readinessLabel).toBe('Готов');
+    expect(res.headerLabel).not.toContain('GIGAAM');
+    expect(res.readinessLabel).not.toContain('zipformer-ru');
+  });
+
+  it('resolves loading state with priority: modelDownloadStore stt-download > uiStore worker > fallback label only while active', () => {
+    const idle = resolveSttLoadingState({
+      isDownloading: false,
+      taskType: null,
+      currentFilename: 'stale.tar.bz2',
+      progressPercent: '50.0',
+      uiLoadingProgress: null,
+      uiLoadingModel: null,
+      selectedModelFallback: 'gigaam-ctc'
+    });
+    expect(idle).toEqual({ isLoading: false, progress: null, modelLabel: null, source: 'none' });
+
+    const downloadWins = resolveSttLoadingState({
+      isDownloading: true,
+      taskType: 'stt-download',
+      currentFilename: 'sherpa-onnx-gigaam.tar.bz2',
+      progressPercent: '63.4',
+      uiLoadingProgress: 12,
+      uiLoadingModel: 'whisper-tiny',
+      selectedModelFallback: 'zipformer-ru'
+    });
+    expect(downloadWins).toEqual({
+      isLoading: true,
+      progress: 63,
+      modelLabel: 'sherpa-onnx-gigaam.tar.bz2',
+      source: 'download'
+    });
+
+    const workerSecond = resolveSttLoadingState({
+      isDownloading: true,
+      taskType: 'download',
+      currentFilename: 'llm-model.gguf',
+      progressPercent: '90.0',
+      uiLoadingProgress: 44,
+      uiLoadingModel: 'whisper-small',
+      selectedModelFallback: 'zipformer-ru'
+    });
+    expect(workerSecond).toEqual({
+      isLoading: true,
+      progress: 44,
+      modelLabel: 'whisper-small',
+      source: 'worker'
+    });
+
+    const fallbackLabelWhenActive = resolveSttLoadingState({
+      isDownloading: true,
+      taskType: 'stt-download',
+      currentFilename: '',
+      progressPercent: '25',
+      uiLoadingProgress: null,
+      uiLoadingModel: null,
+      selectedModelFallback: 'zipformer-ru'
+    });
+    expect(fallbackLabelWhenActive).toEqual({
+      isLoading: true,
+      progress: 25,
+      modelLabel: 'zipformer-ru',
+      source: 'download'
+    });
+  });
+
+  it('does not mutate persisted settingsStore.sttEngine/sttModel on applyEnginePayload or stt:engine-ready and refreshes authoritative status', async () => {
+    setActivePinia(createPinia());
+    const settingsStore = useSettingsStore();
+    settingsStore.sttEngine = 'legacy';
+    settingsStore.sttModel = 'zipformer-ru';
+
+    const mountedCallbacks: Array<() => void> = [];
+    vi.resetModules();
+    vi.doMock('vue', async () => {
+      const actual = await vi.importActual<typeof import('vue')>('vue');
+      return {
+        ...actual,
+        onMounted: (cb: () => void) => {
+          mountedCallbacks.push(cb);
+        },
+        onUnmounted: () => {}
+      };
+    });
+
+    let readyHandler: ((data?: any) => void) | null = null;
+    const getSttStatusMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ready: false,
+        activeEngine: 'none',
+        activeModelId: null,
+        loadedModelIds: []
+      })
+      .mockResolvedValueOnce({
+        ready: true,
+        activeEngine: 'gigaam',
+        activeModelId: 'gigaam-ctc',
+        loadedModelIds: ['gigaam-ctc']
+      });
+
+    vi.stubGlobal('window', {
+      api: {
+        getSttStatus: getSttStatusMock,
+        onSttEngineReady: vi.fn((cb: (data?: any) => void) => {
+          readyHandler = cb;
+          return () => {};
+        })
+      }
+    });
+
+    const { useSttStatus: useIsolatedSttStatus, resetSttStatusStateForTests: resetIsolated } =
+      await import('../composables/useSttStatus');
+    const { useSettingsStore: useIsolatedSettings } = await import('../stores/settings.store');
+    const isolatedPinia = createPinia();
+    setActivePinia(isolatedPinia);
+    const isoSettings = useIsolatedSettings();
+    isoSettings.sttEngine = 'legacy';
+    isoSettings.sttModel = 'zipformer-ru';
+
+    const stt = useIsolatedSttStatus();
+    for (const cb of mountedCallbacks) cb();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stt.activeModelId.value).toBeNull();
+    expect(readyHandler).toBeTypeOf('function');
+
+    // Trigger stt:engine-ready with minimal payload — must refresh via getSttStatus without mutating settings
+    readyHandler!({ engine: 'gigaam' });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(getSttStatusMock).toHaveBeenCalledTimes(2);
+    expect(stt.activeModelId.value).toBe('gigaam-ctc');
+    expect(stt.loadedModelIds.value).toEqual(['gigaam-ctc']);
+    expect(isoSettings.sttEngine).toBe('legacy');
+    expect(isoSettings.sttModel).toBe('zipformer-ru');
+    resetIsolated();
   });
 });
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useLocalAIEngine } from '../../composables/useLocalAIEngine';
+import { useLocalAIEngine, getLocalEngineSessionState } from '../../composables/useLocalAIEngine';
+import { getLocalContourStatus } from '../../logic/ai-status';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import SettingsBlock from '../primitives/SettingsBlock.vue';
@@ -71,36 +72,38 @@ const selectedModelDisplay = computed(() => {
   return lastOllamaModel.value || settingsStore.localLLMModel || 'llama3.2';
 });
 
+const localSession = getLocalEngineSessionState();
+
+const localContourStatus = computed(() =>
+  getLocalContourStatus({
+    useLocalLLM: settingsStore.useLocalLLM,
+    localLLMModel: settingsStore.localLLMModel,
+    builtinLLMModel: settingsStore.builtinLLMModel,
+    isBuiltinDownloaded: isBuiltinDownloaded.value,
+    builtinCheckError: builtinCheckError.value,
+    checkingBuiltin: checkingBuiltin.value,
+    hasProbedBuiltin: localSession.hasProbedBuiltin.value,
+    isOllamaOnline: isOllamaOnline.value,
+    checkingOllama: checkingOllama.value,
+    hasProbedOllama: localSession.hasProbedOllama.value,
+    verifiedInference: verifiedInference.value
+  })
+);
+
 const engineReadinessDisplay = computed(() => {
-  if (isBuiltinSelected.value) {
-    if (downloadingBuiltin.value || downloadStore.isDownloading) {
-      return { text: `Скачивание ${downloadStore.progressPercent}%`, tone: 'warn' as const };
-    }
-    if (checkingBuiltin.value) {
-      return { text: 'Проверка файлов...', tone: 'warn' as const };
-    }
-    if (builtinCheckError.value) {
-      return { text: 'Ошибка проверки', tone: 'err' as const };
-    }
-    if (isCurrentTargetVerified.value && verifiedInference.value) {
-      const t = formatCheckedAtTime(verifiedInference.value.checkedAt);
-      return { text: t ? `Инференс проверен (${t})` : 'Инференс проверен', tone: 'ok' as const };
-    }
-    return isBuiltinDownloaded.value
-      ? { text: 'Веса на диске · тест не выполнен', tone: 'warn' as const }
-      : { text: 'Веса не скачаны', tone: 'warn' as const };
+  const contour = localContourStatus.value;
+  if (!settingsStore.useLocalLLM || contour.tone === 'off') {
+    return { text: 'Не используется', tone: 'off' as const };
   }
-  if (checkingOllama.value) {
-    return { text: 'Проверка порта 11434...', tone: 'warn' as const };
+  if (isBuiltinSelected.value && (downloadingBuiltin.value || downloadStore.isDownloading)) {
+    return { text: `Скачивание ${downloadStore.progressPercent}%`, tone: 'warn' as const };
   }
-  if (!isOllamaOnline.value) {
-    return { text: 'Сервер недоступен', tone: 'err' as const };
-  }
-  if (isCurrentTargetVerified.value && verifiedInference.value) {
+  if (contour.tone === 'ok' && isCurrentTargetVerified.value && verifiedInference.value) {
     const t = formatCheckedAtTime(verifiedInference.value.checkedAt);
-    return { text: t ? `Сервер + инференс OK (${t})` : 'Сервер + инференс OK', tone: 'ok' as const };
+    const baseText = isBuiltinSelected.value ? 'Инференс проверен' : 'Сервер + инференс OK';
+    return { text: t ? `${baseText} (${t})` : baseText, tone: 'ok' as const };
   }
-  return { text: 'Сервер онлайн · модель не проверена', tone: 'warn' as const };
+  return { text: contour.detail, tone: contour.tone };
 });
 
 const summaryItems = computed<SummaryStripItem[]>(() => [
@@ -117,16 +120,18 @@ const summaryItems = computed<SummaryStripItem[]>(() => [
     tone: 'default'
   },
   {
-    label: 'Активная модель',
+    label: 'Выбранная модель',
     value: selectedModelDisplay.value,
     valueKind: 'code',
-    tone: 'default'
+    tone: 'default',
+    wrap: true
   },
   {
     label: 'Готовность рантайма',
     value: engineReadinessDisplay.value.text,
     valueKind: 'prose',
-    tone: engineReadinessDisplay.value.tone
+    tone: engineReadinessDisplay.value.tone,
+    wrap: true
   }
 ]);
 </script>
