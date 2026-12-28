@@ -146,4 +146,99 @@ describe('Objective diagnostics lifecycle & rollback disclosure (ARC-143)', () =
     expect(composableSource).toContain('markRefreshFailure(e)');
     expect(composableSource).not.toContain("if (entropyStatus.value === 'loading')");
   });
+
+  it('preserves populated entropy, coherence, and predictions data through 3 consecutive errors and recovers on the 4th refresh', () => {
+    // Entropy sequence
+    const initialEntropy = normalizeEntropyState({ entropy: 0.28, state: 'NOMINAL', autoApprove: true })!;
+    const updatedEntropy = normalizeEntropyState({ entropy: 0.64, state: 'DEGRADED', autoApprove: false })!;
+    let entState = applyRefreshFeedResult('idle', createEmptyEntropyState(), {
+      status: 'ready',
+      error: null,
+      data: initialEntropy
+    });
+    expect(entState).toEqual({ status: 'ready', error: null, data: initialEntropy });
+
+    for (let i = 1; i <= 3; i += 1) {
+      entState = applyRefreshFeedResult(entState.status, entState.data, {
+        status: 'error',
+        error: `entropy error #${i}`,
+        data: createEmptyEntropyState()
+      });
+      expect(entState.status).toBe('error');
+      expect(entState.error).toBe(`entropy error #${i}`);
+      expect(entState.data).toEqual(initialEntropy);
+    }
+
+    entState = applyRefreshFeedResult(entState.status, entState.data, {
+      status: 'ready',
+      error: null,
+      data: updatedEntropy
+    });
+    expect(entState).toEqual({ status: 'ready', error: null, data: updatedEntropy });
+
+    // Coherence sequence
+    const initialHistory = [{ id: 'c1', coherenceIndex: 0.85 }];
+    const updatedHistory = [{ id: 'c2', coherenceIndex: 0.91 }, { id: 'c3', coherenceIndex: 0.89 }];
+    let histState = applyRefreshFeedResult('idle', [] as any[], {
+      status: 'ready',
+      error: null,
+      data: initialHistory
+    });
+    for (let i = 1; i <= 3; i += 1) {
+      histState = applyRefreshFeedResult(histState.status, histState.data, {
+        status: 'error',
+        error: `coherence error #${i}`,
+        data: []
+      });
+      expect(histState.status).toBe('error');
+      expect(histState.error).toBe(`coherence error #${i}`);
+      expect(histState.data).toEqual(initialHistory);
+    }
+    histState = applyRefreshFeedResult(histState.status, histState.data, {
+      status: 'ready',
+      error: null,
+      data: updatedHistory
+    });
+    expect(histState).toEqual({ status: 'ready', error: null, data: updatedHistory });
+
+    // Predictions sequence
+    const initialPreds = [{ id: 'p1', label: 'steady' }];
+    const updatedPreds = [{ id: 'p2', label: 'spike' }];
+    let predState = applyRefreshFeedResult('idle', [] as any[], {
+      status: 'ready',
+      error: null,
+      data: initialPreds
+    });
+    for (let i = 1; i <= 3; i += 1) {
+      predState = applyRefreshFeedResult(predState.status, predState.data, {
+        status: 'error',
+        error: `predictions error #${i}`,
+        data: []
+      });
+      expect(predState.status).toBe('error');
+      expect(predState.error).toBe(`predictions error #${i}`);
+      expect(predState.data).toEqual(initialPreds);
+    }
+    predState = applyRefreshFeedResult(predState.status, predState.data, {
+      status: 'ready',
+      error: null,
+      data: updatedPreds
+    });
+    expect(predState).toEqual({ status: 'ready', error: null, data: updatedPreds });
+
+    // Genuine empty response stays distinct from error state
+    const genuineEmpty = applyRefreshFeedResult(predState.status, predState.data, {
+      status: 'empty',
+      error: null,
+      data: []
+    });
+    expect(genuineEmpty).toEqual({ status: 'empty', error: null, data: [] });
+
+    const errorAfterEmpty = applyRefreshFeedResult(genuineEmpty.status, genuineEmpty.data, {
+      status: 'error',
+      error: 'feed down',
+      data: []
+    });
+    expect(errorAfterEmpty).toEqual({ status: 'error', error: 'feed down', data: [] });
+  });
 });

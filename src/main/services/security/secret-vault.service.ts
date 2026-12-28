@@ -2,6 +2,10 @@ import { app, safeStorage } from 'electron';
 import path from 'path';
 import { sanitizeError } from '../../../shared/utils/log-sanitizer';
 import {
+  isCanonicalGeminiProviderId,
+  isGeminiDraftProviderId
+} from '../../../shared/utils/provider-identity.util';
+import {
   CANONICAL_GEMINI_SECRET_KEY,
   MASKED_SECRET_PLACEHOLDER,
   SESSION_WARNING,
@@ -227,6 +231,10 @@ export class SecretVaultService {
   }
 
   public resolveProviderApiKey(providerId?: string, candidateRawKey?: string): SecretReadResult {
+    const defaultMode: SecretStorageMode = this.isSafeStorageAvailable() ? 'dpapi' : 'session_memory_only';
+    if (providerId && isGeminiDraftProviderId(providerId)) {
+      return { status: 'missing', value: null, storageMode: defaultMode };
+    }
     const trimmedCandidate = (candidateRawKey || '').trim().replace(/^["']|["']$/g, '');
     if (
       trimmedCandidate &&
@@ -237,11 +245,11 @@ export class SecretVaultService {
       return {
         status: 'ok',
         value: trimmedCandidate,
-        storageMode: this.isSafeStorageAvailable() ? 'dpapi' : 'session_memory_only'
+        storageMode: defaultMode
       };
     }
     if (!providerId) return { status: 'missing', value: null, storageMode: 'dpapi' };
-    if (providerId.toLowerCase().includes('gemini')) {
+    if (isCanonicalGeminiProviderId(providerId)) {
       const canonical = this.resolveGeminiApiKey();
       if (canonical.status !== 'missing') return canonical;
     }
@@ -249,7 +257,15 @@ export class SecretVaultService {
   }
 
   public setProviderApiKey(providerId: string, plainKey: string, isGeminiProvider: boolean = false): SecretWriteResult {
-    const isGemini = isGeminiProvider || providerId.toLowerCase().includes('gemini');
+    if (isGeminiDraftProviderId(providerId)) {
+      return {
+        success: false,
+        storageMode: this.isSafeStorageAvailable() ? 'dpapi' : 'session_memory_only',
+        isEncrypted: false,
+        error: 'Metadata-only Gemini draft profiles cannot store credentials in Secret Vault.'
+      };
+    }
+    const isGemini = isGeminiProvider || isCanonicalGeminiProviderId(providerId);
     if (isGemini) {
       const res = this.setSecret(CANONICAL_GEMINI_SECRET_KEY, plainKey);
       if (res.success) {
@@ -265,7 +281,11 @@ export class SecretVaultService {
   }
 
   public deleteProviderApiKey(providerId: string): SecretWriteResult {
-    const isGemini = providerId.toLowerCase().includes('gemini');
+    if (isGeminiDraftProviderId(providerId)) {
+      // Metadata-only drafts never own CANONICAL_GEMINI_SECRET_KEY, provider:gemini:api_key, or GEMINI_API_KEY.
+      return this.deleteSecret(this.getProviderSecretKey(providerId));
+    }
+    const isGemini = isCanonicalGeminiProviderId(providerId);
     const aliasRes = this.deleteSecret(this.getProviderSecretKey(providerId));
     if (!aliasRes.success) return aliasRes;
     if (isGemini) {

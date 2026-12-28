@@ -1,4 +1,17 @@
 import type { AIProvider } from '../../../stores/aiConfig';
+import {
+  GEMINI_DRAFT_ID_PREFIX,
+  LEGACY_GEMINI_DRAFT_ID_PREFIX,
+  createGeminiDraftId,
+  isGeminiDraftProviderId
+} from '../../../../shared/utils/provider-identity.util';
+
+export {
+  GEMINI_DRAFT_ID_PREFIX,
+  LEGACY_GEMINI_DRAFT_ID_PREFIX,
+  createGeminiDraftId,
+  isGeminiDraftProviderId
+};
 
 export const GEMINI_OPENAI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 export const MASKED_SECRET_PLACEHOLDER = '••••••••••••••••';
@@ -40,6 +53,7 @@ export function findActiveGeminiProvider(providers: AIProvider[]): AIProvider | 
   const targetEndpoint = normalizeEndpointIdentity(GEMINI_OPENAI_ENDPOINT);
   return providers.find(
     (p) =>
+      !isGeminiDraftProviderId(p.id) &&
       p.enabled &&
       (p.id === 'gemini' || normalizeEndpointIdentity(p.endpoint) === targetEndpoint)
   );
@@ -50,7 +64,9 @@ export function findAnyGeminiProvider(providers: AIProvider[]): AIProvider | und
   return (
     findActiveGeminiProvider(providers) ||
     providers.find(
-      (p) => p.id === 'gemini' || normalizeEndpointIdentity(p.endpoint) === targetEndpoint
+      (p) =>
+        !isGeminiDraftProviderId(p.id) &&
+        (p.id === 'gemini' || normalizeEndpointIdentity(p.endpoint) === targetEndpoint)
     )
   );
 }
@@ -154,7 +170,7 @@ export function buildGeminiSavePlan(params: {
   // into ProviderManager.saveProvider(), and must never overwrite existing active or inactive profiles.
   if (!shouldActivate) {
     const draftProvider: AIProvider = {
-      id: `gemini_draft_${stamp}`,
+      id: createGeminiDraftId(stamp, params.providers.map((p) => p.id)),
       name: 'Google Gemini API (не проверен)',
       type: 'cloud',
       endpoint: GEMINI_OPENAI_ENDPOINT,

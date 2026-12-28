@@ -11,6 +11,7 @@ import {
   type SecretReadResult,
   type SecretWriteResult
 } from '../../security/secret-vault.service';
+import { isGeminiDraftProviderId } from '../../../../shared/utils/provider-identity.util';
 
 export { MASKED_SECRET_PLACEHOLDER };
 
@@ -45,6 +46,7 @@ function extractLegacyPlainKey(storedKey: string): { plain: string | null; unrea
 }
 
 function isGeminiProviderObj(p: Partial<AiProvider>): boolean {
+  if (isGeminiDraftProviderId(p.id)) return false;
   const id = (p.id || '').toLowerCase();
   const name = (p.name || '').toLowerCase();
   const endpoint = (p.endpoint || '').toLowerCase();
@@ -139,7 +141,7 @@ export class ProviderManager {
 
         let keepLegacyApiKey = '';
         const storedKey = (p.apiKey || '').trim();
-        if (storedKey && storedKey !== MASKED_SECRET_PLACEHOLDER) {
+        if (storedKey && storedKey !== MASKED_SECRET_PLACEHOLDER && !isGeminiDraftProviderId(p.id)) {
           const { plain, unreadable } = extractLegacyPlainKey(storedKey);
           if (plain) {
             const migRes = this.vault.setProviderApiKey(p.id, plain, isGeminiProviderObj(p));
@@ -279,7 +281,8 @@ export class ProviderManager {
       isEncrypted: this.vault.isSafeStorageAvailable()
     };
 
-    if (rawKey !== undefined) {
+    const isDraft = isGeminiDraftProviderId(provider.id);
+    if (!isDraft && rawKey !== undefined) {
       if (rawKey === MASKED_SECRET_PLACEHOLDER) {
         // Keep existing key in SecretVaultService untouched
       } else if (rawKey === '') {
@@ -295,14 +298,15 @@ export class ProviderManager {
     }
 
     const resolved = this.vault.resolveProviderApiKey(provider.id);
-    const hasApiKey = resolved.status === 'ok' && Boolean(resolved.value);
+    const hasApiKey = !isDraft && resolved.status === 'ok' && Boolean(resolved.value);
 
     const cleanProvider: AiProvider = {
       ...provider,
-      isExclusive: Boolean(provider.isExclusive),
+      enabled: isDraft ? false : provider.enabled,
+      isExclusive: isDraft ? false : Boolean(provider.isExclusive),
       apiKey: '',
       hasApiKey,
-      apiKeyStatus: resolved.status
+      apiKeyStatus: isDraft ? 'missing' : resolved.status
     };
 
     const index = this.providers.findIndex((p) => p.id === cleanProvider.id);

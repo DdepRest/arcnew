@@ -1,19 +1,19 @@
 <template>
-  <div ref="rootRef" class="lg:relative inline-flex items-center min-w-0">
+  <div ref="rootRef" class="lg:relative flex sm:inline-flex items-center w-full sm:w-auto max-w-full min-w-0">
     <!-- Model Trigger Button (when Auto is OFF) -->
     <button
       v-if="!autoMode"
       type="button"
       @click.stop="handleOpenModelMenu"
-      :class="['aic-model-trigger-btn min-w-0', modelMenuOpen ? 'menu-open' : '']"
+      :class="['aic-model-trigger-btn w-full sm:w-auto max-w-full min-w-0 overflow-hidden', modelMenuOpen ? 'menu-open' : '']"
       :title="`${activeModel.name} · Мышление: ${activeModel.effort} (${activeModel.sourceLabel})`"
       aria-haspopup="true"
       :aria-expanded="modelMenuOpen"
     >
-      <ComposerProviderIcon :provider="activeModel.provider" />
-      <span class="flex items-baseline gap-1.5 min-w-0">
-        <span class="font-medium text-[var(--arc-text-primary)] truncate max-w-[160px] sm:max-w-[200px]">{{ activeModel.name }}</span>
-        <span class="font-normal text-[var(--arc-text-secondary)] shrink-0">{{ activeModel.effort }}</span>
+      <ComposerProviderIcon :provider="activeModel.provider" class="shrink-0" />
+      <span class="flex items-baseline gap-1.5 min-w-0 flex-1 overflow-hidden text-left">
+        <span class="font-medium text-[var(--arc-text-primary)] truncate min-w-0">{{ activeModel.name }}</span>
+        <span class="font-normal text-[var(--arc-text-secondary)] shrink-0 whitespace-nowrap">{{ activeModel.effort }}</span>
       </span>
       <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: getPingDotColor(activeModel.pingStatus) }" :title="activeModel.sourceLabel" />
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" :class="['mt-0.5 shrink-0 text-[var(--arc-text-secondary)] transition-transform duration-200', modelMenuOpen ? 'rotate-180' : '']">
@@ -28,16 +28,18 @@
       tabindex="0"
       @click.stop="handleOpenModelMenu"
       @keydown.enter.prevent="handleOpenModelMenu"
-      class="aic-auto-trigger-btn"
+      class="aic-auto-trigger-btn w-full sm:w-auto max-w-full min-w-0 justify-between sm:justify-start"
       aria-label="Автоматическая маршрутизация моделей"
     >
-      <span class="font-medium select-none text-[var(--arc-text-primary)]">Auto</span>
-      <span class="aic-auto-chevron mt-0.5 text-[var(--arc-text-secondary)]">
+      <span class="font-medium select-none text-[var(--arc-text-primary)] truncate">
+        Auto<span class="sm:hidden text-[var(--arc-text-secondary)] font-normal"> · Роутер ИИ</span>
+      </span>
+      <span class="aic-auto-chevron mt-0.5 shrink-0 text-[var(--arc-text-secondary)]">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
           <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </span>
-      <span class="aic-auto-inline-switch">
+      <span class="aic-auto-inline-switch shrink-0">
         <button type="button" @click.stop="$emit('update:autoMode', false)" class="aic-ios-switch on" title="Отключить Auto-маршрутизацию моделей">
           <span class="aic-ios-switch-thumb" />
         </button>

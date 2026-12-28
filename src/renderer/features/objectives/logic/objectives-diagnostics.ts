@@ -174,16 +174,35 @@ export async function fetchEntropyFeed(
   }
 }
 
+export function hasPopulatedDiagnosticsData<T>(data: T): boolean {
+  if (Array.isArray(data)) return data.length > 0;
+  if (data && typeof data === 'object') {
+    const ent = data as Record<string, unknown>;
+    return (
+      ent.entropy !== null ||
+      ent.state !== null ||
+      ent.autoApprove !== null ||
+      ent.systemMode !== null ||
+      ent.coherenceIndex !== null ||
+      ent.coherenceData !== null
+    );
+  }
+  return false;
+}
+
 export function applyRefreshFeedResult<T>(
   prevStatus: DiagnosticsFeedStatus,
   prevData: T,
   result: DiagnosticsFeedResult<T>
 ): DiagnosticsFeedResult<T> {
   if (result.status === 'error') {
+    const keepPrevious =
+      prevStatus === 'ready' ||
+      (prevStatus === 'error' && hasPopulatedDiagnosticsData(prevData));
     return {
       status: 'error',
       error: result.error,
-      data: prevStatus === 'ready' ? prevData : result.data
+      data: keepPrevious ? prevData : result.data
     };
   }
   return result;

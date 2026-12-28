@@ -76,10 +76,9 @@
       </div>
 
       <!-- Bottom Controls Bar -->
-      <div class="flex items-center justify-between gap-1.5 sm:gap-2 relative min-w-0">
-        <!-- Left Controls Group -->
-        <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-          <!-- 1. "+ Файлы" Expanding Pill Button -->
+      <div class="aic-composer-toolbar flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 relative min-w-0">
+        <!-- 1. "+ Файлы" Expanding Pill Button -->
+        <div class="aic-toolbar-left flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             @click="triggerFilePicker"
@@ -103,7 +102,7 @@
               :aria-expanded="modeMenuOpen"
             >
               <span class="mode-btn-text transition-colors">{{ mode }}</span>
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" :class="['mt-0.5 text-[var(--arc-text-secondary)] transition-transform duration-200', modeMenuOpen ? 'rotate-180' : '']">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" :class="['mt-0.5 shrink-0 text-[var(--arc-text-secondary)] transition-transform duration-200', modeMenuOpen ? 'rotate-180' : '']">
                 <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </button>
@@ -134,8 +133,10 @@
               </div>
             </div>
           </div>
+        </div>
 
-          <!-- 3. Model & Effort Selector -->
+        <!-- 3. Model & Effort Selector (full-width row above actions on <640px) -->
+        <div class="aic-toolbar-model min-w-0 flex items-center">
           <ComposerModelSelector
             ref="modelSelectorRef"
             :models="models"
@@ -154,7 +155,7 @@
         </div>
 
         <!-- Right Controls Group -->
-        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div class="aic-toolbar-right flex items-center gap-1.5 sm:gap-2 shrink-0">
           <!-- 4. Microphone / "Запись" Expanding Button -->
           <button
             type="button"
@@ -273,18 +274,13 @@ const toggleVoiceInput = () => {
 };
 
 const MODE_PLACEHOLDERS: Record<ComposerMode, string> = {
-  Auto: 'Авто-режим A.R.C.: быстрые задачи — сразу Ask/Build, сложные — последовательно Plan → Build...',
-  Plan: 'Спроектировать архитектуру, декомпозировать этапы / @ для контекста...',
-  Ask: 'Задать вопрос по коду, памяти или документации / @ для контекста...',
-  Build: 'Планирование, сборка, автоматизация / @ для контекста...',
+  Auto: 'Авто-режим A.R.C.: Ask/Build или Plan → Build...',
+  Plan: 'Спроектировать этапы / @ для контекста...',
+  Ask: 'Вопрос по коду, памяти или докам / @...',
+  Build: 'Сборка, код, автоматизация / @...',
 };
 
-const dynamicPlaceholder = computed(() => {
-  if (isRecording.value) {
-    return 'Слушаю...';
-  }
-  return MODE_PLACEHOLDERS[mode.value] || MODE_PLACEHOLDERS.Auto;
-});
+const dynamicPlaceholder = computed(() => (isRecording.value ? 'Слушаю...' : (MODE_PLACEHOLDERS[mode.value] || MODE_PLACEHOLDERS.Auto)));
 const orderedModes = computed<ComposerMode[]>(() => [...ALL_MODES.filter((m) => m !== mode.value), mode.value]);
 const canSend = computed(() => props.modelValue.trim().length > 0 || props.files.length > 0);
 

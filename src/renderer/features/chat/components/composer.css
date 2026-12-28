@@ -465,6 +465,10 @@
     padding: 10px 10px 9px 10px;
     border-radius: 18px;
   }
+  .aic-prompt-input {
+    min-height: 40px;
+    padding: 2px;
+  }
   .aic-pill-control,
   .aic-submit-btn,
   .aic-model-trigger-btn,
@@ -480,6 +484,30 @@
     justify-content: center;
     padding: 0;
   }
+  /* Hide hidden hover-expand labels on touch/mobile so centering doesn't push icons off-edge */
+  .aic-add-files-label,
+  .aic-record-label {
+    display: none;
+  }
+  .aic-add-files-btn:hover,
+  .aic-record-btn:hover {
+    width: 44px;
+    padding: 0;
+  }
+  .aic-record-btn.recording {
+    width: auto;
+    min-width: 78px;
+    padding: 0 12px;
+  }
+  .aic-record-btn.recording .aic-record-label {
+    display: inline;
+  }
+  .aic-auto-trigger-btn:hover .aic-auto-chevron {
+    display: inline-flex;
+  }
+  .aic-auto-trigger-btn:hover .aic-auto-inline-switch {
+    display: none;
+  }
   .aic-mode-btn {
     padding: 0 10px 0 12px;
   }
@@ -488,9 +516,48 @@
   }
 }
 
+.aic-toolbar-left {
+  order: 1;
+}
+
+.aic-toolbar-model {
+  order: 2;
+  width: auto;
+  flex: 1 1 0%;
+}
+
+.aic-toolbar-right {
+  order: 3;
+}
+
+@media (max-width: 639px) {
+  .aic-toolbar-left {
+    order: 2;
+  }
+  .aic-toolbar-model {
+    order: 1;
+    width: 100%;
+    flex: 0 0 100%;
+  }
+  .aic-toolbar-right {
+    order: 3;
+  }
+  .aic-model-trigger-btn,
+  .aic-auto-trigger-btn {
+    background-color: var(--arc-plane);
+    border-color: var(--arc-hairline);
+    padding: 0 12px 0 8px;
+    height: 40px;
+    min-height: 40px;
+  }
+  .aic-auto-trigger-btn {
+    padding: 0 12px;
+  }
+}
+
 @media (max-width: 340px) {
   .aic-composer-card {
-    padding: 8px 8px 8px 8px;
+    padding: 8px;
   }
   .aic-add-files-btn,
   .aic-record-btn,
@@ -499,6 +566,10 @@
     width: 38px;
     min-height: 38px;
     height: 38px;
+  }
+  .aic-add-files-btn:hover,
+  .aic-record-btn:hover {
+    width: 38px;
   }
   .aic-mode-btn,
   .aic-model-trigger-btn,
