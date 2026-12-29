@@ -2,6 +2,10 @@
   <Transition name="fade-slide">
     <div 
       v-if="terminalStore.isTerminalVisible" 
+      ref="terminalPanelRef"
+      role="dialog"
+      :aria-labelledby="terminalTitleId"
+      tabindex="-1"
       class="fixed inset-x-3 w-auto overflow-x-hidden sm:inset-x-auto sm:right-6 sm:w-[440px] bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] overflow-hidden flex flex-col z-40 font-mono text-xs"
       :style="{
         bottom: isMobileWorkspaceOverlay
@@ -19,7 +23,7 @@
       >
         <div class="flex items-center gap-2 min-w-0">
           <div class="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse shrink-0"></div>
-          <span class="text-[var(--arc-text-primary)] font-bold uppercase tracking-wider text-xs shrink-0">A.R.C. SYS_LOG</span>
+          <span :id="terminalTitleId" class="text-[var(--arc-text-primary)] font-bold uppercase tracking-wider text-xs shrink-0">A.R.C. SYS_LOG</span>
           <div class="flex items-center gap-1 ml-1 shrink-0" role="tablist" aria-label="Режим терминала">
             <button
               type="button"
@@ -163,6 +167,7 @@ import { useTerminalStore, type LogLevel } from '../../stores/terminal.store';
 import { useUIStore } from '../../stores/ui.store';
 import { useViewportContract } from '../../composables/useViewportContract';
 import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
+import { restoreModalFocusSafely } from '../ui/arc-modal.helpers';
 import AdaptiveCapturePanel from './AdaptiveCapturePanel.vue';
 import {
   formatGroupedLogCopyPayload,
@@ -176,6 +181,16 @@ const uiStore = useUIStore();
 const { mobileWorkspace } = useViewportContract();
 const isMobileWorkspaceOverlay = computed(() => uiStore.activeTab !== 'core' && mobileWorkspace.value);
 const logsContainer = ref<HTMLElement | null>(null);
+const terminalTitleId = 'reactor-terminal-title';
+const terminalPanelRef = ref<HTMLElement | null>(null);
+let previouslyFocusedElement: HTMLElement | null = null;
+let focusRequestToken = 0;
+const TERMINAL_FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const focusFirstTerminalControl = (panel: HTMLElement) => {
+  const first = Array.from(panel.querySelectorAll<HTMLElement>(TERMINAL_FOCUSABLE_SELECTOR))
+    .find((el) => el.getClientRects().length > 0);
+  (first ?? panel).focus();
+};
 const activeTab = ref<'logs' | 'arc137'>('logs');
 const copiedLogId = ref<string | null>(null);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -203,7 +218,47 @@ watch(() => terminalStore.filteredLogs.length, () => {
   });
 });
 
+watch(() => terminalStore.isTerminalVisible, (visible, wasVisible) => {
+  if (visible && !wasVisible) {
+    const token = ++focusRequestToken;
+    const hasConnectedPreviousFocus =
+      previouslyFocusedElement !== null &&
+      previouslyFocusedElement.isConnected !== false;
+    if (!hasConnectedPreviousFocus) {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      previouslyFocusedElement =
+        typeof HTMLElement !== 'undefined' && active instanceof HTMLElement && !terminalPanelRef.value?.contains(active)
+          ? active
+          : null;
+    }
+    nextTick(() => {
+      if (token !== focusRequestToken || !terminalStore.isTerminalVisible) return;
+      const panel = terminalPanelRef.value;
+      if (!panel?.isConnected) return;
+      focusFirstTerminalControl(panel);
+    });
+    return;
+  }
+
+  if (!visible && wasVisible) {
+    const token = ++focusRequestToken;
+    if (!previouslyFocusedElement) return;
+    nextTick(() => {
+      if (token !== focusRequestToken || terminalStore.isTerminalVisible) return;
+      const target = previouslyFocusedElement;
+      previouslyFocusedElement = null;
+      restoreModalFocusSafely(target);
+    });
+  }
+}, { flush: 'sync' });
+
 onBeforeUnmount(() => {
+  focusRequestToken++;
+  const target = previouslyFocusedElement;
+  previouslyFocusedElement = null;
+  if (target) {
+    restoreModalFocusSafely(target);
+  }
   if (copyResetTimer) {
     clearTimeout(copyResetTimer);
     copyResetTimer = null;
