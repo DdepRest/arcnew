@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useUIStore } from '../../stores/ui.store';
 import { useVoice } from '../../composables/useVoice';
 import { useSettingsStore } from '../../features/settings/stores/settings.store';
 import { RefreshCw, Check, HardDrive, Download, ChevronDown, ChevronUp, Loader2 } from 'lucide-vue-next';
+import { ESCAPE_PRIORITY, useEscapeLayer } from '../../composables/useEscapeLayer';
+import { restoreModalFocusSafely } from '../ui/arc-modal.helpers';
 const settingsStore = useSettingsStore();
 const uiStore = useUIStore();
 const onAfterEnter = (el: Element) => { (el as HTMLElement).style.willChange = "auto"; (el as HTMLElement).style.transform = "none"; };
 const { isListening, isModelLoaded, isTranscribing, transcribeProgress, isSpeakingVAD, rmsLevel } = useVoice();
 const showDone = ref(false);
 const showModelMenu = ref(false);
+const modelMenuId = 'voice-stt-model-popover', modelMenuTitleId = 'voice-stt-model-popover-title';
+const modelMenuTriggerRef = ref<HTMLButtonElement | null>(null), modelMenuPanelRef = ref<HTMLElement | null>(null);
+let focusRequestToken = 0;
+const isPanelVisible = computed(() => Boolean(isListening.value || isTranscribing.value || showDone.value || uiStore.isSoftPaused));
 interface STTModelItem {
   id: string; name: string; provider: string; downloaded: boolean; expectedSize: string; sizeBytes: number; incompatible?: boolean;
   integrity?: { status: 'verified' | 'unverified_manual' | 'tampered' | 'missing' | 'unknown'; reason?: string }; provenance?: { origin?: string; source?: string };
@@ -134,7 +140,13 @@ const displayModelLabel = computed(() => {
   if (currentId === 'gigaam-ctc' || activeEngineName.value === 'gigaam') return 'GigaAM RU CTC 220M';
   return currentId === 'large-v3-turbo-ru' ? 'Whisper Turbo' : (currentId || 'Zipformer RU');
 });
-const toggleModelMenu = () => { showModelMenu.value = !showModelMenu.value; if (showModelMenu.value) fetchModels(); };
+const POPOVER_FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const focusFirstModelMenuControl = (panel: HTMLElement) => { const first = Array.from(panel.querySelectorAll<HTMLElement>(POPOVER_FOCUSABLE_SELECTOR)).find((el) => el.getClientRects().length > 0); (first ?? panel).focus(); };
+const openModelMenu = () => { if (showModelMenu.value || !isPanelVisible.value) return; const token = ++focusRequestToken; showModelMenu.value = true; fetchModels(); nextTick(() => { if (token !== focusRequestToken || !showModelMenu.value || !isPanelVisible.value) return; const panel = modelMenuPanelRef.value; if (panel?.isConnected) focusFirstModelMenuControl(panel); }); };
+const closeModelMenu = (restoreFocus = true) => { const token = ++focusRequestToken; if (!showModelMenu.value) return; showModelMenu.value = false; if (!restoreFocus) return; const target = modelMenuTriggerRef.value; nextTick(() => { if (token !== focusRequestToken || showModelMenu.value || !isPanelVisible.value) return; restoreModalFocusSafely(target); }); };
+const toggleModelMenu = () => { if (showModelMenu.value) closeModelMenu(true); else openModelMenu(); };
+useEscapeLayer({ priority: ESCAPE_PRIORITY.POPOVER, isActive: () => showModelMenu.value && isPanelVisible.value, onEscape: () => { closeModelMenu(true); }, label: 'VoiceQuickPanelModelMenu' });
+watch(isPanelVisible, (visible) => { if (!visible) closeModelMenu(false); }, { flush: 'sync' });
 onMounted(() => {
   fetchModels();
   setupProgressSubscription();
@@ -181,6 +193,7 @@ onMounted(() => {
   quarantineInterval = setInterval(fetchModels, 30000);
 });
 onUnmounted(() => {
+  focusRequestToken++;
   if (unsubscribeProgress) { unsubscribeProgress(); unsubscribeProgress = null; }
   if (unsubscribeModelsUpdated) { unsubscribeModelsUpdated(); unsubscribeModelsUpdated = null; }
   if (unsubscribeFallback) { unsubscribeFallback(); unsubscribeFallback = null; }
@@ -236,25 +249,17 @@ const statusDotClass = computed(() => {
 </script>
 <template>
   <transition name="fade-slide" @after-enter="onAfterEnter">
-    <div 
-      v-if="isListening || isTranscribing || showDone || uiStore.isSoftPaused"
-      class="z-40 mb-1 relative flex flex-col items-center"
-      id="voice-quick-panel-overlay"
-    >
+    <div v-if="isPanelVisible" class="z-40 mb-1 relative flex flex-col items-center" id="voice-quick-panel-overlay">
       <!-- STT Model Popover Dropdown -->
       <transition name="fade-slide" @after-enter="onAfterEnter">
-        <div 
-          v-if="showModelMenu" 
-          class="absolute bottom-full mb-2 w-80 bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] p-3.5 shadow-2xl flex flex-col gap-2.5 z-50 text-[var(--arc-text-primary)] font-sans text-xs"
-          :style="{
-            background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
-            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 20px 48px rgba(0, 0, 0, 0.85)'
-          }"
-        >
+        <div v-if="showModelMenu" ref="modelMenuPanelRef" :id="modelMenuId" role="dialog" :aria-labelledby="modelMenuTitleId" tabindex="-1" class="absolute bottom-full mb-2 w-80 bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[16px] p-3.5 shadow-2xl flex flex-col gap-2.5 z-50 text-[var(--arc-text-primary)] font-sans text-xs" :style="{
+          background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
+          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 20px 48px rgba(0, 0, 0, 0.85)'
+        }">
           <div class="flex items-center justify-between pb-2.5 border-b border-[var(--arc-divider)] text-xs font-mono tracking-wider uppercase text-[var(--arc-text-secondary)]">
             <span class="flex items-center gap-1.5">
               <HardDrive class="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>Модели STT (Распознавание)</span>
+              <span :id="modelMenuTitleId">Модели STT (Распознавание)</span>
             </span>
             <button @click="fetchModels" class="hover:text-[var(--arc-text-primary)] transition-colors cursor-pointer" title="Обновить">
               <RefreshCw class="w-3.5 h-3.5" />
@@ -350,11 +355,7 @@ const statusDotClass = computed(() => {
             {{ statusText }}
           </span>
           <!-- STT Model Selector Toggle Button -->
-          <button 
-            @click="toggleModelMenu" 
-            class="text-xs font-mono font-medium bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] px-2.5 py-0.5 rounded-full border border-[var(--arc-hairline)] flex items-center gap-1 transition cursor-pointer"
-            title="Управление моделями STT"
-          >
+          <button ref="modelMenuTriggerRef" type="button" aria-haspopup="dialog" :aria-expanded="showModelMenu ? 'true' : 'false'" :aria-controls="modelMenuId" :aria-label="`Управление моделями STT: ${displayModelLabel}`" @click="toggleModelMenu" class="text-xs font-mono font-medium bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] px-2.5 py-0.5 rounded-full border border-[var(--arc-hairline)] flex items-center gap-1 transition cursor-pointer" title="Управление моделями STT">
             <span>{{ displayModelLabel }}</span>
             <ChevronUp v-if="showModelMenu" class="w-3 h-3 text-[var(--arc-text-muted)]" />
             <ChevronDown v-else class="w-3 h-3 text-[var(--arc-text-muted)]" />
