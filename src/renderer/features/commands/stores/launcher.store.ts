@@ -70,15 +70,15 @@ export const useLauncherStore = defineStore('launcher', () => {
           res.note === 'no_folders'
             ? 'Нет доверенных директорий для индексации'
             : `Индекс обновлён: ${lastIndexedCount.value} прил.`;
-        settingsStore.triggerSyncToast(msg, () => {});
+        settingsStore.triggerSyncToast(msg, () => {}, false, { hideAction: true });
         await search(searchQuery.value);
       } else {
         const errText = (res as any)?.error || 'Не удалось обновить индекс';
-        settingsStore.triggerSyncToast(errText, () => {});
+        settingsStore.triggerSyncToast(errText, () => {}, false, { hideAction: true });
       }
     } catch (err) {
       console.error('Failed to refresh index:', err);
-      settingsStore.triggerSyncToast('Ошибка обновления индекса лаунчера', () => {});
+      settingsStore.triggerSyncToast('Ошибка обновления индекса лаунчера', () => {}, false, { hideAction: true });
     } finally {
       indexing.value = false;
     }
@@ -90,14 +90,14 @@ export const useLauncherStore = defineStore('launcher', () => {
     try {
       const res = await window.api.launcherLaunch(targetPath);
       if (res?.success) {
-        settingsStore.triggerSyncToast('Приложение запущено', () => {});
+        settingsStore.triggerSyncToast('Приложение запущено', () => {}, false, { hideAction: true });
       } else {
-        settingsStore.triggerSyncToast(res?.error || 'Не удалось запустить приложение', () => {});
+        settingsStore.triggerSyncToast(res?.error || 'Не удалось запустить приложение', () => {}, false, { hideAction: true });
       }
       return res;
     } catch (err: any) {
       const msg = err?.message || 'Ошибка запуска приложения';
-      settingsStore.triggerSyncToast(msg, () => {});
+      settingsStore.triggerSyncToast(msg, () => {}, false, { hideAction: true });
       return { success: false, error: msg };
     }
   }

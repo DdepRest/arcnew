@@ -311,13 +311,13 @@ export function useObjectives() {
       });
       if (res?.draft) {
         pendingDraftsByObjectiveId.value[objId] = res.draft;
-        settingsStore.triggerSyncToast('Черновик декомпозиции готов. Откройте цель и подтвердите маршрут', () => {});
+        settingsStore.triggerSyncToast('Черновик декомпозиции готов. Откройте цель и подтвердите маршрут', () => {}, false, { hideAction: true });
       } else {
-        settingsStore.triggerSyncToast('Декомпозиция не вернула черновик', () => {});
+        settingsStore.triggerSyncToast('Декомпозиция не вернула черновик', () => {}, false, { hideAction: true });
       }
     } catch (err: any) {
       console.error('[useObjectives] Decompose failed:', err);
-      settingsStore.triggerSyncToast(`Ошибка декомпозиции: ${err?.message || err}`, () => {});
+      settingsStore.triggerSyncToast(`Ошибка декомпозиции: ${err?.message || err}`, () => {}, false, { hideAction: true });
     } finally {
       isDecomposing.value = false;
     }
@@ -334,13 +334,15 @@ export function useObjectives() {
       const committed = res?.committed || {};
       settingsStore.triggerSyncToast(
         `Декомпозиция применена (${committed.outcomes ?? 0} outcomes, ${committed.tasks ?? 0} tasks)`,
-        () => {}
+        () => {},
+        false,
+        { hideAction: true }
       );
       await loadData();
       await loadRouteMap(targetId);
     } catch (err: any) {
       console.error('[useObjectives] Approve draft failed:', err);
-      settingsStore.triggerSyncToast(`Ошибка утверждения: ${err?.message || err}`, () => {});
+      settingsStore.triggerSyncToast(`Ошибка утверждения: ${err?.message || err}`, () => {}, false, { hideAction: true });
     } finally {
       isApprovingDraft.value = false;
     }
