@@ -225,10 +225,10 @@ const openEditModal = (entry: LongTermMemoryEntry) => {
 const handleFormSubmit = async (data: Partial<LongTermMemoryEntry>) => {
   if (data.id) {
     await store.updateEntry(data.id, data);
-    settingsStore.triggerSyncToast('Узел памяти обновлен', () => {});
+    settingsStore.triggerSyncToast('Узел памяти обновлен', () => {}, false, { hideAction: true });
   } else {
     await store.createEntry(data);
-    settingsStore.triggerSyncToast('Узел памяти создан', () => {});
+    settingsStore.triggerSyncToast('Узел памяти создан', () => {}, false, { hideAction: true });
   }
   isFormModalOpen.value = false;
   editingMemory.value = null;
@@ -240,7 +240,7 @@ const handleFormSubmit = async (data: Partial<LongTermMemoryEntry>) => {
 const handleDelete = async (id: string) => {
   await store.deleteEntry(id);
   selectedDetailMemory.value = null;
-  settingsStore.triggerSyncToast('Узел памяти удален', () => {});
+  settingsStore.triggerSyncToast('Узел памяти удален', () => {}, false, { hideAction: true });
 };
 
 const handleClearAll = async () => {
@@ -250,11 +250,11 @@ const handleClearAll = async () => {
     const res = await store.clearAll();
     if (res.success) {
       isConfirmClearOpen.value = false;
-      settingsStore.triggerSyncToast('Память полностью очищена', () => {});
+      settingsStore.triggerSyncToast('Память полностью очищена', () => {}, false, { hideAction: true });
     } else {
       const msg = res.error || 'Не удалось очистить память';
       clearError.value = msg;
-      settingsStore.triggerSyncToast(`Ошибка очистки памяти: ${msg}`, () => {});
+      settingsStore.triggerSyncToast(`Ошибка очистки памяти: ${msg}`, () => {}, false, { hideAction: true });
     }
   } finally {
     clearingAll.value = false;
@@ -269,7 +269,7 @@ const handleExportJSON = () => {
   document.body.appendChild(downloadAnchor);
   downloadAnchor.click();
   downloadAnchor.remove();
-  settingsStore.triggerSyncToast('Резервная копия памяти экспортирована', () => {});
+  settingsStore.triggerSyncToast('Резервная копия памяти экспортирована', () => {}, false, { hideAction: true });
 };
 
 const handleImportJSON = (e: Event) => {
@@ -285,16 +285,16 @@ const handleImportJSON = (e: Event) => {
       if (Array.isArray(parsed)) {
         const res = await store.importEntries(parsed);
         if (res.success) {
-          settingsStore.triggerSyncToast(`Импортировано узлов: ${res.importedCount}`, () => {});
+          settingsStore.triggerSyncToast(`Импортировано узлов: ${res.importedCount}`, () => {}, false, { hideAction: true });
         } else {
-          settingsStore.triggerSyncToast(`Ошибка импорта: ${res.error || 'некорректные данные'}`, () => {});
+          settingsStore.triggerSyncToast(`Ошибка импорта: ${res.error || 'некорректные данные'}`, () => {}, false, { hideAction: true });
         }
       } else {
-        settingsStore.triggerSyncToast('Неверный формат JSON (ожидался массив узлов)', () => {});
+        settingsStore.triggerSyncToast('Неверный формат JSON (ожидался массив узлов)', () => {}, false, { hideAction: true });
       }
     } catch (err) {
       console.error('[MemoryView] Failed to import JSON memory:', err);
-      settingsStore.triggerSyncToast('Ошибка чтения JSON файла памяти', () => {});
+      settingsStore.triggerSyncToast('Ошибка чтения JSON файла памяти', () => {}, false, { hideAction: true });
     }
     target.value = '';
   };
