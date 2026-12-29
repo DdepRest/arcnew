@@ -44,24 +44,38 @@
       </div>
     </div>
 
-    <div v-if="showOllamaDialog" class="fixed inset-0 arc-glass-veil flex items-center justify-center z-[100000] font-sans">
-      <div
-        class="border border-[var(--arc-hairline)] rounded-[20px] w-full max-w-md p-6 overflow-hidden shadow-2xl bg-[var(--arc-popover)]"
-        :style="{
-          background: 'linear-gradient(180deg, #161616 0%, #0E0E0E 100%)',
-          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.85)'
-        }"
-      >
-        <h3 class="font-bold text-lg text-[var(--arc-text-primary)] mb-2">Отсутствует модель Ollama</h3>
-        <p class="text-sm text-[var(--arc-text-secondary)] mb-6">LLM-модель {{ ollamaModelName }} не найдена. Скачать её сейчас?</p>
-        <div class="flex justify-end gap-3">
-          <button @click="showOllamaDialog = false" class="px-4 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] text-xs font-medium cursor-pointer">Позже</button>
-          <button @click="downloadOllamaModel" class="px-4 py-2 rounded-[10px] bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer shadow-[0_0_16px_rgba(var(--accent-rgb),0.3)]">Скачать</button>
-        </div>
-      </div>
-    </div>
-
     <ApprovalDialog />
+
+    <ArcModal
+      :show="showOllamaDialog"
+      title="Отсутствует модель Ollama"
+      max-width="max-w-md"
+      z-index-class="z-[100000]"
+      :escape-priority="ESCAPE_PRIORITY.MODAL_CRITICAL"
+      :close-on-backdrop="false"
+      @close="showOllamaDialog = false"
+    >
+      <p class="text-sm text-[var(--arc-text-secondary)] select-text">
+        LLM-модель {{ ollamaModelName }} не найдена. Скачать её сейчас?
+      </p>
+
+      <template #footer>
+        <button
+          type="button"
+          @click="showOllamaDialog = false"
+          class="px-4 py-2 rounded-[10px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] text-xs font-medium cursor-pointer"
+        >
+          Позже
+        </button>
+        <button
+          type="button"
+          @click="downloadOllamaModel"
+          class="px-4 py-2 rounded-[10px] bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer shadow-[0_0_16px_rgba(var(--accent-rgb),0.3)]"
+        >
+          Скачать
+        </button>
+      </template>
+    </ArcModal>
   </div>
 </template>
 
@@ -80,7 +94,8 @@ import ApprovalDialog from './components/security/ApprovalDialog.vue';
 import TitleBar from './components/ui/TitleBar.vue';
 import ReactorTerminalOverlay from './components/terminal/ReactorTerminalOverlay.vue';
 import FirstRunWizardModal from './components/onboarding/FirstRunWizardModal.vue';
-import { ESCAPE_PRIORITY, useEscapeLayer } from './composables/useEscapeLayer';
+import ArcModal from './components/ui/ArcModal.vue';
+import { ESCAPE_PRIORITY } from './composables/useEscapeLayer';
 import { useViewportContract } from './composables/useViewportContract';
 
 const settingsStore = useSettingsStore();
@@ -89,15 +104,6 @@ const wizardOpen = computed(() => isAppReady.value && !settingsStore.firstRunCom
 const loadingMessages = ref<string[]>(['Система активна...']);
 const showOllamaDialog = ref(false);
 const ollamaModelName = ref('');
-
-useEscapeLayer({
-  priority: ESCAPE_PRIORITY.MODAL_CRITICAL,
-  isActive: () => showOllamaDialog.value,
-  onEscape: () => {
-    showOllamaDialog.value = false;
-  },
-  label: 'OllamaDialog'
-});
 
 useAppThemeAndEcoWatchers();
 const { mountMediaListeners, unmountMediaListeners } = useAppMusicAndSoundscape();
