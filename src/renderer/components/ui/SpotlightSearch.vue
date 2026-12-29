@@ -1,12 +1,19 @@
 <template>
   <transition name="fade">
-    <div 
+    <div
       v-if="isOpen"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Навигационный прожектор A.R.C."
+      tabindex="-1"
       @click="close"
+      @keydown="handleDialogKeydown"
       class="fixed inset-0 z-[50000] arc-glass-veil flex items-start justify-center pt-24 px-4 select-none"
     >
       <!-- Search Container (Tactile Obsidian Popover) -->
-      <div 
+      <div
+        ref="dialogPanel"
+        tabindex="-1"
         @click.stop
         class="w-full max-w-xl bg-[var(--arc-popover)] border border-[var(--arc-hairline)] rounded-[20px] overflow-hidden flex flex-col max-h-[450px]"
         :style="{
@@ -14,7 +21,7 @@
         }"
       >
         <!-- Search Input -->
-        <div 
+        <div
           class="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--arc-divider)] bg-[var(--arc-plane)]"
           :style="{ backgroundImage: 'var(--arc-sheen)' }"
         >
@@ -23,6 +30,12 @@
             ref="searchInput"
             v-model="query"
             type="text"
+            aria-label="Поиск разделов и модулей"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="isOpen ? 'true' : 'false'"
+            :aria-controls="resultsListId"
+            :aria-activedescendant="activeOptionId"
             placeholder="Поиск разделов и модулей... (↑↓ стрелки, Enter выбор)"
             class="flex-1 bg-transparent border-none text-[var(--arc-text-primary)] text-sm outline-none placeholder-[var(--arc-text-muted)] font-mono tracking-wide"
             @keydown.down.prevent="moveSelection(1)"
@@ -36,39 +49,50 @@
 
         <!-- Results List -->
         <div class="flex-1 overflow-y-auto p-2 no-scrollbar">
-          <div 
+          <div
             v-if="filteredTabs.length === 0"
+            role="status"
+            aria-live="polite"
             class="py-8 text-center text-xs font-mono text-[var(--arc-text-muted)] uppercase tracking-widest"
           >
             Ничего не найдено
           </div>
-          
-          <button
-            v-for="(item, idx) in filteredTabs"
-            :key="item.name"
-            @click="selectTab(item.name)"
-            @mouseenter="selectedIndex = idx"
-            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[10px] transition duration-150 text-left cursor-pointer"
-            :class="[
-              selectedIndex === idx 
-                ? 'bg-[var(--arc-selected)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)]' 
-                : 'border border-transparent text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)]'
-            ]"
+
+          <div
+            :id="resultsListId"
+            role="listbox"
+            aria-label="Результаты поиска"
           >
-            <div class="flex items-center gap-3 min-w-0">
-              <component 
-                :is="item.icon" 
-                class="w-4.5 h-4.5 shrink-0"
-                :class="[selectedIndex === idx ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)]']"
-              />
-              <span class="font-mono text-xs uppercase tracking-wider truncate">{{ item.label }}</span>
+            <div
+              v-for="(item, idx) in filteredTabs"
+              :key="item.name"
+              :id="getOptionId(item.name)"
+              role="option"
+              :aria-selected="selectedIndex === idx ? 'true' : 'false'"
+              @click="selectTab(item.name)"
+              @mouseenter="selectedIndex = idx"
+              class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[10px] transition duration-150 text-left cursor-pointer"
+              :class="[
+                selectedIndex === idx
+                  ? 'bg-[var(--arc-selected)] border border-[var(--arc-hairline)] text-[var(--arc-text-primary)]'
+                  : 'border border-transparent text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)]'
+              ]"
+            >
+              <div class="flex items-center gap-3 min-w-0">
+                <component
+                  :is="item.icon"
+                  class="w-4.5 h-4.5 shrink-0"
+                  :class="[selectedIndex === idx ? 'text-[var(--accent)]' : 'text-[var(--arc-text-muted)]']"
+                />
+                <span class="font-mono text-xs uppercase tracking-wider truncate">{{ item.label }}</span>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0 font-mono text-xs text-[var(--arc-text-muted)] uppercase">
+                <span v-if="selectedIndex === idx" class="text-[var(--accent)] font-bold">ВЫБРАТЬ ↵</span>
+                <span v-else>РАЗДЕЛ</span>
+              </div>
             </div>
-            
-            <div class="flex items-center gap-1.5 shrink-0 font-mono text-xs text-[var(--arc-text-muted)] uppercase">
-              <span v-if="selectedIndex === idx" class="text-[var(--accent)] font-bold">ВЫБРАТЬ ↵</span>
-              <span v-else>РАЗДЕЛ</span>
-            </div>
-          </button>
+          </div>
         </div>
 
         <!-- Footer Info -->
@@ -95,6 +119,10 @@ import {
   type NavPresentationDef
 } from '../../config/navigation.registry';
 import { getNavigationIcon } from '../../config/navigation.icons';
+import { restoreModalFocusSafely, trapModalTabFocus } from './arc-modal.helpers';
+
+const resultsListId = 'spotlight-results-list';
+const getOptionId = (name: string) => `spotlight-option-${name}`;
 
 const uiStore = useUIStore();
 const { navigateToSection } = useSettingsNav();
@@ -102,6 +130,8 @@ const isOpen = ref(false);
 const query = ref('');
 const selectedIndex = ref(0);
 const searchInput = ref<HTMLInputElement | null>(null);
+const dialogPanel = ref<HTMLElement | null>(null);
+let previouslyFocusedElement: HTMLElement | null = null;
 
 const tabsList = computed(() =>
   getSpotlightNavigationItems().map((item: NavPresentationDef) => ({
@@ -124,12 +154,48 @@ const filteredTabs = computed(() => {
   );
 });
 
+const activeOptionId = computed(() => {
+  const item = filteredTabs.value[selectedIndex.value];
+  return item ? getOptionId(item.name) : undefined;
+});
+
 watch(query, () => {
   selectedIndex.value = 0;
 });
 
+function getFocusableElements(): HTMLElement[] {
+  if (!dialogPanel.value) return [];
+  return Array.from(
+    dialogPanel.value.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
+
+function handleDialogKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Tab' || !dialogPanel.value) return;
+  const focusables = getFocusableElements();
+  const result = trapModalTabFocus(
+    focusables,
+    document.activeElement as HTMLElement | null,
+    dialogPanel.value,
+    e.shiftKey
+  );
+  if (result.handled) {
+    e.preventDefault();
+  }
+}
+
 const open = () => {
-  isOpen.value = true;
+  if (!isOpen.value) {
+    if (typeof document !== 'undefined') {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && !dialogPanel.value?.contains(active)) {
+        previouslyFocusedElement = active;
+      }
+    }
+    isOpen.value = true;
+  }
   query.value = '';
   selectedIndex.value = 0;
   nextTick(() => {
@@ -140,7 +206,13 @@ const open = () => {
 };
 
 const close = () => {
+  if (!isOpen.value) return;
   isOpen.value = false;
+  const target = previouslyFocusedElement;
+  previouslyFocusedElement = null;
+  nextTick(() => {
+    restoreModalFocusSafely(target);
+  });
 };
 
 const moveSelection = (direction: number) => {
@@ -200,6 +272,10 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeyDown);
   window.removeEventListener('open-spotlight', handleOpenEvent);
+  if (previouslyFocusedElement) {
+    restoreModalFocusSafely(previouslyFocusedElement);
+    previouslyFocusedElement = null;
+  }
 });
 </script>
 
