@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onUnmounted } from 'vue';
 import { Sparkles, Activity, Search, Plus, Globe } from 'lucide-vue-next';
 import { PRESETS, ProviderPreset } from './presetsData';
 import ArcModal from '../../../../../components/ui/ArcModal.vue';
+import {
+  getPresetHealthBadge,
+  probePresetHealth,
+  type PresetHealthStatus
+} from './preset-health.helper';
 
 const emit = defineEmits<{
   (e: 'select-preset', preset: ProviderPreset): void;
@@ -11,7 +16,10 @@ const emit = defineEmits<{
 const showAddMenu = ref(false);
 const presetSearchQuery = ref('');
 const selectedCategory = ref<'all' | 'free' | 'local' | 'cloud'>('all');
-const presetHealthStatus = ref<Record<string, 'checking' | 'online' | 'offline'>>({});
+const presetHealthStatus = ref<Record<string, PresetHealthStatus>>({});
+let isMounted = true;
+let healthRunId = 0;
+let activeControllers: AbortController[] = [];
 
 const filteredPresets = computed(() => {
   let list = PRESETS;
@@ -35,34 +43,50 @@ const filteredPresets = computed(() => {
   );
 });
 
-const checkPresetHealth = async (preset: ProviderPreset) => {
-  if (!preset.endpoint) return;
-  presetHealthStatus.value[preset.name] = 'checking';
-  try {
-    if (preset.type === 'local') {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1500);
-      const url = new URL(preset.endpoint);
-      const host = url.hostname === 'localhost' ? '127.0.0.1' : url.hostname;
-      const probeUrl = `${url.protocol}//${host}:${url.port || (url.protocol === 'https:' ? 443 : 80)}/`;
-      await fetch(probeUrl, { method: 'GET', mode: 'no-cors', signal: controller.signal });
-      clearTimeout(timeoutId);
-      presetHealthStatus.value[preset.name] = 'online';
-    } else {
-      presetHealthStatus.value[preset.name] = 'online';
-    }
-  } catch (e) {
-    presetHealthStatus.value[preset.name] = 'offline';
-  }
+const abortPendingHealthChecks = () => {
+  activeControllers.forEach(controller => controller.abort());
+  activeControllers = [];
 };
 
 const checkAllPresetsHealth = () => {
-  PRESETS.forEach(p => {
-    if (p.type === 'local') {
-      checkPresetHealth(p);
+  const runId = ++healthRunId;
+  abortPendingHealthChecks();
+
+  PRESETS.forEach((preset) => {
+    if (preset.type !== 'local') {
+      presetHealthStatus.value[preset.name] = 'unverified';
+      return;
     }
+
+    const controller = new AbortController();
+    activeControllers.push(controller);
+    presetHealthStatus.value[preset.name] = 'checking';
+
+    probePresetHealth(preset, { signal: controller.signal })
+      .then((result) => {
+        if (isMounted && runId === healthRunId && result !== null) {
+          presetHealthStatus.value[preset.name] = result;
+        }
+      })
+      .catch(() => {
+        if (isMounted && runId === healthRunId) {
+          presetHealthStatus.value[preset.name] = 'offline';
+        }
+      })
+      .finally(() => {
+        const idx = activeControllers.indexOf(controller);
+        if (idx !== -1) {
+          activeControllers.splice(idx, 1);
+        }
+      });
   });
 };
+
+onUnmounted(() => {
+  isMounted = false;
+  healthRunId++;
+  abortPendingHealthChecks();
+});
 
 const toggleAddMenu = () => {
   showAddMenu.value = !showAddMenu.value;
@@ -123,7 +147,7 @@ const handleSelectPreset = (preset: ProviderPreset) => {
             type="button"
             @click="checkAllPresetsHealth" 
             class="min-h-[44px] sm:min-h-[40px] shrink-0 text-xs font-sans font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] bg-[var(--arc-block)] hover:bg-[var(--arc-hover)] px-5 py-2 rounded-[12px] border border-[var(--arc-hairline)] hover:border-[var(--arc-edge-strong)] transition flex items-center justify-center gap-2 cursor-pointer outline-none"
-            title="Автопроверка онлайн-статуса эндпоинтов"
+            title="Проверка доступности локальных портов"
           >
             <Activity class="w-4 h-4 opacity-70" />
             Сетевой пинг
@@ -215,19 +239,16 @@ const handleSelectPreset = (preset: ProviderPreset) => {
                   <!-- Health Indicator -->
                   <span 
                     v-if="presetHealthStatus[preset.name]"
+                    data-testid="preset-health-badge"
+                    :title="getPresetHealthBadge(presetHealthStatus[preset.name]).title"
                     class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[var(--arc-block)] border border-[var(--arc-hairline)] text-xs font-mono uppercase tracking-wider shrink-0"
-                    :class="{
-                      'text-[var(--arc-text-secondary)]': presetHealthStatus[preset.name] === 'online',
-                      'text-[var(--status-err)]': presetHealthStatus[preset.name] === 'offline',
-                      'text-[var(--status-warn)] animate-pulse': presetHealthStatus[preset.name] === 'checking'
-                    }"
+                    :class="getPresetHealthBadge(presetHealthStatus[preset.name]).textClass"
                   >
-                    <span class="w-1.5 h-1.5 rounded-full" :class="{
-                      'bg-[var(--status-ok)]': presetHealthStatus[preset.name] === 'online',
-                      'bg-[var(--status-err)]': presetHealthStatus[preset.name] === 'offline',
-                      'bg-[var(--status-warn)]': presetHealthStatus[preset.name] === 'checking'
-                    }"></span>
-                    {{ presetHealthStatus[preset.name] === 'online' ? 'ОНЛАЙН' : presetHealthStatus[preset.name] === 'offline' ? 'ОШИБКА' : 'ПИНГ' }}
+                    <span
+                      class="w-1.5 h-1.5 rounded-full"
+                      :class="getPresetHealthBadge(presetHealthStatus[preset.name]).dotClass"
+                    ></span>
+                    {{ getPresetHealthBadge(presetHealthStatus[preset.name]).text }}
                   </span>
                 </div>
                 <span class="text-xs font-sans text-[var(--arc-text-muted)] truncate w-full transition-colors" :title="preset.freeTierInfo || preset.endpoint">{{ preset.freeTierInfo || preset.endpoint }}</span>
