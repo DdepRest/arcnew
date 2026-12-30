@@ -87,6 +87,9 @@ export async function probePresetHealth(
     if (externallyAborted || externalSignal?.aborted) {
       return null;
     }
+    if (timedOut) {
+      return 'offline';
+    }
     return classifyPresetProbeResult(response);
   } catch {
     if (externallyAborted || externalSignal?.aborted) {

@@ -214,6 +214,39 @@ describe('probePresetHealth', () => {
     expect(removeListenerSpy).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 
+  it('returns offline when timeout aborts internal signal but fetchImpl resolves later', async () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const controller = new AbortController();
+    const removeListenerSpy = vi.spyOn(controller.signal, 'removeEventListener');
+    let resolveFetch!: (value: Response) => void;
+    let internalSignalAborted = false;
+
+    const fetchImpl = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => {
+        internalSignalAborted = true;
+      }, { once: true });
+      return new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const promise = probePresetHealth(createLocalPreset(), {
+      signal: controller.signal,
+      fetchImpl: fetchImpl as unknown as typeof fetch
+    });
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_PRESET_PROBE_TIMEOUT_MS);
+    expect(internalSignalAborted).toBe(true);
+
+    resolveFetch({ type: 'opaque', status: 0 } as Response);
+    const result = await promise;
+
+    expect(result).toBe('offline');
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+    expect(removeListenerSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+
   it('returns null when external abort cancels a pending request and cleans up timer and listener', async () => {
     vi.useFakeTimers();
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
