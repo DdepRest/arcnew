@@ -70,7 +70,7 @@
         <button
           @click="analyzeCurrentFrame"
           type="button"
-          :disabled="isAnalyzing"
+          :disabled="isAnalyzing || readinessState !== 'ready'"
           data-testid="vision-analyze-frame"
           class="text-xs font-mono border border-[var(--arc-hairline)] rounded-[10px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-primary)] disabled:opacity-50 px-3 py-1.5 cursor-pointer transition uppercase flex items-center gap-1.5"
         >
@@ -102,29 +102,9 @@
       <div class="flex items-center gap-2 text-xs font-mono text-[var(--arc-text-machine)] uppercase tracking-wider">
         <span
           class="w-1.5 h-1.5 rounded-full"
-          :class="
-            isAnalyzing
-              ? 'bg-[var(--status-warn)] animate-pulse'
-              : analysisError
-                ? 'bg-[var(--status-err)]'
-                : analysisResult
-                  ? 'bg-[var(--status-ok)]'
-                  : 'bg-[var(--status-off)]'
-          "
+          :class="readinessPresentation.dotClass"
         ></span>
-        <span>
-          {{
-            isAnalyzing
-              ? 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ОБРАБОТКА КАДРА'
-              : analysisError
-                ? 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ОШИБКА'
-                : analysisResult
-                  ? `МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ГОТОВ${analysisModel ? ` (${analysisModel})` : ''}`
-                  : isCameraActive
-                    ? 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ГОТОВ К ЗАХВАТУ КАДРА'
-                    : 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ОЖИДАНИЕ КАМЕРЫ'
-          }}
-        </span>
+        <span>{{ readinessPresentation.label }}</span>
       </div>
       <p
         v-if="analysisError"
@@ -143,15 +123,31 @@
       <p v-else class="text-xs text-[var(--arc-text-hint)] font-sans max-w-[460px] leading-relaxed">
         Включите оптический канал и нажмите «АНАЛИЗ КАДРА» для мультимодального распознавания текущего кадра камеры через настроенный контур Gemini Vision.
       </p>
+      <button
+        v-if="readinessState !== 'ready' && readinessState !== 'checking' && !isAnalyzing"
+        type="button"
+        data-testid="vision-retry-readiness"
+        :disabled="isAnalyzing || readinessState === 'checking'"
+        @click="refreshVisionReadiness"
+        class="mt-1 text-xs font-mono border border-[var(--arc-hairline)] rounded-[10px] px-3 py-1.5 bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] text-[var(--arc-text-primary)] disabled:opacity-50 tracking-wider cursor-pointer transition uppercase"
+      >
+        ПОВТОРИТЬ ПРОВЕРКУ
+      </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { Camera } from 'lucide-vue-next';
 import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
 import WorkspaceStatusPill from '../../../components/workspace/WorkspaceStatusPill.vue';
+import {
+  checkVisionReadiness,
+  getVisionReadinessPresentation,
+  type VisionReadinessResult,
+  type VisionReadinessState
+} from '../logic/vision-readiness.helper';
 
 const props = defineProps<{
   isCameraActive?: boolean;
@@ -169,22 +165,86 @@ const isAnalyzing = ref(false);
 const analysisResult = ref<string | null>(null);
 const analysisError = ref<string | null>(null);
 const analysisModel = ref<string | null>(null);
+const readinessState = ref<VisionReadinessState>('checking');
+const readinessModel = ref<string | null>(null);
+const readinessError = ref<string | null>(null);
+
+let isMounted = true;
+let readinessRequestId = 0;
+let isPreflightError = false;
+
+const readinessPresentation = computed(() =>
+  getVisionReadinessPresentation({
+    isCameraActive: Boolean(props.isCameraActive),
+    isAnalyzing: isAnalyzing.value,
+    analysisError: analysisError.value,
+    analysisResult: analysisResult.value,
+    analysisModel: analysisModel.value,
+    readinessState: readinessState.value
+  })
+);
+
+async function refreshVisionReadiness(): Promise<VisionReadinessResult> {
+  if (isAnalyzing.value) {
+    return {
+      state: readinessState.value,
+      model: readinessModel.value,
+      error: readinessError.value
+    };
+  }
+
+  const requestId = ++readinessRequestId;
+  readinessState.value = 'checking';
+  readinessError.value = null;
+
+  const api = typeof window !== 'undefined' ? window.api : undefined;
+  const result = await checkVisionReadiness(api);
+
+  if (isMounted && requestId === readinessRequestId) {
+    readinessState.value = result.state;
+    readinessModel.value = result.model;
+    readinessError.value = result.error;
+    if (result.state === 'ready' && isPreflightError) {
+      analysisError.value = null;
+      isPreflightError = false;
+    }
+  }
+
+  return result;
+}
 
 async function analyzeCurrentFrame() {
-  if (isAnalyzing.value) return;
-  analysisError.value = null;
+  if (isAnalyzing.value || readinessState.value !== 'ready') return;
 
   const videoEl = videoPlayerRef.value;
   if (!videoEl || !props.isCameraActive) {
+    isPreflightError = false;
     analysisError.value = 'Камера не активна.';
     return;
   }
 
-  const analyzeFn = window.api?.analyzeVision;
-  if (typeof analyzeFn !== 'function') {
-    analysisError.value = 'Канал мультимодального анализа (window.api.analyzeVision) недоступен.';
+  const preflight = await refreshVisionReadiness();
+  if (!isMounted || !props.isCameraActive || preflight.state !== 'ready' || readinessState.value !== 'ready') {
+    if (isMounted && preflight.state !== 'ready') {
+      isPreflightError = true;
+      analysisError.value = preflight.error || 'Анализ недоступен: готовность модуля не подтверждена.';
+    }
     return;
   }
+
+  const analyzeFn = typeof window !== 'undefined' ? window.api?.analyzeVision : undefined;
+  if (typeof analyzeFn !== 'function') {
+    const unavailableMessage = 'Канал мультимодального анализа (window.api.analyzeVision) недоступен.';
+    readinessState.value = 'unavailable';
+    readinessModel.value = null;
+    readinessError.value = unavailableMessage;
+    isPreflightError = true;
+    analysisError.value = unavailableMessage;
+    return;
+  }
+
+  isPreflightError = false;
+  analysisError.value = null;
 
   try {
     isAnalyzing.value = true;
@@ -205,6 +265,7 @@ async function analyzeCurrentFrame() {
       imageBase64: dataUrl,
       mimeType: 'image/jpeg'
     });
+    if (!isMounted) return;
 
     if (typeof response === 'string') {
       analysisResult.value = response;
@@ -216,9 +277,13 @@ async function analyzeCurrentFrame() {
       analysisError.value = response?.error || 'Не удалось выполнить анализ кадра.';
     }
   } catch (err: any) {
-    analysisError.value = err?.message || 'Ошибка при захвате или отправке кадра.';
+    if (isMounted) {
+      analysisError.value = err?.message || 'Ошибка при захвате или отправке кадра.';
+    }
   } finally {
-    isAnalyzing.value = false;
+    if (isMounted) {
+      isAnalyzing.value = false;
+    }
   }
 }
 
@@ -247,7 +312,14 @@ watch(
   { immediate: true }
 );
 
+onMounted(() => {
+  isMounted = true;
+  void refreshVisionReadiness();
+});
+
 onUnmounted(() => {
+  isMounted = false;
+  readinessRequestId++;
   if (videoPlayerRef.value) {
     videoPlayerRef.value.srcObject = null;
   }

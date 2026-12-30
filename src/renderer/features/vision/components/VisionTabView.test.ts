@@ -6,6 +6,10 @@ import { parse as parseSfc, compileTemplate } from '@vue/compiler-sfc';
 import * as ts from 'typescript';
 import fs from 'fs';
 import path from 'path';
+import {
+  getVisionReadinessPresentation,
+  type VisionReadinessState
+} from '../logic/vision-readiness.helper';
 
 const StubIcon = defineComponent({ render: () => VueRuntime.h('svg') });
 
@@ -38,7 +42,16 @@ describe('ARC-142 P3.6: VisionTabView migrated to WorkspaceHeader and WorkspaceS
     });
     const render = new Function('Vue', transpiled.outputText)(VueRuntime);
 
-    const Harness = (active: boolean) => defineComponent({
+    interface HarnessOptions {
+      active: boolean;
+      readinessState?: VisionReadinessState;
+      isAnalyzing?: boolean;
+      analysisError?: string | null;
+      analysisResult?: string | null;
+      analysisModel?: string | null;
+    }
+
+    const Harness = (opts: HarnessOptions) => defineComponent({
       components: {
         Camera: StubIcon,
         WorkspaceHeader: defineComponent({
@@ -66,21 +79,42 @@ describe('ARC-142 P3.6: VisionTabView migrated to WorkspaceHeader and WorkspaceS
         })
       },
       setup() {
+        const readinessState = opts.readinessState ?? 'ready';
+        const isAnalyzing = opts.isAnalyzing ?? false;
+        const analysisError = opts.analysisError ?? null;
+        const analysisResult = opts.analysisResult ?? null;
+        const analysisModel = opts.analysisModel ?? null;
         return {
           Camera: StubIcon,
-          isCameraActive: active,
-          isAnalyzing: false,
-          analysisError: null,
-          analysisResult: null,
-          analysisModel: null,
+          isCameraActive: opts.active,
+          isAnalyzing,
+          analysisError,
+          analysisResult,
+          analysisModel,
+          readinessState,
+          readinessPresentation: getVisionReadinessPresentation({
+            isCameraActive: opts.active,
+            isAnalyzing,
+            analysisError,
+            analysisResult,
+            analysisModel,
+            readinessState
+          }),
           localizations: {},
-          analyzeCurrentFrame: () => {}
+          analyzeCurrentFrame: () => {},
+          refreshVisionReadiness: () => {}
         };
       },
       render
     });
 
-    const inactiveHtml = await renderToString(createSSRApp(Harness(false)));
+    const extractButtonTag = (html: string, testId: string): string => {
+      const match = html.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`));
+      return match ? match[0] : '';
+    };
+    const hasDisabledAttr = (tag: string): boolean => /\sdisabled(?:=""|(?=\s|>))/.test(tag);
+
+    const inactiveHtml = await renderToString(createSSRApp(Harness({ active: false, readinessState: 'ready' })));
     expect(inactiveHtml).toContain('data-testid="workspace-header"');
     expect(inactiveHtml).toContain('data-exit-testid="vision-exit-to-core"');
     expect(inactiveHtml).toContain('data-padded="false"');
@@ -88,11 +122,72 @@ describe('ARC-142 P3.6: VisionTabView migrated to WorkspaceHeader and WorkspaceS
     expect(inactiveHtml).toContain('data-tone="off"');
     expect(inactiveHtml).toContain('data-pulse="false"');
     expect(inactiveHtml).toContain('КАМЕРА ОТКЛЮЧЕНА');
+    expect(inactiveHtml).toContain('МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ОЖИДАНИЕ КАМЕРЫ');
+    expect(inactiveHtml).not.toContain('ГОТОВ К ЗАХВАТУ КАДРА');
+    expect(inactiveHtml).not.toContain('data-testid="vision-retry-readiness"');
 
-    const activeHtml = await renderToString(createSSRApp(Harness(true)));
-    expect(activeHtml).toContain('data-tone="ok"');
-    expect(activeHtml).toContain('data-pulse="true"');
-    expect(activeHtml).toContain('КАМЕРА АКТИВНА');
-    expect(activeHtml).toContain('data-testid="vision-analyze-frame"');
+    const activeReadyHtml = await renderToString(createSSRApp(Harness({ active: true, readinessState: 'ready' })));
+    expect(activeReadyHtml).toContain('data-tone="ok"');
+    expect(activeReadyHtml).toContain('data-pulse="true"');
+    expect(activeReadyHtml).toContain('КАМЕРА АКТИВНА');
+    expect(activeReadyHtml).toContain('МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ГОТОВ К ЗАХВАТУ КАДРА');
+    expect(activeReadyHtml).not.toContain('data-testid="vision-retry-readiness"');
+    const readyAnalyzeTag = extractButtonTag(activeReadyHtml, 'vision-analyze-frame');
+    expect(readyAnalyzeTag).not.toBe('');
+    expect(hasDisabledAttr(readyAnalyzeTag)).toBe(false);
+
+    // All unconfirmed readiness states disable analyze and never claim ready-to-capture
+    const unconfirmedCases: Array<{ state: VisionReadinessState; label: string; expectRetry: boolean }> = [
+      { state: 'checking', label: 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: ПРОВЕРКА КОНФИГУРАЦИИ', expectRetry: false },
+      { state: 'missing_key', label: 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: КЛЮЧ GEMINI НЕ НАСТРОЕН', expectRetry: true },
+      { state: 'unavailable', label: 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: КАНАЛ НЕДОСТУПЕН', expectRetry: true },
+      { state: 'unknown', label: 'МОДУЛЬ МУЛЬТИМОДАЛЬНОГО АНАЛИЗА: СТАТУС НЕИЗВЕСТЕН', expectRetry: true }
+    ];
+    for (const testCase of unconfirmedCases) {
+      const html = await renderToString(createSSRApp(Harness({ active: true, readinessState: testCase.state })));
+      expect(html).toContain('КАМЕРА АКТИВНА');
+      expect(html).toContain('data-tone="ok"');
+      expect(html).toContain(testCase.label);
+      expect(html).not.toContain('ГОТОВ К ЗАХВАТУ КАДРА');
+      expect(hasDisabledAttr(extractButtonTag(html, 'vision-analyze-frame'))).toBe(true);
+      if (testCase.expectRetry) {
+        const retryTag = extractButtonTag(html, 'vision-retry-readiness');
+        expect(retryTag).not.toBe('');
+        expect(hasDisabledAttr(retryTag)).toBe(false);
+        expect(html).toContain('ПОВТОРИТЬ ПРОВЕРКУ');
+      } else {
+        expect(html).not.toContain('data-testid="vision-retry-readiness"');
+      }
+    }
+
+    // Retry also remains available when camera is inactive
+    const inactiveMissingKeyHtml = await renderToString(createSSRApp(Harness({ active: false, readinessState: 'missing_key' })));
+    expect(inactiveMissingKeyHtml).toContain('КАМЕРА ОТКЛЮЧЕНА');
+    expect(inactiveMissingKeyHtml).toContain('КЛЮЧ GEMINI НЕ НАСТРОЕН');
+    expect(inactiveMissingKeyHtml).toContain('data-testid="vision-retry-readiness"');
+
+    // Analyzing disables analyze button and hides retry
+    const analyzingHtml = await renderToString(createSSRApp(Harness({ active: true, readinessState: 'ready', isAnalyzing: true })));
+    expect(analyzingHtml).toContain('ОБРАБОТКА КАДРА');
+    expect(hasDisabledAttr(extractButtonTag(analyzingHtml, 'vision-analyze-frame'))).toBe(true);
+    expect(analyzingHtml).not.toContain('data-testid="vision-retry-readiness"');
+
+    // analysisError remains visible even while readiness line reports missing_key
+    const missingKeyWithErrorHtml = await renderToString(
+      createSSRApp(Harness({ active: true, readinessState: 'missing_key', analysisError: 'Ключ Gemini API не настроен.' }))
+    );
+    expect(missingKeyWithErrorHtml).toContain('КЛЮЧ GEMINI НЕ НАСТРОЕН');
+    expect(missingKeyWithErrorHtml).not.toContain('АНАЛИЗА: ОШИБКА');
+    expect(missingKeyWithErrorHtml).toContain('data-testid="vision-analysis-error"');
+    expect(missingKeyWithErrorHtml).toContain('Ключ Gemini API не настроен.');
+
+    // Existing analysisResult remains visible if readiness later changes to unknown
+    const unknownWithResultHtml = await renderToString(
+      createSSRApp(Harness({ active: true, readinessState: 'unknown', analysisResult: 'Сохранённый результат анализа', analysisModel: 'gemini-2.5-flash' }))
+    );
+    expect(unknownWithResultHtml).toContain('СТАТУС НЕИЗВЕСТЕН');
+    expect(unknownWithResultHtml).not.toContain('АНАЛИЗА: ГОТОВ');
+    expect(unknownWithResultHtml).toContain('data-testid="vision-analysis-result"');
+    expect(unknownWithResultHtml).toContain('Сохранённый результат анализа');
   });
 });
