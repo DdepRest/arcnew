@@ -6,6 +6,10 @@ import { parse as parseSfc, compileTemplate } from '@vue/compiler-sfc';
 import * as ts from 'typescript';
 import fs from 'fs';
 import path from 'path';
+import {
+  resolveTranscriptionReadinessStatus,
+  type TranscriptionReadinessInput
+} from '../logic/transcription-pure.helper';
 
 const StubIcon = defineComponent({ render: () => VueRuntime.h('svg') });
 const StubPanel = defineComponent({ render: () => VueRuntime.h('div') });
@@ -38,7 +42,7 @@ describe('ARC-142 P3.7: TranscriptionView migrated to WorkspaceHeader and Worksp
     });
     const render = new Function('Vue', transpiled.outputText)(VueRuntime);
 
-    const Harness = (processing: boolean) => defineComponent({
+    const Harness = (input: TranscriptionReadinessInput) => defineComponent({
       components: {
         Cpu: StubIcon,
         TranscriptionSourcePanel: StubPanel,
@@ -71,7 +75,8 @@ describe('ARC-142 P3.7: TranscriptionView migrated to WorkspaceHeader and Worksp
           FileAudio: StubIcon,
           selectedDevice: 'cuda',
           gpuName: 'RTX 4090',
-          isProcessing: processing,
+          isProcessing: input.isProcessing,
+          coreStatus: resolveTranscriptionReadinessStatus(input),
           selectedFile: null,
           dragOver: false,
           audioUrl: null,
@@ -79,12 +84,14 @@ describe('ARC-142 P3.7: TranscriptionView migrated to WorkspaceHeader and Worksp
           playerCurrentTime: 0,
           playerDuration: 0,
           models: [],
-          selectedModelId: '',
+          selectedModelId: input.isCloudSelected ? 'gemini-2.5-flash' : 'Xenova/whisper-small',
           modelDownloadedMap: {},
-          isDownloading: false,
+          localModelStatusMap: {},
+          multimodalConfigStatus: input.multimodalConfigStatus,
+          isDownloading: input.isDownloading,
           downloadPercentage: 0,
           activeDownloadFile: '',
-          isCloudSelected: false,
+          isCloudSelected: input.isCloudSelected,
           deviceInfo: null,
           gpuWarningActive: false,
           gpuWarningMessage: '',
@@ -124,19 +131,29 @@ describe('ARC-142 P3.7: TranscriptionView migrated to WorkspaceHeader and Worksp
       render
     });
 
-    const readyHtml = await renderToString(createSSRApp(Harness(false)));
-    expect(readyHtml).toContain('data-testid="workspace-header"');
-    expect(readyHtml).toContain('data-exit-testid="transcription-exit-to-core"');
-    expect(readyHtml).toContain('Анализ медиа и транскрибация');
-    expect(readyHtml).toContain('RTX 4090');
-    expect(readyHtml).toContain('data-testid="transcription-core-status"');
-    expect(readyHtml).toContain('data-tone="ok"');
-    expect(readyHtml).toContain('data-pulse="false"');
-    expect(readyHtml).toContain('ГОТОВ К РАБОТЕ');
+    const cases: Array<{ input: TranscriptionReadinessInput; label: string; tone: string; pulse: string }> = [
+      { input: { isDownloading: true, isProcessing: true, isCloudSelected: false, localModelStatus: 'missing', multimodalConfigStatus: 'unknown' }, label: 'ЗАГРУЗКА МОДЕЛИ', tone: 'warn', pulse: 'true' },
+      { input: { isDownloading: false, isProcessing: true, isCloudSelected: true, localModelStatus: 'downloaded', multimodalConfigStatus: 'ready' }, label: 'ОБРАБОТКА ПОТОКА', tone: 'warn', pulse: 'true' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'checking', multimodalConfigStatus: 'ready' }, label: 'ПРОВЕРКА МОДЕЛИ', tone: 'warn', pulse: 'true' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'missing', multimodalConfigStatus: 'ready' }, label: 'МОДЕЛЬ НЕ СКАЧАНА', tone: 'warn', pulse: 'false' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'unknown', multimodalConfigStatus: 'ready' }, label: 'СТАТУС МОДЕЛИ НЕИЗВЕСТЕН', tone: 'off', pulse: 'false' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'downloaded', multimodalConfigStatus: 'missing_key' }, label: 'ГОТОВ К РАБОТЕ', tone: 'ok', pulse: 'false' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: 'downloaded', multimodalConfigStatus: 'checking' }, label: 'ПРОВЕРКА ДОСТУПНОСТИ', tone: 'warn', pulse: 'true' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: 'downloaded', multimodalConfigStatus: 'missing_key' }, label: 'API-КЛЮЧ НЕДОСТУПЕН', tone: 'err', pulse: 'false' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: 'downloaded', multimodalConfigStatus: 'unknown' }, label: 'СТАТУС НЕИЗВЕСТЕН', tone: 'off', pulse: 'false' },
+      { input: { isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: 'missing', multimodalConfigStatus: 'ready' }, label: 'ГОТОВ К РАБОТЕ', tone: 'ok', pulse: 'false' }
+    ];
 
-    const busyHtml = await renderToString(createSSRApp(Harness(true)));
-    expect(busyHtml).toContain('data-tone="warn"');
-    expect(busyHtml).toContain('data-pulse="true"');
-    expect(busyHtml).toContain('ОБРАБОТКА ПОТОКА');
+    for (const testCase of cases) {
+      const html = await renderToString(createSSRApp(Harness(testCase.input)));
+      expect(html).toContain('data-testid="workspace-header"');
+      expect(html).toContain('data-exit-testid="transcription-exit-to-core"');
+      expect(html).toContain('Анализ медиа и транскрибация');
+      expect(html).toContain('RTX 4090');
+      expect(html).toContain('data-testid="transcription-core-status"');
+      expect(html).toContain(`data-tone="${testCase.tone}"`);
+      expect(html).toContain(`data-pulse="${testCase.pulse}"`);
+      expect(html).toContain(testCase.label);
+    }
   });
 });

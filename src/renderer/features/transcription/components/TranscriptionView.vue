@@ -17,9 +17,9 @@
         </div>
 
         <WorkspaceStatusPill
-          :label="isProcessing ? 'ОБРАБОТКА ПОТОКА' : 'ГОТОВ К РАБОТЕ'"
-          :tone="isProcessing ? 'warn' : 'ok'"
-          :pulse="isProcessing"
+          :label="coreStatus.label"
+          :tone="coreStatus.tone"
+          :pulse="coreStatus.pulse"
           test-id="transcription-core-status"
         />
       </template>
@@ -91,10 +91,12 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { FileAudio, Cpu } from 'lucide-vue-next';
 import WorkspaceHeader from '../../../components/workspace/WorkspaceHeader.vue';
 import WorkspaceStatusPill from '../../../components/workspace/WorkspaceStatusPill.vue';
 import { useTranscription } from '../composables/useTranscription';
+import { resolveTranscriptionReadinessStatus } from '../logic/transcription-pure.helper';
 import TranscriptionSourcePanel from './TranscriptionSourcePanel.vue';
 import TranscriptionTimelinePanel from './TranscriptionTimelinePanel.vue';
 
@@ -117,6 +119,8 @@ const {
   showDebug,
   debugLogs,
   modelDownloadedMap,
+  localModelStatusMap,
+  multimodalConfigStatus,
   isDownloading,
   activeDownloadFile,
   downloadPercentage,
@@ -150,6 +154,14 @@ const {
   formatBytes,
   formatTime
 } = useTranscription();
+
+const coreStatus = computed(() => resolveTranscriptionReadinessStatus({
+  isProcessing: isProcessing.value,
+  isDownloading: isDownloading.value,
+  isCloudSelected: isCloudSelected.value,
+  localModelStatus: localModelStatusMap.value[selectedModelId.value] ?? 'unknown',
+  multimodalConfigStatus: multimodalConfigStatus.value
+}));
 </script>
 
 <style scoped>

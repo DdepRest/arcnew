@@ -253,4 +253,214 @@ describe('useTranscription composable', () => {
     expect(state.transcriptText.value).toBe('');
     expect(state.transcriptSegments.value).toEqual([]);
   });
+
+  it('tracks multimodalConfigStatus transitions including strict hasKey validation, missing API, error, and unmount', async () => {
+    let resolveConfig!: (val: any) => void;
+    const pendingConfig = new Promise((r) => { resolveConfig = r; });
+
+    (globalThis as any).window = { api: { getMultimodalModel: vi.fn(() => pendingConfig) } };
+    const checking = useTranscription();
+    expect(checking.multimodalConfigStatus.value).toBe('checking');
+    const mountRun = mountedCallbacks[0]();
+    expect(checking.multimodalConfigStatus.value).toBe('checking');
+    unmountedCallbacks[0]();
+    resolveConfig({ model: 'gemini-2.5-pro', hasKey: true });
+    await mountRun;
+    expect(checking.multimodalConfigStatus.value).toBe('checking');
+
+    // Valid ready
+    mountedCallbacks = []; unmountedCallbacks = [];
+    (globalThis as any).window = { api: { getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-pro', hasKey: true }) } };
+    const ready = useTranscription();
+    await mountedCallbacks[0]();
+    expect(ready.multimodalConfigStatus.value).toBe('ready');
+    expect(ready.selectedModelId.value).toBe('gemini-2.5-pro');
+
+    // Valid missing_key
+    mountedCallbacks = []; unmountedCallbacks = [];
+    (globalThis as any).window = { api: { getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: false }) } };
+    const missing = useTranscription();
+    await mountedCallbacks[0]();
+    expect(missing.multimodalConfigStatus.value).toBe('missing_key');
+
+    // Missing API method
+    mountedCallbacks = []; unmountedCallbacks = [];
+    (globalThis as any).window = { api: {} };
+    const noApi = useTranscription();
+    await mountedCallbacks[0]();
+    expect(noApi.multimodalConfigStatus.value).toBe('unknown');
+
+    // Invalid model / malformed hasKey -> unknown without mutating selectedModelId
+    for (const badPayload of [
+      undefined,
+      { model: '', hasKey: false },
+      { model: '   ', hasKey: true },
+      { model: 'gemini-2.5-pro' },
+      { model: 'gemini-2.5-pro', hasKey: undefined },
+      { model: 'gemini-2.5-pro', hasKey: null },
+      { model: 'gemini-2.5-pro', hasKey: 'true' },
+      { model: 'gemini-2.5-pro', hasKey: 1 }
+    ]) {
+      mountedCallbacks = []; unmountedCallbacks = [];
+      (globalThis as any).window = { api: { getMultimodalModel: vi.fn().mockResolvedValue(badPayload) } };
+      const bad = useTranscription();
+      await mountedCallbacks[0]();
+      expect(bad.multimodalConfigStatus.value).toBe('unknown');
+      expect(bad.selectedModelId.value).toBe('gemini-2.5-flash');
+    }
+
+    // Rejected request -> unknown + warning log
+    mountedCallbacks = []; unmountedCallbacks = [];
+    (globalThis as any).window = { api: { getMultimodalModel: vi.fn().mockRejectedValue(new Error('IPC failure')) } };
+    const failed = useTranscription();
+    await mountedCallbacks[0]();
+    expect(failed.multimodalConfigStatus.value).toBe('unknown');
+    expect(failed.debugLogs.value.some((l) => l.includes('Failed to sync multimodal model'))).toBe(true);
+  });
+
+  it('finalizes all unconfirmed local models to unknown via finally when check API is missing', async () => {
+    (globalThis as any).window = { api: { getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: true }) } };
+    const state = useTranscription();
+    expect(state.localModelStatusMap.value).toEqual({
+      'Xenova/whisper-tiny': 'checking',
+      'Xenova/whisper-base': 'checking',
+      'Xenova/whisper-small': 'checking'
+    });
+    // Pre-confirm one model before mount finishes
+    state.modelDownloadedMap.value['Xenova/whisper-tiny'] = true;
+    await mountedCallbacks[0]();
+    expect(state.localModelStatusMap.value).toEqual({
+      'Xenova/whisper-tiny': 'downloaded',
+      'Xenova/whisper-base': 'unknown',
+      'Xenova/whisper-small': 'unknown'
+    });
+  });
+
+  it('handles per-model check failure while preserving earlier checked results and warning log', async () => {
+    (globalThis as any).window = {
+      api: {
+        getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: true }),
+        transcriptionCheckModel: vi.fn(async (id: string) => {
+          if (id === 'Xenova/whisper-tiny') return true;
+          if (id === 'Xenova/whisper-base') throw new Error('disk read error');
+          return false;
+        })
+      }
+    };
+    const state = useTranscription();
+    await mountedCallbacks[0]();
+    expect(state.localModelStatusMap.value).toEqual({
+      'Xenova/whisper-tiny': 'downloaded',
+      'Xenova/whisper-base': 'unknown',
+      'Xenova/whisper-small': 'missing'
+    });
+    expect(state.modelDownloadedMap.value['Xenova/whisper-tiny']).toBe(true);
+    expect(state.modelDownloadedMap.value['Xenova/whisper-small']).toBe(false);
+    expect(state.debugLogs.value.some((l) => l.includes('Failed to check model Xenova/whisper-base'))).toBe(true);
+  });
+
+  it('handles non-boolean check response as unknown without overwriting modelDownloadedMap', async () => {
+    (globalThis as any).window = {
+      api: {
+        getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: true }),
+        transcriptionCheckModel: vi.fn().mockResolvedValue(undefined)
+      }
+    };
+    const state = useTranscription();
+    await mountedCallbacks[0]();
+    expect(state.localModelStatusMap.value['Xenova/whisper-tiny']).toBe('unknown');
+    expect(state.modelDownloadedMap.value['Xenova/whisper-tiny']).toBe(false);
+  });
+
+  it('preserves confirmed download when download finishes before check and late check returns false', async () => {
+    let resolveTinyCheck!: (val: boolean) => void;
+    let rejectBaseCheck!: (err: Error) => void;
+    const tinyCheckPromise = new Promise<boolean>((r) => { resolveTinyCheck = r; });
+    const baseCheckPromise = new Promise<boolean>((_, rej) => { rejectBaseCheck = rej; });
+
+    (globalThis as any).window = {
+      api: {
+        getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: true }),
+        transcriptionCheckModel: vi.fn((id: string) => {
+          if (id === 'Xenova/whisper-tiny') return tinyCheckPromise;
+          if (id === 'Xenova/whisper-base') return baseCheckPromise;
+          return Promise.resolve(false);
+        }),
+        transcriptionDownloadModel: vi.fn().mockResolvedValue({ success: true })
+      }
+    };
+
+    const state = useTranscription();
+    const mountRun = mountedCallbacks[0]();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Download completes BEFORE the pending check settles
+    await state.downloadLocalModel('Xenova/whisper-tiny');
+    await state.downloadLocalModel('Xenova/whisper-base');
+    expect(state.modelDownloadedMap.value['Xenova/whisper-tiny']).toBe(true);
+    expect(state.localModelStatusMap.value['Xenova/whisper-tiny']).toBe('downloaded');
+    expect(state.modelDownloadedMap.value['Xenova/whisper-base']).toBe(true);
+    expect(state.localModelStatusMap.value['Xenova/whisper-base']).toBe('downloaded');
+
+    // Late false and late rejection must NOT revert either map
+    resolveTinyCheck(false);
+    rejectBaseCheck(new Error('late check error'));
+    await mountRun;
+
+    expect(state.modelDownloadedMap.value['Xenova/whisper-tiny']).toBe(true);
+    expect(state.localModelStatusMap.value['Xenova/whisper-tiny']).toBe('downloaded');
+    expect(state.modelDownloadedMap.value['Xenova/whisper-base']).toBe(true);
+    expect(state.localModelStatusMap.value['Xenova/whisper-base']).toBe('downloaded');
+    expect(state.localModelStatusMap.value['Xenova/whisper-small']).toBe('missing');
+  });
+
+  it('confirms downloaded status on successful auto-download after unknown and keeps failed download unconfirmed', async () => {
+    vi.mocked(prepareLocalAudioSamples).mockResolvedValue(new Float32Array(1600));
+    vi.mocked(executeChunkedWhisperTranscription).mockResolvedValue({ success: true, result: { text: 'ok', chunks: [] } });
+    (globalThis as any).window = {
+      api: {
+        getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: true }),
+        transcriptionDownloadModel: vi.fn()
+          .mockResolvedValueOnce({ success: false, error: 'network error' })
+          .mockResolvedValueOnce({ success: true })
+      }
+    };
+
+    const state = useTranscription();
+    await mountedCallbacks[0]();
+    expect(state.localModelStatusMap.value['Xenova/whisper-small']).toBe('unknown');
+
+    // Failed download must not flip to downloaded
+    await state.downloadLocalModel('Xenova/whisper-small');
+    expect(state.isDownloading.value).toBe(false);
+    expect(state.modelDownloadedMap.value['Xenova/whisper-small']).toBe(false);
+    expect(state.localModelStatusMap.value['Xenova/whisper-small']).toBe('unknown');
+
+    // Successful auto-download in startTranscription confirms only that model
+    state.selectedFile.value = new File(['audio'], 'test.wav', { type: 'audio/wav' });
+    state.selectedModelId.value = 'Xenova/whisper-small';
+    await state.startTranscription();
+    expect(state.modelDownloadedMap.value['Xenova/whisper-small']).toBe(true);
+    expect(state.localModelStatusMap.value['Xenova/whisper-small']).toBe('downloaded');
+    expect(state.localModelStatusMap.value['Xenova/whisper-base']).toBe('unknown');
+  });
+
+  it('does not mutate localModelStatusMap after unmount while transcriptionCheckModel is pending', async () => {
+    let resolveCheck!: (val: boolean) => void;
+    const pendingCheck = new Promise<boolean>((r) => { resolveCheck = r; });
+    (globalThis as any).window = {
+      api: {
+        getMultimodalModel: vi.fn().mockResolvedValue({ model: 'gemini-2.5-flash', hasKey: true }),
+        transcriptionCheckModel: vi.fn(() => pendingCheck)
+      }
+    };
+    const state = useTranscription();
+    const mountRun = mountedCallbacks[0]();
+    await Promise.resolve();
+    unmountedCallbacks[0]();
+    resolveCheck(true);
+    await mountRun;
+    expect(state.localModelStatusMap.value['Xenova/whisper-tiny']).toBe('checking');
+  });
 });

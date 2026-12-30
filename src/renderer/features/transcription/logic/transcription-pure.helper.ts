@@ -331,3 +331,67 @@ export function buildTranscriptTxtContent(params: BuildTranscriptTxtParams): str
 
   return content;
 }
+
+export type MultimodalConfigStatus = 'checking' | 'ready' | 'missing_key' | 'unknown';
+export type LocalModelStatus = 'checking' | 'downloaded' | 'missing' | 'unknown';
+export type MultimodalConfigParseResult =
+  | { status: 'ready'; model: string; hasKey: true }
+  | { status: 'missing_key'; model: string; hasKey: false }
+  | { status: 'unknown' };
+export interface TranscriptionReadinessInput {
+  isProcessing: boolean; isDownloading: boolean; isCloudSelected: boolean;
+  localModelStatus: LocalModelStatus; multimodalConfigStatus: MultimodalConfigStatus;
+}
+export interface TranscriptionReadinessStatus { label: string; tone: 'ok' | 'warn' | 'err' | 'off'; pulse: boolean; }
+
+export function parseMultimodalConfigResponse(info: unknown): MultimodalConfigParseResult {
+  if (typeof info !== 'object' || info === null) return { status: 'unknown' };
+  const { model, hasKey } = info as { model?: unknown; hasKey?: unknown };
+  if (typeof model !== 'string' || !model.trim() || typeof hasKey !== 'boolean') return { status: 'unknown' };
+  return hasKey ? { status: 'ready', model, hasKey: true } : { status: 'missing_key', model, hasKey: false };
+}
+
+export function createInitialLocalModelStatusMap(models: readonly ModelItem[]): Record<string, LocalModelStatus> {
+  return Object.fromEntries(models.filter((m) => !m.isCloud).map((m) => [m.id, 'checking' as const]));
+}
+
+export function finalizePendingLocalModels(
+  statusMap: Record<string, LocalModelStatus>, downloadedMap: Record<string, boolean>, models: readonly ModelItem[]
+): { statusMap: Record<string, LocalModelStatus>; downloadedMap: Record<string, boolean> } {
+  const statusOut = { ...statusMap }; const downloadedOut = { ...downloadedMap };
+  for (const m of models) if (!m.isCloud) {
+    if (statusOut[m.id] === 'downloaded' || downloadedOut[m.id] === true) { statusOut[m.id] = 'downloaded'; downloadedOut[m.id] = true; }
+    else if (statusOut[m.id] === 'checking') statusOut[m.id] = 'unknown';
+  }
+  return { statusMap: statusOut, downloadedMap: downloadedOut };
+}
+
+export function applyLocalModelCheckResult(
+  statusMap: Record<string, LocalModelStatus>, downloadedMap: Record<string, boolean>, modelId: string, downloaded: unknown
+) {
+  if (statusMap[modelId] === 'downloaded' || downloadedMap[modelId] === true) {
+    return { statusMap: { ...statusMap, [modelId]: 'downloaded' as const }, downloadedMap: { ...downloadedMap, [modelId]: true } };
+  }
+  if (typeof downloaded !== 'boolean') return { statusMap: { ...statusMap, [modelId]: 'unknown' as const }, downloadedMap };
+  return { statusMap: { ...statusMap, [modelId]: downloaded ? ('downloaded' as const) : ('missing' as const) }, downloadedMap: { ...downloadedMap, [modelId]: downloaded } };
+}
+
+export function applyLocalModelCheckError(statusMap: Record<string, LocalModelStatus>, downloadedMap: Record<string, boolean>, modelId: string) {
+  if (statusMap[modelId] === 'downloaded' || downloadedMap[modelId] === true) return { statusMap: { ...statusMap, [modelId]: 'downloaded' as const }, downloadedMap: { ...downloadedMap, [modelId]: true } };
+  return { statusMap: { ...statusMap, [modelId]: 'unknown' as const }, downloadedMap };
+}
+
+export function resolveTranscriptionReadinessStatus(input: TranscriptionReadinessInput): TranscriptionReadinessStatus {
+  if (input.isDownloading) return { label: 'ЗАГРУЗКА МОДЕЛИ', tone: 'warn', pulse: true };
+  if (input.isProcessing) return { label: 'ОБРАБОТКА ПОТОКА', tone: 'warn', pulse: true };
+  if (!input.isCloudSelected) {
+    if (input.localModelStatus === 'checking') return { label: 'ПРОВЕРКА МОДЕЛИ', tone: 'warn', pulse: true };
+    if (input.localModelStatus === 'missing') return { label: 'МОДЕЛЬ НЕ СКАЧАНА', tone: 'warn', pulse: false };
+    if (input.localModelStatus === 'unknown') return { label: 'СТАТУС МОДЕЛИ НЕИЗВЕСТЕН', tone: 'off', pulse: false };
+    return { label: 'ГОТОВ К РАБОТЕ', tone: 'ok', pulse: false };
+  }
+  if (input.multimodalConfigStatus === 'checking') return { label: 'ПРОВЕРКА ДОСТУПНОСТИ', tone: 'warn', pulse: true };
+  if (input.multimodalConfigStatus === 'missing_key') return { label: 'API-КЛЮЧ НЕДОСТУПЕН', tone: 'err', pulse: false };
+  if (input.multimodalConfigStatus === 'unknown') return { label: 'СТАТУС НЕИЗВЕСТЕН', tone: 'off', pulse: false };
+  return { label: 'ГОТОВ К РАБОТЕ', tone: 'ok', pulse: false };
+}

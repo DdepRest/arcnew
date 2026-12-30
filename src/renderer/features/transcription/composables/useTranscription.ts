@@ -1,10 +1,10 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import {
-  type TranscriptSegment, type ModelItem, type TranscriptionProcessStep,
-  createInitialTranscriptionModels, getTranscriptionDeviceInfo, resolveDefaultDeviceFromGpuName,
-  computeTranscriptionTimeEstimate, computeInitialRemainingSeconds, getTranscriptionProcessStepText,
-  formatBytes, formatTime, countTranscriptWords, filterTranscriptSegments,
-  parseTimelineFromText, mapWhisperChunksToSegments, deduplicateStreamingChunks, buildTranscriptTxtContent
+  type TranscriptSegment, type ModelItem, type TranscriptionProcessStep, type MultimodalConfigStatus, type LocalModelStatus,
+  createInitialTranscriptionModels, getTranscriptionDeviceInfo, resolveDefaultDeviceFromGpuName, parseMultimodalConfigResponse,
+  computeTranscriptionTimeEstimate, computeInitialRemainingSeconds, getTranscriptionProcessStepText, createInitialLocalModelStatusMap,
+  formatBytes, formatTime, countTranscriptWords, filterTranscriptSegments, finalizePendingLocalModels,
+  parseTimelineFromText, mapWhisperChunksToSegments, deduplicateStreamingChunks, buildTranscriptTxtContent, applyLocalModelCheckResult, applyLocalModelCheckError
 } from '../logic/transcription-pure.helper';
 import {
   prepareLocalAudioSamples, fileToBase64, inferAudioMimeType, triggerTextFileDownload,
@@ -23,6 +23,7 @@ export function useTranscription() {
   const audioDuration = ref<number>(0);
   const cloudGeminiModelId = ref<string>('gemini-2.5-flash');
   const hasGeminiKey = ref<boolean>(true);
+  const multimodalConfigStatus = ref<MultimodalConfigStatus>('checking');
   const selectedModelId = ref<string>(cloudGeminiModelId.value);
   const errorMessage = ref<string>('');
   const selectedDevice = ref<string>('cpu');
@@ -59,6 +60,7 @@ export function useTranscription() {
   const transcriptSegments = ref<TranscriptSegment[]>([]);
   const transcriptSearch = ref<string>('');
   const models: ModelItem[] = createInitialTranscriptionModels(cloudGeminiModelId.value);
+  const localModelStatusMap = ref<Record<string, LocalModelStatus>>(createInitialLocalModelStatusMap(models));
 
   let isMounted = true;
   let activeAttemptId = 0;
@@ -124,7 +126,7 @@ export function useTranscription() {
       const response = await window.api.transcriptionDownloadModel(modelId);
       if (!isMounted) return;
       if (!response.success) throw new Error(response.error || 'Не удалось скачать файлы локальной нейросети.');
-      modelDownloadedMap.value[modelId] = true;
+      modelDownloadedMap.value[modelId] = true; localModelStatusMap.value[modelId] = 'downloaded';
     } catch (err: any) {
       if (isMounted) errorMessage.value = `Ошибка загрузки модели: ${err.message || err}`;
     } finally {
@@ -138,17 +140,19 @@ export function useTranscription() {
   };
 
   const checkAllModelsDownloaded = async () => {
-    if (!window.api?.transcriptionCheckModel) return;
-    for (const model of models) {
-      if (!isMounted) return;
-      if (model.isCloud) {
-        modelDownloadedMap.value[model.id] = true;
-      } else {
-        const downloaded = await window.api.transcriptionCheckModel(model.id);
+    try {
+      if (!window.api?.transcriptionCheckModel) return;
+      for (const model of models) {
         if (!isMounted) return;
-        modelDownloadedMap.value[model.id] = downloaded;
+        if (model.isCloud) { modelDownloadedMap.value[model.id] = true; continue; }
+        try {
+          const res = applyLocalModelCheckResult(localModelStatusMap.value, modelDownloadedMap.value, model.id, await window.api.transcriptionCheckModel(model.id));
+          if (isMounted) { localModelStatusMap.value = res.statusMap; modelDownloadedMap.value = res.downloadedMap; }
+        } catch (err) {
+          if (isMounted) { const errRes = applyLocalModelCheckError(localModelStatusMap.value, modelDownloadedMap.value, model.id); localModelStatusMap.value = errRes.statusMap; modelDownloadedMap.value = errRes.downloadedMap; logToDebug('WARN', `[TranscriptionView] Failed to check model ${model.id}:`, err); }
+        }
       }
-    }
+    } finally { if (isMounted) { const fin = finalizePendingLocalModels(localModelStatusMap.value, modelDownloadedMap.value, models); localModelStatusMap.value = fin.statusMap; modelDownloadedMap.value = fin.downloadedMap; } }
   };
 
   const isPlayingSegment = (seg: TranscriptSegment) =>
@@ -239,7 +243,7 @@ export function useTranscription() {
           const response = await window.api.transcriptionDownloadModel(modelIdSnapshot, deviceSnapshot);
           if (!isAttemptActive(attemptId)) return;
           if (!response.success) throw new Error(response.error || 'Не удалось скачать файлы локальной нейросети.');
-          modelDownloadedMap.value[modelIdSnapshot] = true;
+          modelDownloadedMap.value[modelIdSnapshot] = true; localModelStatusMap.value[modelIdSnapshot] = 'downloaded';
         } catch (err: any) {
           if (isAttemptActive(attemptId)) errorMessage.value = `Ошибка загрузки модели: ${err.message || err}`;
           return;
@@ -337,20 +341,18 @@ export function useTranscription() {
   };
   const syncMultimodalModel = async () => {
     try {
-      if (window.api?.getMultimodalModel) {
-        const info = await window.api.getMultimodalModel();
-        if (!isMounted || !info?.model) return;
-        const prevCloudId = cloudGeminiModelId.value;
-        cloudGeminiModelId.value = info.model;
-        hasGeminiKey.value = Boolean(info.hasKey);
-        modelDownloadedMap.value[info.model] = true;
-        const cloudEntry = models.find((m) => m.isCloud);
-        if (cloudEntry) { cloudEntry.id = info.model; cloudEntry.name = `${info.model} (Cloud)`; }
-        if (selectedModelId.value === prevCloudId) selectedModelId.value = info.model;
-      }
-    } catch (err) {
-      if (isMounted) logToDebug('WARN', '[TranscriptionView] Failed to sync multimodal model:', err);
-    }
+      if (!window.api?.getMultimodalModel) { multimodalConfigStatus.value = 'unknown'; return; }
+      const info = await window.api.getMultimodalModel();
+      if (!isMounted) return;
+      const parsed = parseMultimodalConfigResponse(info);
+      if (parsed.status === 'unknown') { multimodalConfigStatus.value = 'unknown'; return; }
+      const prevCloudId = cloudGeminiModelId.value;
+      cloudGeminiModelId.value = parsed.model; hasGeminiKey.value = parsed.hasKey;
+      multimodalConfigStatus.value = parsed.status; modelDownloadedMap.value[parsed.model] = true;
+      const cloudEntry = models.find((m) => m.isCloud);
+      if (cloudEntry) { cloudEntry.id = parsed.model; cloudEntry.name = `${parsed.model} (Cloud)`; }
+      if (selectedModelId.value === prevCloudId) selectedModelId.value = parsed.model;
+    } catch (err) { if (isMounted) { multimodalConfigStatus.value = 'unknown'; logToDebug('WARN', '[TranscriptionView] Failed to sync multimodal model:', err); } }
   };
   onMounted(async () => {
     isMounted = true;
@@ -386,7 +388,7 @@ export function useTranscription() {
     selectedFile, fileInput, dragOver, audioUrl, audioDuration, selectedModelId, errorMessage,
     selectedDevice, setDevice, deviceInfo, gpuName, gpuWarningActive, gpuWarningMessage,
     isProcessing, processStep, elapsedTimer, remainingTimer, showDebug, debugLogs,
-    modelDownloadedMap, isDownloading, activeDownloadModelId, activeDownloadFile, downloadPercentage,
+    modelDownloadedMap, localModelStatusMap, multimodalConfigStatus, isDownloading, activeDownloadModelId, activeDownloadFile, downloadPercentage,
     audioElement, playerCurrentTime, playerDuration, transcriptText, transcriptSegments, transcriptSearch,
     models, isCloudSelected, timeEstimate, audioDurationFormatted, wordCount, processStepText,
     filteredSegments, elapsedTimerFormatted, remainingTimerFormatted,

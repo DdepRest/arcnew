@@ -14,7 +14,13 @@ import {
   mapWhisperChunksToSegments,
   deduplicateStreamingChunks,
   isTranscriptionCancelledError,
-  buildTranscriptTxtContent
+  buildTranscriptTxtContent,
+  parseMultimodalConfigResponse,
+  createInitialLocalModelStatusMap,
+  finalizePendingLocalModels,
+  applyLocalModelCheckResult,
+  applyLocalModelCheckError,
+  resolveTranscriptionReadinessStatus
 } from './transcription-pure.helper';
 
 describe('transcription-pure.helper', () => {
@@ -170,5 +176,164 @@ describe('transcription-pure.helper', () => {
     expect(txt).toContain('[0:00 - 0:05]: Тестовая строка');
 
     expect(filterTranscriptSegments([{ startSec: 0, endSec: 5, text: 'Альфа Бета' }], 'бета')).toHaveLength(1);
+  });
+
+  it('parseMultimodalConfigResponse strictly validates non-empty string model and boolean hasKey', () => {
+    expect(parseMultimodalConfigResponse({ model: 'gemini-2.5-pro', hasKey: true })).toEqual({
+      status: 'ready',
+      model: 'gemini-2.5-pro',
+      hasKey: true
+    });
+    expect(parseMultimodalConfigResponse({ model: 'gemini-2.5-flash', hasKey: false })).toEqual({
+      status: 'missing_key',
+      model: 'gemini-2.5-flash',
+      hasKey: false
+    });
+    for (const invalid of [
+      undefined,
+      null,
+      'bad',
+      {},
+      { model: '', hasKey: false },
+      { model: '   ', hasKey: true },
+      { model: 123, hasKey: true },
+      { model: 'gemini-2.5-flash' },
+      { model: 'gemini-2.5-flash', hasKey: undefined },
+      { model: 'gemini-2.5-flash', hasKey: null },
+      { model: 'gemini-2.5-flash', hasKey: 'true' },
+      { model: 'gemini-2.5-flash', hasKey: 1 },
+      { model: 'gemini-2.5-flash', hasKey: 0 }
+    ]) {
+      expect(parseMultimodalConfigResponse(invalid)).toEqual({ status: 'unknown' });
+    }
+  });
+
+  it('creates initial checking map only for local models and keeps finalizePendingLocalModels consistent on both maps', () => {
+    const models = createInitialTranscriptionModels('gemini-2.5-flash');
+    expect(createInitialLocalModelStatusMap(models)).toEqual({
+      'Xenova/whisper-tiny': 'checking',
+      'Xenova/whisper-base': 'checking',
+      'Xenova/whisper-small': 'checking'
+    });
+
+    // statusMap confirms downloaded while downloadedMap is false/undefined -> both synchronize to downloaded/true
+    const fromStatus = finalizePendingLocalModels(
+      { 'Xenova/whisper-tiny': 'downloaded', 'Xenova/whisper-base': 'downloaded', 'Xenova/whisper-small': 'checking' },
+      { 'gemini-2.5-flash': true, 'Xenova/whisper-tiny': false },
+      models
+    );
+    expect(fromStatus.statusMap).toEqual({
+      'Xenova/whisper-tiny': 'downloaded',
+      'Xenova/whisper-base': 'downloaded',
+      'Xenova/whisper-small': 'unknown'
+    });
+    expect(fromStatus.downloadedMap).toEqual({
+      'gemini-2.5-flash': true,
+      'Xenova/whisper-tiny': true,
+      'Xenova/whisper-base': true
+    });
+
+    // downloadedMap confirms true while statusMap is checking/missing/unknown -> both synchronize to downloaded/true
+    const fromDownloaded = finalizePendingLocalModels(
+      { 'Xenova/whisper-tiny': 'checking', 'Xenova/whisper-base': 'missing', 'Xenova/whisper-small': 'unknown' },
+      { 'gemini-2.5-flash': true, 'Xenova/whisper-tiny': true, 'Xenova/whisper-base': false, 'Xenova/whisper-small': false },
+      models
+    );
+    expect(fromDownloaded.statusMap).toEqual({
+      'Xenova/whisper-tiny': 'downloaded',
+      'Xenova/whisper-base': 'missing',
+      'Xenova/whisper-small': 'unknown'
+    });
+    expect(fromDownloaded.downloadedMap).toEqual({
+      'gemini-2.5-flash': true,
+      'Xenova/whisper-tiny': true,
+      'Xenova/whisper-base': false,
+      'Xenova/whisper-small': false
+    });
+  });
+
+  it('guards both maps against reverse races in applyLocalModelCheckResult and applyLocalModelCheckError', () => {
+    const id = 'Xenova/whisper-small';
+    expect(applyLocalModelCheckResult({ [id]: 'checking' }, { [id]: false }, id, true)).toEqual({
+      statusMap: { [id]: 'downloaded' },
+      downloadedMap: { [id]: true }
+    });
+    expect(applyLocalModelCheckResult({ [id]: 'checking' }, { [id]: false }, id, false)).toEqual({
+      statusMap: { [id]: 'missing' },
+      downloadedMap: { [id]: false }
+    });
+    expect(applyLocalModelCheckResult({ [id]: 'checking' }, { [id]: false }, id, undefined)).toEqual({
+      statusMap: { [id]: 'unknown' },
+      downloadedMap: { [id]: false }
+    });
+
+    // Late false/non-boolean/error cannot downgrade either confirmed map
+    expect(applyLocalModelCheckResult({ [id]: 'downloaded' }, { [id]: false }, id, false)).toEqual({
+      statusMap: { [id]: 'downloaded' },
+      downloadedMap: { [id]: true }
+    });
+    expect(applyLocalModelCheckResult({ [id]: 'checking' }, { [id]: true }, id, false)).toEqual({
+      statusMap: { [id]: 'downloaded' },
+      downloadedMap: { [id]: true }
+    });
+    expect(applyLocalModelCheckResult({ [id]: 'downloaded' }, { [id]: true }, id, 'invalid')).toEqual({
+      statusMap: { [id]: 'downloaded' },
+      downloadedMap: { [id]: true }
+    });
+    expect(applyLocalModelCheckError({ [id]: 'downloaded' }, { [id]: false }, id)).toEqual({
+      statusMap: { [id]: 'downloaded' },
+      downloadedMap: { [id]: true }
+    });
+    expect(applyLocalModelCheckError({ [id]: 'checking' }, { [id]: true }, id)).toEqual({
+      statusMap: { [id]: 'downloaded' },
+      downloadedMap: { [id]: true }
+    });
+    expect(applyLocalModelCheckError({ [id]: 'checking' }, { [id]: false }, id)).toEqual({
+      statusMap: { [id]: 'unknown' },
+      downloadedMap: { [id]: false }
+    });
+  });
+
+  it('resolveTranscriptionReadinessStatus enforces all statuses, tones, pulse, priorities, and mode independence', () => {
+    // Priorities 1 & 2 override everything
+    expect(resolveTranscriptionReadinessStatus({
+      isDownloading: true, isProcessing: true, isCloudSelected: true, localModelStatus: 'missing', multimodalConfigStatus: 'missing_key'
+    })).toEqual({ label: 'ЗАГРУЗКА МОДЕЛИ', tone: 'warn', pulse: true });
+
+    expect(resolveTranscriptionReadinessStatus({
+      isDownloading: false, isProcessing: true, isCloudSelected: false, localModelStatus: 'unknown', multimodalConfigStatus: 'unknown'
+    })).toEqual({ label: 'ОБРАБОТКА ПОТОКА', tone: 'warn', pulse: true });
+
+    // Local mode ignores multimodalConfigStatus
+    for (const cloud of ['checking', 'missing_key', 'unknown', 'ready'] as const) {
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'checking', multimodalConfigStatus: cloud
+      })).toEqual({ label: 'ПРОВЕРКА МОДЕЛИ', tone: 'warn', pulse: true });
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'missing', multimodalConfigStatus: cloud
+      })).toEqual({ label: 'МОДЕЛЬ НЕ СКАЧАНА', tone: 'warn', pulse: false });
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'unknown', multimodalConfigStatus: cloud
+      })).toEqual({ label: 'СТАТУС МОДЕЛИ НЕИЗВЕСТЕН', tone: 'off', pulse: false });
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: false, localModelStatus: 'downloaded', multimodalConfigStatus: cloud
+      })).toEqual({ label: 'ГОТОВ К РАБОТЕ', tone: 'ok', pulse: false });
+    }
+
+    // Cloud mode ignores localModelStatus
+    for (const local of ['checking', 'missing', 'unknown', 'downloaded'] as const) {
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: local, multimodalConfigStatus: 'checking'
+      })).toEqual({ label: 'ПРОВЕРКА ДОСТУПНОСТИ', tone: 'warn', pulse: true });
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: local, multimodalConfigStatus: 'missing_key'
+      })).toEqual({ label: 'API-КЛЮЧ НЕДОСТУПЕН', tone: 'err', pulse: false });
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: local, multimodalConfigStatus: 'unknown'
+      })).toEqual({ label: 'СТАТУС НЕИЗВЕСТЕН', tone: 'off', pulse: false });
+      expect(resolveTranscriptionReadinessStatus({
+        isDownloading: false, isProcessing: false, isCloudSelected: true, localModelStatus: local, multimodalConfigStatus: 'ready'
+      })).toEqual({ label: 'ГОТОВ К РАБОТЕ', tone: 'ok', pulse: false });
+    }
   });
 });
