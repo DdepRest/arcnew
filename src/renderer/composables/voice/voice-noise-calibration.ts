@@ -54,7 +54,7 @@ export async function calibrateVoiceNoiseLevel(): Promise<number> {
   } catch (err: any) {
     console.error('Calibration failed completely:', err);
     settingsStore.voiceCalibrationStatus = 'absent';
-    settingsStore.triggerSyncToast('Ошибка калибровки: ' + (err.message || 'Сбой микрофона'), () => {}, true);
+    settingsStore.triggerSyncToast('Ошибка калибровки: ' + (err.message || 'Сбой микрофона'), () => {}, true, { hideAction: true });
     throw err;
   } finally {
     if (analyserNode) try { analyserNode.disconnect(); } catch (_) {}

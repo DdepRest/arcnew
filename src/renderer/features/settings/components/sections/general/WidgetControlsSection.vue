@@ -261,7 +261,7 @@ const setWidgetSize = (widgetKey: string, size: 'S' | 'M' | 'L') => {
 const resetPositions = () => {
   isResetting.value = true;
   store.resetWidgetPositions();
-  store.triggerSyncToast('Позиции виджетов сброшены', () => {});
+  store.triggerSyncToast('Позиции виджетов сброшены', () => {}, false, { hideAction: true });
 
   setTimeout(() => {
     isResetting.value = false;
