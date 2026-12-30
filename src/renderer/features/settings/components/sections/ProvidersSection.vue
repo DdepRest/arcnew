@@ -78,9 +78,11 @@ const configuredProvidersCount = computed(() => aiStore.providers.filter(p => {
   if (p.type !== 'local' && !p.noAuthHeader && !(p.apiKey && p.apiKey.trim().length > 0)) return false;
   return true;
 }).length);
-const verifiedProvidersCount = computed(() => aiStore.providers.filter(p =>
-  p.enabled && aiStore.getProviderTestState(p)?.status === 'success'
-).length);
+const verifiedProvidersCount = computed(() =>
+  aiStore.providers.filter(
+    (p) => getProviderListStatus(p, aiStore.getProviderTestState(p), isProviderQuarantined(p.id)).state === 'verified'
+  ).length
+);
 const localGatewaysCount = computed(() => aiStore.providers.filter(p => p.type === 'local').length);
 const cloudGatewaysCount = computed(() => aiStore.providers.filter(p => p.type !== 'local').length);
 
@@ -254,7 +256,7 @@ onMounted(loadProviders);
 
 <template>
   <section id="section-providers" class="flex flex-col gap-5 sm:gap-6 text-[var(--arc-text-primary)] font-sans scroll-mt-14">
-    <SettingsSectionHeader variant="workspace" categoryLabel="Интеллект" title="Облачные провайдеры" description="Подключение внешних API-сервисов, безопасное хранение ключей и локальные серверы по IP." :statusLabel="providersHeaderStatus.label" :statusTone="providersHeaderStatus.tone" :blockCountText="`${aiStore.providers.length} подключено`" :compactOnMobile="true" :icon="Cloud">
+    <SettingsSectionHeader variant="workspace" categoryLabel="Интеллект" title="Облачные провайдеры" description="Подключение внешних API-сервисов, безопасное хранение ключей и локальные серверы по IP." :statusLabel="providersHeaderStatus.label" :statusTone="providersHeaderStatus.tone" :blockCountText="`${enabledProvidersCount} из ${aiStore.providers.length} вкл.`" :compactOnMobile="true" :icon="Cloud">
       <template #summary>
         <SettingsSummaryStrip :items="summaryItems" />
       </template>
