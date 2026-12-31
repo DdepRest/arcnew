@@ -8,6 +8,35 @@ import { GetWeatherTool } from './get-weather.tool';
 import { logger } from '../../utils/logger';
 import { extractWeatherLocation, validateCityLocation, WEATHER_STOP_WORDS } from './weather-geocoding.util';
 
+function formatSafeToolLogMeta(toolName: string, params: unknown): Record<string, unknown> {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return { toolName, hasParams: false };
+  }
+  const obj = params as Record<string, unknown>;
+  const meta: Record<string, unknown> = {
+    toolName,
+    paramKeys: Object.keys(obj)
+  };
+  if (typeof obj.action === 'string') {
+    meta.action = obj.action;
+  }
+  if (typeof obj.text === 'string') {
+    meta.textLength = obj.text.length;
+  }
+  if (typeof obj.query === 'string') {
+    meta.queryLength = obj.query.length;
+  }
+  return meta;
+}
+
+function getSafeErrorCode(err: unknown): string {
+  const candidate = err as { code?: unknown; killed?: unknown } | null | undefined;
+  if (candidate?.code === 'ETIMEDOUT' || candidate?.killed === true) return 'EXECUTION_TIMEOUT';
+  if (candidate?.code === 'ENOENT') return 'EXECUTABLE_NOT_FOUND';
+  if (candidate?.code === 'EACCES' || candidate?.code === 'EPERM') return 'OS_PERMISSION_DENIED';
+  return 'TOOL_EXECUTION_FAILED';
+}
+
 export class ToolDispatcher {
   private static instance: ToolDispatcher;
   private tools: Map<string, ToolInstance> = new Map();
@@ -42,13 +71,14 @@ export class ToolDispatcher {
   }
 
   async executeTool(name: string, params: any): Promise<ToolResult> {
+    const safeName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 64) : 'unknown';
     const normalizedName = name === 'memory_search' ? 'memory:search' : name;
-    console.log(`\n[ToolDispatcher] EXECUTE TOOL TRIGGERED: ${normalizedName}`, params);
-    
+    console.log('[ToolDispatcher] EXECUTE TOOL TRIGGERED:', formatSafeToolLogMeta(normalizedName, params));
+
     const tool = this.tools.get(normalizedName);
     if (!tool) {
-      console.error(`[ToolDispatcher] ERROR: Tool ${name} not found`);
-      return { success: false, error: `Tool ${name} not found`, toolName: name };
+      console.error('[ToolDispatcher] ERROR: Tool not found:', { toolName: safeName });
+      return { success: false, error: 'TOOL_NOT_FOUND', toolName: safeName };
     }
 
     // BLOCK 4: Weather Intercept in ToolDispatcher (when LLM calls web_search for weather)
@@ -77,8 +107,9 @@ export class ToolDispatcher {
           fallbackRes.data.source = 'weather_fallback';
         }
         return fallbackRes;
-      } catch (fbErr: any) {
-        return { success: false, error: fbErr.message, toolName: 'web_search' };
+      } catch (fbErr: unknown) {
+        console.error('[ToolDispatcher] Weather fallback error:', { toolName: 'web_search', errorCode: getSafeErrorCode(fbErr) });
+        return { success: false, error: getSafeErrorCode(fbErr), toolName: 'web_search' };
       }
     }
 
@@ -94,7 +125,7 @@ export class ToolDispatcher {
           result.data === 'No articles found.';
 
         if (!result.success || isEmpty) {
-          console.log(`[Search] Wikipedia returned 0 results, falling back to web_search for query: "${params?.query}"`);
+          console.log('[Search] Wikipedia returned 0 results, falling back to web_search', formatSafeToolLogMeta('wikipedia', params));
           const webSearchTool = this.tools.get('web_search');
           if (webSearchTool) {
             console.log(`[ToolDispatcher] Executing web_search fallback...`);
@@ -107,8 +138,11 @@ export class ToolDispatcher {
           }
         }
         return result;
-      } catch (error: any) {
-        console.error(`[ToolDispatcher] [Search] Wikipedia error for "${params?.query}", falling back to web_search:`, error?.stack || error?.message || error);
+      } catch (error: unknown) {
+        console.error('[ToolDispatcher] [Search] Wikipedia error, falling back to web_search:', {
+          ...formatSafeToolLogMeta('wikipedia', params),
+          errorCode: getSafeErrorCode(error)
+        });
         const webSearchTool = this.tools.get('web_search');
         if (webSearchTool) {
           try {
@@ -118,23 +152,29 @@ export class ToolDispatcher {
               fallbackRes.data.source = 'web_search_fallback';
             }
             return fallbackRes;
-          } catch (fbErr: any) {
-            console.error(`[ToolDispatcher] Fallback web_search error:`, fbErr?.stack || fbErr);
-            return { success: false, error: fbErr.message, toolName: 'web_search' };
+          } catch (fbErr: unknown) {
+            console.error('[ToolDispatcher] Fallback web_search error:', {
+              toolName: 'web_search',
+              errorCode: getSafeErrorCode(fbErr)
+            });
+            return { success: false, error: getSafeErrorCode(fbErr), toolName: 'web_search' };
           }
         }
-        return { success: false, error: error.message, toolName: name };
+        return { success: false, error: getSafeErrorCode(error), toolName: safeName };
       }
     }
 
     try {
-      console.log(`[ToolDispatcher] Calling ${normalizedName} tool.execute...`);
+      console.log('[ToolDispatcher] Calling tool.execute:', formatSafeToolLogMeta(normalizedName, params));
       const result = await tool.execute(params);
-      console.log(`[ToolDispatcher] ${normalizedName} result success: ${result.success}`);
+      console.log('[ToolDispatcher] Tool result:', { toolName: normalizedName, success: Boolean(result.success) });
       return result;
-    } catch (e: any) {
-      console.error(`[ToolDispatcher] Tool ${normalizedName} error:`, e?.stack || e?.message || e);
-      return { success: false, error: e.message, toolName: name };
+    } catch (e: unknown) {
+      console.error('[ToolDispatcher] Tool execution error:', {
+        ...formatSafeToolLogMeta(normalizedName, params),
+        errorCode: getSafeErrorCode(e)
+      });
+      return { success: false, error: getSafeErrorCode(e), toolName: safeName };
     }
   }
 

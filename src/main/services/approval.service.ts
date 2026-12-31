@@ -12,6 +12,10 @@ export interface ApprovalRequest {
   timeoutMs?: number;
 }
 
+export interface ApprovalRequestOptions {
+  requireTrustedWindow?: boolean;
+}
+
 export interface ApprovalResolveResult {
   success: boolean;
   error?: string;
@@ -149,7 +153,11 @@ export class ApprovalService {
     return { trusted: true };
   }
 
-  public async requestApproval(requestData: Omit<ApprovalRequest, 'id' | 'createdAt'>): Promise<boolean> {
+  public async requestApproval(
+    requestData: Omit<ApprovalRequest, 'id' | 'createdAt'>,
+    options?: ApprovalRequestOptions
+  ): Promise<boolean> {
+    const requireTrustedWindow = Boolean(options?.requireTrustedWindow);
     const id =
       typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
@@ -176,7 +184,7 @@ export class ApprovalService {
       }
     }
 
-    if (this.strictTrustedWindowMode) {
+    if (this.strictTrustedWindowMode || requireTrustedWindow) {
       const win = this.trustedWindow;
       const wc = win?.webContents;
       if (

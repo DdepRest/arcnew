@@ -1,104 +1,276 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { SystemControlTool, WINDOWS_ALLOWED_APPS, LINUX_ALLOWED_APPS, MACOS_ALLOWED_APPS } from './system-control.tool';
+import { EventEmitter } from 'events';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as childProcess from 'child_process';
+import { SystemControlTool } from './system-control.tool';
+
+type MockChildControl = {
+  stdin: EventEmitter & { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; closed: boolean };
+  kill: ReturnType<typeof vi.fn>;
+  triggerExit: (err: any, stdout?: string, stderr?: string) => void;
+};
+
+let autoCompleteExec = true;
+let lastWrittenBuffers: Buffer[] = [];
+let lastChild: MockChildControl | null = null;
+let execImpl: ((file: string, args: string[], cb: (err: any, stdout: string, stderr: string) => void, child: MockChildControl) => void) | null = null;
 
 vi.mock('child_process', () => ({
-  execFile: vi.fn((file, args, options, callback) => {
-    callback(null, 'ok', '');
+  execFile: vi.fn((file: string, args: string[], _options: any, callback: (err: any, stdout: string, stderr: string) => void) => {
+    const stdin = new EventEmitter() as MockChildControl['stdin'];
+    stdin.closed = false;
+    stdin.write = vi.fn((buf: Buffer, cb?: () => void) => {
+      lastWrittenBuffers.push(Buffer.from(buf));
+      if (autoCompleteExec && cb) cb();
+      return true;
+    });
+    stdin.end = vi.fn(() => {
+      if (autoCompleteExec) {
+        stdin.closed = true;
+        stdin.emit('close');
+      }
+    });
+    stdin.destroy = vi.fn(() => {
+      stdin.closed = true;
+      stdin.emit('close');
+    });
+    const child: MockChildControl = {
+      stdin,
+      kill: vi.fn(),
+      triggerExit: (err, stdout = 'ok', stderr = '') => callback(err, stdout, stderr)
+    };
+    lastChild = child;
+    if (execImpl) {
+      execImpl(file, args, callback, child);
+    } else if (autoCompleteExec) {
+      callback(null, 'ok', '');
+    }
+    return child;
   })
 }));
 
-describe('SystemControlTool', () => {
-  let tool: SystemControlTool;
+function makeDeps(overrides: Record<string, any> = {}) {
+  const policyEvaluate = vi.fn(() => ({ allowed: true, requiresApproval: true }));
+  const requestApproval = vi.fn(async (_req: any, _opts?: any) => true);
+  const captureActiveWindow = vi.fn(async () => ({
+    ok: true as const,
+    value: { platform: 'linux' as const, windowId: '12345', pid: 777, appLabel: 'gedit' }
+  }));
+  const verifyAndFocusWindow = vi.fn(async (): Promise<{ ok: true; value: true } | { ok: false; error: string }> => ({
+    ok: true,
+    value: true
+  }));
+  const screen = {
+    getAllDisplays: () => [
+      { bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+      { bounds: { x: -1280, y: 0, width: 1280, height: 720 }, scaleFactor: 1.5 }
+    ],
+    dipToScreenPoint: ({ x, y }: { x: number; y: number }) => (x < 0 ? { x: Math.round(x * 1.5), y: Math.round(y * 1.5) } : { x, y })
+  };
 
+  return {
+    policyEvaluate,
+    requestApproval,
+    captureActiveWindow,
+    verifyAndFocusWindow,
+    tool: new SystemControlTool({
+      policyEngine: { evaluate: policyEvaluate },
+      approval: { requestApproval },
+      screen,
+      targetWindowAdapter: { captureActiveWindow, verifyAndFocusWindow },
+      getPlatform: () => 'linux',
+      getEnv: () => ({ DISPLAY: ':0' }),
+      timeoutMs: 200,
+      ...overrides
+    })
+  };
+}
+
+describe('SystemControlTool', () => {
   beforeEach(() => {
-    tool = new SystemControlTool();
     vi.clearAllMocks();
+    autoCompleteExec = true;
+    lastWrittenBuffers = [];
+    lastChild = null;
+    execImpl = null;
   });
 
-  it('rejects apps not in allowlist with APP_NOT_ALLOWED', async () => {
-    const result = await tool.execute({
-      action: 'launch_app',
-      app_name: 'malicious_cmd.exe'
-    });
+  it('synchronizes ToolDefinition schema with runtime behavior and rejects capture_screen', async () => {
+    const { tool, policyEvaluate, requestApproval } = makeDeps();
+    const def = tool.definition;
+    expect(def.parameters.required).toEqual(['action']);
+    expect(def.parameters.properties.action.enum).toEqual([
+      'set_volume', 'get_system_info', 'launch_app', 'mouse_click', 'mouse_move', 'mouse_scroll', 'type_text', 'key_press'
+    ]);
+    expect(def.description.toLowerCase()).not.toContain('capture');
+    expect(def.parameters.properties.volume_level.description).toContain('"0"');
+    expect(def.parameters.properties.volume_level.description).not.toContain('+10');
+    expect(def.parameters.properties.x.description).toContain('DIP');
+    expect(def.parameters.properties.scroll_direction.description.toLowerCase()).toContain('required');
+    expect(def.parameters.properties.text.description).toContain('stdin');
+    expect(def.parameters.properties.key.description).toContain('Windows and Linux X11');
 
-    expect(result.success).toBe(false);
-    expect(result.error).toBe('APP_NOT_ALLOWED');
+    const res = await tool.execute({ action: 'capture_screen' });
+    expect(res).toEqual({ success: false, error: 'UNSUPPORTED_ACTION', toolName: 'system_control' });
+    expect(policyEvaluate).not.toHaveBeenCalled();
+    expect(requestApproval).not.toHaveBeenCalled();
     expect(childProcess.execFile).not.toHaveBeenCalled();
   });
 
-  it('allows whitelisted apps and executes via execFile without shell', async () => {
-    const originalPlatform = process.platform;
-    try {
-      Object.defineProperty(process, 'platform', { value: 'linux' });
-
-      const result = await tool.execute({
-        action: 'launch_app',
-        app_name: 'gnome-calculator'
-      });
-
-      expect(result.success).toBe(true);
-      expect(childProcess.execFile).toHaveBeenCalledWith(
-        'gnome-calculator',
-        [],
-        expect.objectContaining({ shell: false }),
-        expect.any(Function)
-      );
-    } finally {
-      Object.defineProperty(process, 'platform', { value: originalPlatform });
-    }
+  it('allows read-only get_system_info without policy or approval prompts', async () => {
+    const { tool, policyEvaluate, requestApproval } = makeDeps();
+    const res = await tool.execute({ action: 'get_system_info' });
+    expect(res.success).toBe(true);
+    expect(res.data).toContain('OS:');
+    expect(policyEvaluate).not.toHaveBeenCalled();
+    expect(requestApproval).not.toHaveBeenCalled();
   });
 
-  it('passes text safely as argument array in type_text', async () => {
-    const originalPlatform = process.platform;
-    try {
-      Object.defineProperty(process, 'platform', { value: 'linux' });
+  it('enforces policy denial and mandatory approval floor even when requiresApproval is false', async () => {
+    const denied = makeDeps();
+    denied.policyEvaluate.mockReturnValue({ allowed: false, requiresApproval: false });
+    expect(await denied.tool.execute({ action: 'set_volume', volume_level: '50' })).toEqual({
+      success: false, error: 'POLICY_DENIED', toolName: 'system_control'
+    });
+    expect(denied.requestApproval).not.toHaveBeenCalled();
 
-      const textPayload = 'Hello $(rm -rf /) & echo';
-      const result = await tool.execute({
-        action: 'type_text',
-        text: textPayload
-      });
-
-      expect(result.success).toBe(true);
-      expect(childProcess.execFile).toHaveBeenCalledWith(
-        'xdotool',
-        ['type', '--delay', '50', textPayload],
-        expect.objectContaining({ shell: false }),
-        expect.any(Function)
-      );
-    } finally {
-      Object.defineProperty(process, 'platform', { value: originalPlatform });
-    }
+    const noPromptPolicy = makeDeps();
+    noPromptPolicy.policyEvaluate.mockReturnValue({ allowed: true, requiresApproval: false });
+    noPromptPolicy.requestApproval.mockResolvedValue(false);
+    expect(await noPromptPolicy.tool.execute({ action: 'set_volume', volume_level: '50' })).toEqual({
+      success: false, error: 'APPROVAL_DENIED', toolName: 'system_control'
+    });
+    expect(noPromptPolicy.requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ actionType: 'SYSTEM', target: 'system_control:set_volume' }),
+      { requireTrustedWindow: true }
+    );
+    expect(childProcess.execFile).not.toHaveBeenCalled();
   });
 
-  it('passes mouse coordinates as array arguments on Linux', async () => {
-    const originalPlatform = process.platform;
-    try {
-      Object.defineProperty(process, 'platform', { value: 'linux' });
+  it('authorizes and executes Linux X11 launch_app and mouse_click with DIP conversion and --', async () => {
+    const { tool, requestApproval } = makeDeps();
+    expect((await tool.execute({ action: 'launch_app', app_name: 'gnome-calculator' })).success).toBe(true);
+    expect(childProcess.execFile).toHaveBeenCalledWith('gnome-calculator', [], expect.objectContaining({ shell: false }), expect.any(Function));
 
-      const result = await tool.execute({
-        action: 'mouse_click',
-        x: 350,
-        y: 420,
-        click_type: 'right'
+    vi.clearAllMocks();
+    const clickRes = await tool.execute({ action: 'mouse_click', x: -500, y: 300, click_type: 'right' });
+    expect(clickRes.success).toBe(true);
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(childProcess.execFile).toHaveBeenCalledWith('xdotool', ['mousemove', '--', '-750', '450'], expect.objectContaining({ shell: false }), expect.any(Function));
+    expect(childProcess.execFile).toHaveBeenCalledWith('xdotool', ['click', '3'], expect.objectContaining({ shell: false }), expect.any(Function));
+  });
+
+  it('sends Linux X11 type_text via --file - stdin without trailing newline, redacts output, and skips XTEST fallback', async () => {
+    const { tool, requestApproval } = makeDeps();
+    const secret = 'SUPER_SECRET_PASSWORD_999';
+    const res = await tool.execute({ action: 'type_text', text: secret });
+    expect(res.success).toBe(true);
+    expect(res.data).toContain('not confirmed');
+    expect(res.data).toContain('XSendEvent');
+    expect(res.data).not.toContain(secret);
+    expect(res.data).not.toContain('12345');
+
+    const callArgs = (childProcess.execFile as any).mock.calls[0];
+    expect(callArgs[0]).toBe('xdotool');
+    expect(callArgs[1]).toEqual(['type', '--delay', '50', '--window', '12345', '--file', '-']);
+    expect(JSON.stringify(callArgs[1])).not.toContain(secret);
+    expect(lastWrittenBuffers[0].toString('utf8')).toBe(secret);
+
+    const approvalReq = requestApproval.mock.calls[0][0] as any;
+    expect(JSON.stringify(approvalReq)).not.toContain('12345');
+    expect(JSON.stringify(approvalReq)).not.toContain('777');
+
+    vi.clearAllMocks();
+    execImpl = (_f, _a, cb) => cb(new Error(`FAIL_${secret}`), '', `STDERR_${secret}`);
+    const failRes = await tool.execute({ action: 'type_text', text: secret });
+    expect(failRes).toEqual({ success: false, error: 'X11_WINDOW_INPUT_FAILED', toolName: 'system_control' });
+    expect(childProcess.execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends Windows type_text using static PowerShell script and UTF-16LE Base64 over stdin only', async () => {
+    const { tool } = makeDeps({
+      getPlatform: () => 'win32',
+      captureActiveWindow: vi.fn(async () => ({ ok: true as const, value: { platform: 'win32' as const, windowId: '555', pid: 888, appLabel: 'notepad' } }))
+    });
+    const secret = 'Привет %{F4} SUPER_SECRET_999';
+    const b64Secret = Buffer.from(secret, 'utf16le').toString('base64');
+    const res = await tool.execute({ action: 'type_text', text: secret });
+    expect(res.success).toBe(true);
+    expect(res.data).not.toContain(secret);
+
+    const callArgs = (childProcess.execFile as any).mock.calls[0];
+    expect(callArgs[0]).toBe('powershell.exe');
+    expect(JSON.stringify(callArgs[1])).not.toContain(secret);
+    expect(JSON.stringify(callArgs[1])).not.toContain(b64Secret);
+    expect(lastWrittenBuffers[0].toString('ascii')).toBe(b64Secret);
+  });
+
+  it('binds key_press to target window and fails closed on Wayland, missing DISPLAY, macOS, and focus errors', async () => {
+    const { tool, verifyAndFocusWindow } = makeDeps();
+    verifyAndFocusWindow.mockResolvedValueOnce({ ok: false, error: 'TARGET_WINDOW_FOCUS_FAILED' });
+    expect(await tool.execute({ action: 'key_press', key: 'Alt+F4' })).toEqual({
+      success: false, error: 'TARGET_WINDOW_FOCUS_FAILED', toolName: 'system_control'
+    });
+    expect(childProcess.execFile).not.toHaveBeenCalled();
+
+    const okKey = await tool.execute({ action: 'key_press', key: 'Alt+F4' });
+    expect(okKey.success).toBe(true);
+    expect(okKey.data).toContain('XSendEvent');
+    expect(childProcess.execFile).toHaveBeenCalledWith('xdotool', ['key', '--window', '12345', '--', 'alt+F4'], expect.objectContaining({ shell: false }), expect.any(Function));
+
+    const wayland = makeDeps({ getEnv: () => ({ XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' }) });
+    expect(await wayland.tool.execute({ action: 'type_text', text: 'abc' })).toEqual({ success: false, error: 'WAYLAND_INPUT_UNSUPPORTED', toolName: 'system_control' });
+    expect(await wayland.tool.execute({ action: 'key_press', key: 'Enter' })).toEqual({ success: false, error: 'WAYLAND_INPUT_UNSUPPORTED', toolName: 'system_control' });
+
+    const mac = makeDeps({ getPlatform: () => 'darwin' });
+    expect(await mac.tool.execute({ action: 'mouse_scroll', scroll_direction: 'down' })).toEqual({ success: false, error: 'MACOS_MOUSE_SCROLL_UNSUPPORTED', toolName: 'system_control' });
+    expect(await mac.tool.execute({ action: 'key_press', key: 'Enter' })).toEqual({ success: false, error: 'MACOS_TARGET_WINDOW_VERIFICATION_UNSUPPORTED', toolName: 'system_control' });
+    expect(mac.requestApproval).not.toHaveBeenCalled();
+  });
+
+  it('delays Buffer zeroing until write callback/close AND process exit, and handles EPIPE and timeout without retry', async () => {
+    autoCompleteExec = false;
+    const { tool } = makeDeps({ timeoutMs: 80 });
+    let capturedBuf!: Buffer;
+    let writeCb!: () => void;
+    execImpl = (_file, _args, _cb, child) => {
+      child.stdin.write = vi.fn((buf: Buffer, cb?: () => void) => {
+        capturedBuf = buf;
+        writeCb = cb!;
+        return true;
       });
+    };
 
-      expect(result.success).toBe(true);
-      expect(childProcess.execFile).toHaveBeenCalledWith(
-        'xdotool',
-        ['mousemove', '350', '420'],
-        expect.objectContaining({ shell: false }),
-        expect.any(Function)
-      );
-      expect(childProcess.execFile).toHaveBeenCalledWith(
-        'xdotool',
-        ['click', '3'],
-        expect.objectContaining({ shell: false }),
-        expect.any(Function)
-      );
-    } finally {
-      Object.defineProperty(process, 'platform', { value: originalPlatform });
-    }
+    const runPromise = tool.execute({ action: 'type_text', text: 'SECRETBUF' });
+    await vi.waitFor(() => expect(capturedBuf).toBeDefined());
+    // Emit error alone + exit process: buffer must NOT be cleared yet!
+    lastChild!.stdin.emit('error', new Error('EPIPE'));
+    lastChild!.triggerExit(null, 'ok', '');
+    expect(capturedBuf.equals(Buffer.alloc(capturedBuf.length, 0))).toBe(false);
+
+    // Completing write callback now authorizes zeroing and settles!
+    writeCb();
+    const res = await runPromise;
+    expect(res.success).toBe(true);
+    expect(capturedBuf.equals(Buffer.alloc(capturedBuf.length, 0))).toBe(true);
+
+    // Timeout path kills child, destroys stdin, zeroes buffer, and never retries
+    vi.clearAllMocks();
+    let timeoutBuf!: Buffer;
+    execImpl = (_file, _args, _cb, child) => {
+      child.stdin.write = vi.fn((buf: Buffer) => {
+        timeoutBuf = buf;
+        return true;
+      });
+      child.kill = vi.fn(() => {
+        setTimeout(() => child.triggerExit({ code: 'ETIMEDOUT', killed: true }), 5);
+      });
+    };
+    const timeoutPromise = tool.execute({ action: 'type_text', text: 'TIMEOUTSECRET' });
+    const timeoutRes = await timeoutPromise;
+    expect(timeoutRes).toEqual({ success: false, error: 'EXECUTION_TIMEOUT', toolName: 'system_control' });
+    expect(timeoutBuf.equals(Buffer.alloc(timeoutBuf.length, 0))).toBe(true);
+    expect(childProcess.execFile).toHaveBeenCalledTimes(1);
+    expect(lastChild!.kill).toHaveBeenCalledTimes(1);
+    expect(lastChild!.stdin.destroy).toHaveBeenCalledTimes(1);
   });
 });

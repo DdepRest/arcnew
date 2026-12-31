@@ -145,4 +145,43 @@ describe('ApprovalService', () => {
     });
     expect(await reqPromise).toBe(false);
   });
+
+  it('fails fast without waiting for timeout when requireTrustedWindow is true and no window exists', async () => {
+    const start = Date.now();
+    const result = await service.requestApproval(
+      { actionType: 'SYSTEM', target: 'system_control:set_volume', timeoutMs: 30000 },
+      { requireTrustedWindow: true }
+    );
+    expect(result).toBe(false);
+    expect(Date.now() - start).toBe(0);
+    expect((service as any).pendingApprovals.size).toBe(0);
+  });
+
+  it('processes interceptor before requireTrustedWindow check and excludes options from IPC payload', async () => {
+    const seen: any[] = [];
+    service.setInterceptor((req) => {
+      seen.push(req);
+      return true;
+    });
+    expect(
+      await service.requestApproval(
+        { actionType: 'SYSTEM', target: 'system_control:launch_app:calc.exe' },
+        { requireTrustedWindow: true }
+      )
+    ).toBe(true);
+    expect('requireTrustedWindow' in seen[0]).toBe(false);
+
+    service.setInterceptor(null);
+    const { win, webContents } = createMockTrustedWindow(77);
+    service.setTrustedWindow(win);
+    const p = service.requestApproval(
+      { actionType: 'SYSTEM', target: 'system_control:mouse_click' },
+      { requireTrustedWindow: true }
+    );
+    const sentPayload = webContents.send.mock.calls[0][1];
+    expect('requireTrustedWindow' in sentPayload).toBe(false);
+    expect(service.resolveApproval(sentPayload.id, true, 77)).toBe(true);
+    expect(await p).toBe(true);
+  });
 });
+

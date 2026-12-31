@@ -1,301 +1,327 @@
-import { ToolDefinition, ToolInstance, ToolResult } from '../../../shared/types/tools';
 import { execFile } from 'child_process';
 import os from 'os';
 import si from 'systeminformation';
+import { ToolDefinition, ToolInstance, ToolResult } from '../../../shared/types/tools';
+import { approvalService, ApprovalService } from '../approval.service';
+import { PolicyEngine } from '../sandbox/PolicyEngine';
+import {
+  checkPlatformSupportForAction, classifyAction, encodeWindowsUtf16Base64Buffer, formatTypeTextPreview,
+  isPlainObject, LINUX_ALLOWED_APPS, MACOS_ALLOWED_APPS, parseKeyChord, resolveAllowedApp,
+  SystemControlAction, SystemControlScreenLike, toSafeSystemControlErrorCode, translateKeyChordForPlatform,
+  validateAndResolveMouseCoords, validateClickType, validateScrollDirection, validateTypeText,
+  validateVolumeLevel, WINDOWS_ALLOWED_APPS
+} from './system-control.input';
+import {
+  buildWindowsKeyPressScript, buildWindowsMouseScript, buildWindowsUnicodeTypeScript,
+  createTargetWindowAdapter, encodePowerShellScript, SystemControlTargetWindowAdapter
+} from './system-control.window';
 
-export const WINDOWS_ALLOWED_APPS = ['calc.exe', 'notepad.exe', 'mspaint.exe', 'explorer.exe'] as const;
-export const MACOS_ALLOWED_APPS = ['Calculator', 'TextEdit', 'Safari'] as const;
-export const LINUX_ALLOWED_APPS = ['gnome-calculator', 'gedit', 'firefox'] as const;
+export { WINDOWS_ALLOWED_APPS, MACOS_ALLOWED_APPS, LINUX_ALLOWED_APPS };
+
+export interface SystemControlToolDeps {
+  policyEngine?: Pick<typeof PolicyEngine, 'evaluate'>;
+  approval?: Pick<ApprovalService, 'requestApproval'>;
+  screen?: SystemControlScreenLike | null;
+  targetWindowAdapter?: SystemControlTargetWindowAdapter;
+  getPlatform?: () => NodeJS.Platform;
+  getEnv?: () => NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}
+
+function getDefaultElectronScreen(): SystemControlScreenLike | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('electron')?.screen ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export class SystemControlTool implements ToolInstance {
   definition: ToolDefinition = {
     name: 'system_control',
-    description: 'Control operating system tasks including volume adjustments, battery/uptime info, launching apps, mouse movement, clicking, typing, and capturing screen vision.',
+    description:
+      'Perform authorized OS actions (system info, volume 0-100, allowlisted app launch, and platform-supported mouse/keyboard/text input). Side-effecting actions require policy authorization and explicit user approval; mouse, keyboard, and text actions are supported only on Windows and Linux X11 (blocked on Linux Wayland and macOS).',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          description: 'The specific operation to perform: "set_volume", "get_system_info", "launch_app", "mouse_click", "mouse_move", "mouse_scroll", "type_text", "key_press", "capture_screen"',
-          enum: ['set_volume', 'get_system_info', 'launch_app', 'mouse_click', 'mouse_move', 'mouse_scroll', 'type_text', 'key_press', 'capture_screen']
+          description: 'Operation: "set_volume", "get_system_info", "launch_app", "mouse_click", "mouse_move", "mouse_scroll", "type_text", "key_press".',
+          enum: ['set_volume', 'get_system_info', 'launch_app', 'mouse_click', 'mouse_move', 'mouse_scroll', 'type_text', 'key_press']
         },
-        volume_level: {
-          type: 'string',
-          description: 'A percentage (0-100) or direction for volume level, e.g., "50", "+10", "-10", "mute", "unmute".'
-        },
-        app_name: {
-          type: 'string',
-          description: 'The app to launch, e.g., "calculator", "notepad", "paint", "browser", "explorer".'
-        },
-        click_type: {
-          type: 'string',
-          description: 'Mouse click type: "left", "right", "double", or "middle". Default is "left".'
-        },
-        x: {
-          type: 'number',
-          description: 'X coordinate on screen for mouse actions.'
-        },
-        y: {
-          type: 'number',
-          description: 'Y coordinate on screen for mouse actions.'
-        },
-        text: {
-          type: 'string',
-          description: 'Text string to type out.'
-        },
-        key: {
-          type: 'string',
-          description: 'Key or shortcut to press, e.g. "Enter", "Space", "Tab", "Escape", "Ctrl+C".'
-        },
-        scroll_direction: {
-          type: 'string',
-          description: 'Scroll direction: "up" or "down".'
-        }
+        volume_level: { type: 'string', description: 'Integer percentage string from "0" through "100" only (required for set_volume).' },
+        app_name: { type: 'string', description: 'Exact supported application alias for launch_app (e.g., "calculator", "notepad", "paint", "explorer", "safari", "firefox").' },
+        click_type: { type: 'string', description: 'Mouse click type: "left", "right", "double", or "middle". Default is "left".' },
+        x: { type: 'number', description: 'Required finite virtual desktop X coordinate in DIP for mouse_click/mouse_move (Windows and Linux X11 only; negative allowed for secondary monitors).' },
+        y: { type: 'number', description: 'Required finite virtual desktop Y coordinate in DIP for mouse_click/mouse_move (Windows and Linux X11 only; negative allowed for secondary monitors).' },
+        text: { type: 'string', description: 'Literal text for type_text (Windows SendInput Unicode and Linux X11 xdotool --file - via stdin, targeting verified non-A.R.C. active window). Max 2000 UTF-16 code units and 8000 UTF-8 bytes; ASCII control characters (including newline, carriage return, tab, null) prohibited.' },
+        key: { type: 'string', description: 'Key or shortcut for key_press (Windows and Linux X11 only, targeting verified non-A.R.C. active window). Optional only when omitted (defaults to "Enter"). Strict [Modifier+]*BaseKey grammar (Win: Ctrl/Alt/Shift; X11: Ctrl/Alt/Shift/Super/Meta).' },
+        scroll_direction: { type: 'string', description: 'Required for mouse_scroll: "up" or "down" only (no default).' }
       },
       required: ['action']
     }
   };
 
+  private readonly policyEngine: Pick<typeof PolicyEngine, 'evaluate'>;
+  private readonly approval: Pick<ApprovalService, 'requestApproval'>;
+  private readonly customScreen: SystemControlScreenLike | null | undefined;
+  private readonly targetWindowAdapter: SystemControlTargetWindowAdapter;
+  private readonly getPlatform: () => NodeJS.Platform;
+  private readonly getEnv: () => NodeJS.ProcessEnv;
+  private readonly timeoutMs: number;
+
+  constructor(deps: SystemControlToolDeps = {}) {
+    this.policyEngine = deps.policyEngine ?? PolicyEngine;
+    this.approval = deps.approval ?? approvalService;
+    this.customScreen = deps.screen;
+    this.getPlatform = deps.getPlatform ?? (() => process.platform);
+    this.getEnv = deps.getEnv ?? (() => process.env);
+    this.timeoutMs = deps.timeoutMs ?? 5000;
+    this.targetWindowAdapter = deps.targetWindowAdapter ?? createTargetWindowAdapter({
+      runBinary: (file, args) => this.runBinary(file, args),
+      getPlatform: this.getPlatform,
+      getEnv: this.getEnv
+    });
+  }
+
+  private fail(error: string): ToolResult { return { success: false, error, toolName: this.definition.name }; }
+  private ok(data: string): ToolResult { return { success: true, data, toolName: this.definition.name }; }
+
+  private async authorize(action: string, target: string, reason: string, metadata?: Record<string, unknown>): Promise<string | null> {
+    const policy = this.policyEngine.evaluate('SYSTEM', `system_control:${action}`, false);
+    if (!policy || policy.allowed !== true) return 'POLICY_DENIED';
+    try {
+      const approved = await this.approval.requestApproval({ actionType: 'SYSTEM', target, reason, metadata }, { requireTrustedWindow: true });
+      return approved === true ? null : 'APPROVAL_DENIED';
+    } catch {
+      return 'APPROVAL_DENIED';
+    }
+  }
+
+  private async handleGetSystemInfo(): Promise<ToolResult> {
+    const [battery, time, cpu] = await Promise.all([
+      si.battery().catch(() => ({ hasBattery: false, percent: 0, isCharging: false })),
+      si.time(),
+      si.currentLoad().catch(() => ({ currentLoad: 0 }))
+    ]);
+    const batteryInfo = battery.hasBattery ? `Battery: ${battery.percent}% (${battery.isCharging ? 'Charging' : 'Discharging'})` : 'Battery: Desktop/AC (No battery detected)';
+    return this.ok(`OS: ${os.type()} ${os.release()} (${os.arch()})\nUptime: ${(time.uptime / 3600).toFixed(1)} hours\nCPU Load: ${cpu.currentLoad.toFixed(1)}%\n${batteryInfo}`);
+  }
+
   async execute(params: {
-    action: string;
-    volume_level?: string;
-    app_name?: string;
-    click_type?: string;
-    x?: number;
-    y?: number;
-    text?: string;
-    key?: string;
-    scroll_direction?: string;
+    action: string; volume_level?: string; app_name?: string; click_type?: string;
+    x?: number; y?: number; text?: string; key?: string; scroll_direction?: string;
   }): Promise<ToolResult> {
-    const { action, volume_level, app_name, click_type = 'left', x, y, text, key, scroll_direction = 'down' } = params;
-    const isWin = process.platform === 'win32';
-    const isMac = process.platform === 'darwin';
+    if (!isPlainObject(params)) return this.fail('INVALID_PARAMS');
+    const { action } = params;
+    const actionKind = classifyAction(action);
+    if (actionKind === 'unsupported') return this.fail('UNSUPPORTED_ACTION');
+    if (actionKind === 'read_only') {
+      try { return await this.handleGetSystemInfo(); } catch (err) { return this.fail(toSafeSystemControlErrorCode(action, err)); }
+    }
+
+    const platform = this.getPlatform();
+    const env = this.getEnv();
+    const isWin = platform === 'win32';
+    const isMac = platform === 'darwin';
+    const platformCheck = checkPlatformSupportForAction(action as SystemControlAction, platform, env);
+    if (!platformCheck.ok) return this.fail(platformCheck.error);
 
     try {
       if (action === 'mouse_click' || action === 'mouse_move') {
-        const posX = typeof x === 'number' ? Math.round(x) : 500;
-        const posY = typeof y === 'number' ? Math.round(y) : 500;
-
+        const clickCheck = action === 'mouse_click' ? validateClickType(params.click_type) : { ok: true as const, value: 'left' as const };
+        if (!clickCheck.ok) return this.fail(clickCheck.error);
+        const coords = validateAndResolveMouseCoords(params.x, params.y, platform, this.customScreen !== undefined ? this.customScreen : getDefaultElectronScreen(), env);
+        if (!coords.ok) return this.fail(coords.error);
+        const authErr = await this.authorize(
+          action, `system_control:${action}`,
+          action === 'mouse_click' ? `Perform ${clickCheck.value} mouse click at DIP (${coords.value.dipX}, ${coords.value.dipY}).` : `Move mouse cursor to DIP (${coords.value.dipX}, ${coords.value.dipY}).`,
+          { action, dipX: coords.value.dipX, dipY: coords.value.dipY, clickType: action === 'mouse_click' ? clickCheck.value : undefined }
+        );
+        if (authErr) return this.fail(authErr);
         if (isWin) {
-          const btnCode = click_type === 'right' ? '0x0008, 0x0010' : click_type === 'middle' ? '0x0020, 0x0040' : '0x0002, 0x0004';
-          const isDb = click_type === 'double' ? '$user32::mouse_event(0x0002,0,0,0,0); $user32::mouse_event(0x0004,0,0,0,0);' : '';
-          const psScript = `
-            Add-Type -TypeDefinition @"
-            using System;
-            using System.Runtime.InteropServices;
-            public class User32 {
-              [DllImport("user32.dll")]
-              public static extern bool SetCursorPos(int X, int Y);
-              [DllImport("user32.dll")]
-              public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, int dwExtraInfo);
-            }
-"@
-            [User32]::SetCursorPos(${posX}, ${posY})
-            ${action === 'mouse_click' ? `[User32]::mouse_event(${btnCode}, 0, 0, 0, 0); ${isDb}` : ''}
-          `;
-          const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded]);
-          return {
-            success: true,
-            data: action === 'mouse_click'
-              ? `Mouse ${click_type} click executed at (${posX}, ${posY})`
-              : `Mouse moved to (${posX}, ${posY})`,
-            toolName: this.definition.name
-          };
+          const script = buildWindowsMouseScript(coords.value.targetX, coords.value.targetY, action === 'mouse_click', clickCheck.value);
+          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)]);
+          return this.ok(action === 'mouse_click' ? `Mouse ${clickCheck.value} click executed at DIP (${coords.value.dipX}, ${coords.value.dipY})` : `Mouse moved to DIP (${coords.value.dipX}, ${coords.value.dipY})`);
         }
-
-        if (isMac) {
-          const clickCmd = click_type === 'double' ? 'click; click' : click_type === 'right' ? 'right click' : 'click';
-          const script = `tell application "System Events" to ${clickCmd} at {${posX}, ${posY}}`;
-          await this.runBinary('/usr/bin/osascript', ['-e', script]);
-          return { success: true, data: `Mouse ${click_type} click executed at (${posX}, ${posY}) on macOS`, toolName: this.definition.name };
-        }
-
-        // Linux (xdotool)
-        await this.runBinary('xdotool', ['mousemove', String(posX), String(posY)]);
+        await this.runBinary('xdotool', ['mousemove', '--', String(coords.value.targetX), String(coords.value.targetY)]);
         if (action === 'mouse_click') {
-          const btnNum = click_type === 'right' ? '3' : click_type === 'middle' ? '2' : '1';
-          const clickArgs = click_type === 'double'
-            ? ['click', '--repeat', '2', '--delay', '100', btnNum]
-            : ['click', btnNum];
-          await this.runBinary('xdotool', clickArgs);
+          const btn = clickCheck.value === 'right' ? '3' : clickCheck.value === 'middle' ? '2' : '1';
+          await this.runBinary('xdotool', clickCheck.value === 'double' ? ['click', '--repeat', '2', '--delay', '100', btn] : ['click', btn]);
         }
-        return { success: true, data: `Mouse action executed at (${posX}, ${posY}) on Linux`, toolName: this.definition.name };
+        return this.ok(`Mouse action executed at DIP (${coords.value.dipX}, ${coords.value.dipY}) on Linux`);
       }
 
       if (action === 'mouse_scroll') {
-        const steps = 5;
+        const dir = validateScrollDirection(params.scroll_direction);
+        if (!dir.ok) return this.fail(dir.error);
+        const authErr = await this.authorize(action, 'system_control:mouse_scroll', `Scroll mouse wheel ${dir.value}.`, { action, direction: dir.value });
+        if (authErr) return this.fail(authErr);
         if (isWin) {
-          const delta = scroll_direction === 'up' ? 120 * steps : -120 * steps;
-          const psScript = `
-            Add-Type -TypeDefinition @"
-            using System;
-            using System.Runtime.InteropServices;
-            public class User32Scroll {
-              [DllImport("user32.dll")]
-              public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, int dwExtraInfo);
-            }
-"@
-            [User32Scroll]::mouse_event(0x0800, 0, 0, ${delta}, 0)
-          `;
-          const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded]);
-          return { success: true, data: `Scrolled ${scroll_direction} on Windows`, toolName: this.definition.name };
+          const ps = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ArcScroll { [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, int dwExtraInfo); }'; [ArcScroll]::mouse_event(0x0800, 0, 0, ${dir.value === 'up' ? 600 : -600}, 0)`;
+          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(ps)]);
+          return this.ok(`Scrolled ${dir.value} on Windows`);
         }
-
-        if (isMac) {
-          const keyCode = scroll_direction === 'up' ? '126' : '125';
-          await this.runBinary('/usr/bin/osascript', ['-e', `tell application "System Events" to key code ${keyCode}`]);
-          return { success: true, data: `Scrolled ${scroll_direction} on macOS`, toolName: this.definition.name };
-        }
-
-        // Linux
-        const btn = scroll_direction === 'up' ? '4' : '5';
-        await this.runBinary('xdotool', ['click', '--repeat', String(steps), btn]);
-        return { success: true, data: `Scrolled ${scroll_direction} on Linux`, toolName: this.definition.name };
+        await this.runBinary('xdotool', ['click', '--repeat', '5', dir.value === 'up' ? '4' : '5']);
+        return this.ok(`Scrolled ${dir.value} on Linux`);
       }
 
       if (action === 'type_text') {
-        if (!text) return { success: false, error: 'Text string is required for type_text', toolName: this.definition.name };
-
+        const textRes = validateTypeText(params.text);
+        if (!textRes.ok) return this.fail(textRes.error);
+        const winRes = await this.targetWindowAdapter.captureActiveWindow();
+        if (!winRes.ok) return this.fail(winRes.error);
+        const targetWin = winRes.value;
+        const authErr = await this.authorize(
+          action, `system_control:type_text → ${targetWin.appLabel}`,
+          `Type text (${textRes.value.length} chars) into "${targetWin.appLabel}": ${formatTypeTextPreview(textRes.value)}`,
+          { action, appLabel: targetWin.appLabel, textLength: textRes.value.length }
+        );
+        if (authErr) return this.fail(authErr);
+        const verify = await this.targetWindowAdapter.verifyAndFocusWindow(targetWin);
+        if (!verify.ok) return this.fail(verify.error);
         if (isWin) {
-          const psScript = '$wsh = New-Object -ComObject WScript.Shell; $wsh.SendKeys($args[0])';
-          await this.runBinary('powershell.exe', ['-NoProfile', '-Command', psScript, text]);
-          return { success: true, data: `Typed text: "${text}"`, toolName: this.definition.name };
+          const script = buildWindowsUnicodeTypeScript(targetWin.windowId, targetWin.pid);
+          await this.runBinaryWithStdin('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)], encodeWindowsUtf16Base64Buffer(textRes.value), this.timeoutMs);
+          return this.ok(`Typed text into target window (${textRes.value.length} chars)`);
         }
-
-        if (isMac) {
-          const script = 'on run argv\ntell application "System Events" to keystroke (item 1 of argv)\nend run';
-          await this.runBinary('/usr/bin/osascript', ['-e', script, text]);
-          return { success: true, data: `Typed text on macOS: "${text}"`, toolName: this.definition.name };
+        try {
+          await this.runBinaryWithStdin('xdotool', ['type', '--delay', '50', '--window', targetWin.windowId, '--file', '-'], Buffer.from(textRes.value, 'utf8'), this.timeoutMs);
+        } catch (err) {
+          return this.fail(toSafeSystemControlErrorCode(action, err) === 'EXECUTION_TIMEOUT' ? 'EXECUTION_TIMEOUT' : 'X11_WINDOW_INPUT_FAILED');
         }
-
-        // Linux
-        await this.runBinary('xdotool', ['type', '--delay', '50', text]);
-        return { success: true, data: `Typed text on Linux: "${text}"`, toolName: this.definition.name };
+        return this.ok(`Text event dispatched to target X11 window (${textRes.value.length} chars); application receipt is not confirmed (XSendEvent). Do not retry automatically.`);
       }
 
       if (action === 'key_press') {
-        const rawK = (key || 'Enter').trim();
-        const k = rawK.replace(/[^a-zA-Z0-9_+\-]/g, '');
-        if (!k) return { success: false, error: 'Invalid key specification', toolName: this.definition.name };
-
+        const parsed = parseKeyChord(params.key);
+        if (!parsed.ok) return this.fail(parsed.error);
+        const translated = translateKeyChordForPlatform(parsed.value, platform);
+        if (!translated.ok) return this.fail(translated.error);
+        const winRes = await this.targetWindowAdapter.captureActiveWindow();
+        if (!winRes.ok) return this.fail(winRes.error);
+        const targetWin = winRes.value;
+        const authErr = await this.authorize(
+          action, `system_control:key_press → ${targetWin.appLabel} (${translated.value.canonicalDisplay} → ${translated.value.sequence})`,
+          `Send key combination ${translated.value.canonicalDisplay} to "${targetWin.appLabel}".`,
+          { action, appLabel: targetWin.appLabel, key: translated.value.canonicalDisplay, translated: translated.value.sequence }
+        );
+        if (authErr) return this.fail(authErr);
+        const verify = await this.targetWindowAdapter.verifyAndFocusWindow(targetWin);
+        if (!verify.ok) return this.fail(verify.error);
         if (isWin) {
-          const winKey = k === 'Enter' ? '{ENTER}' : k === 'Space' ? ' ' : k === 'Tab' ? '{TAB}' : k === 'Escape' ? '{ESC}' : k;
-          await this.runBinary('powershell.exe', ['-NoProfile', '-Command', '$wsh = New-Object -ComObject WScript.Shell; $wsh.SendKeys($args[0])', winKey]);
-          return { success: true, data: `Pressed key: ${k}`, toolName: this.definition.name };
+          const script = buildWindowsKeyPressScript(targetWin.windowId, targetWin.pid, translated.value.sequence);
+          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)]);
+          return this.ok(`Pressed key ${translated.value.canonicalDisplay} in target window`);
         }
-
-        if (isMac) {
-          await this.runBinary('/usr/bin/osascript', ['-e', 'tell application "System Events" to key code 36']);
-          return { success: true, data: `Pressed key on macOS: ${k}`, toolName: this.definition.name };
+        try {
+          await this.runBinary('xdotool', ['key', '--window', targetWin.windowId, '--', translated.value.sequence]);
+        } catch (err) {
+          return this.fail(toSafeSystemControlErrorCode(action, err) === 'EXECUTION_TIMEOUT' ? 'EXECUTION_TIMEOUT' : 'X11_WINDOW_INPUT_FAILED');
         }
-
-        await this.runBinary('xdotool', ['key', k]);
-        return { success: true, data: `Pressed key on Linux: ${k}`, toolName: this.definition.name };
+        return this.ok(`Key event dispatched to target X11 window (${translated.value.canonicalDisplay}); application receipt is not confirmed (XSendEvent). Do not retry automatically.`);
       }
 
       if (action === 'set_volume') {
-        const val = parseInt(volume_level || '50', 10);
-        const safeVal = isNaN(val) ? 50 : Math.max(0, Math.min(100, val));
-
+        const vol = validateVolumeLevel(params.volume_level);
+        if (!vol.ok) return this.fail(vol.error);
+        const authErr = await this.authorize(action, 'system_control:set_volume', `Set system volume to ${vol.value}%.`, { action, volumeLevel: vol.value });
+        if (authErr) return this.fail(authErr);
         if (isWin) {
-          const script = `
-            $wsh = New-Object -ComObject WScript.Shell
-            1..50 | ForEach-Object { $wsh.SendKeys([char]174) }
-            $steps = [Math]::Round(${safeVal} / 2)
-            1..$steps | ForEach-Object { $wsh.SendKeys([char]175) }
-          `;
-          await this.runBinary('powershell.exe', ['-NoProfile', '-Command', script.replace(/\n/g, '; ')]);
-          return { success: true, data: `Volume set to approx ${safeVal}%`, toolName: this.definition.name };
+          const ps = `$wsh = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $wsh.SendKeys([char]174) }; $steps = [Math]::Round(${vol.value} / 2); 1..$steps | ForEach-Object { $wsh.SendKeys([char]175) }`;
+          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(ps)]);
+          return this.ok(`Volume set to approx ${vol.value}%`);
         }
-
         if (isMac) {
-          await this.runBinary('/usr/bin/osascript', ['-e', `set volume output volume ${safeVal}`]);
-          return { success: true, data: `Volume set to ${safeVal}% on macOS`, toolName: this.definition.name };
+          await this.runBinary('/usr/bin/osascript', ['-e', `set volume output volume ${vol.value}`]);
+          return this.ok(`Volume set to ${vol.value}% on macOS`);
         }
-
-        await this.runBinary('amixer', ['-D', 'pulse', 'sset', 'Master', `${safeVal}%`]);
-        return { success: true, data: `Volume set to ${safeVal}% on Linux`, toolName: this.definition.name };
+        await this.runBinary('amixer', ['-D', 'pulse', 'sset', 'Master', `${vol.value}%`]);
+        return this.ok(`Volume set to ${vol.value}% on Linux`);
       }
 
-      if (action === 'get_system_info') {
-        const [battery, time, cpu] = await Promise.all([
-          si.battery().catch(() => ({ hasBattery: false, percent: 0, isCharging: false })),
-          si.time(),
-          si.currentLoad().catch(() => ({ currentLoad: 0 }))
-        ]);
-
-        const uptimeHours = (time.uptime / 3600).toFixed(1);
-        const batteryInfo = battery.hasBattery
-          ? `Battery: ${battery.percent}% (${battery.isCharging ? 'Charging' : 'Discharging'})`
-          : 'Battery: Desktop/AC (No battery detected)';
-
-        return {
-          success: true,
-          data: `OS: ${os.type()} ${os.release()} (${os.arch()})\nUptime: ${uptimeHours} hours\nCPU Load: ${cpu.currentLoad.toFixed(1)}%\n${batteryInfo}`,
-          toolName: this.definition.name
-        };
-      }
-
-      if (action === 'launch_app') {
-        const app = (app_name || '').toLowerCase().trim();
-
-        if (isWin) {
-          let binary: string | null = null;
-          if (app === 'calc.exe' || app.includes('calc')) binary = 'calc.exe';
-          else if (app === 'notepad.exe' || app.includes('note') || app.includes('text')) binary = 'notepad.exe';
-          else if (app === 'mspaint.exe' || app.includes('paint') || app.includes('draw')) binary = 'mspaint.exe';
-          else if (app === 'explorer.exe' || app.includes('explorer') || app.includes('folder') || app.includes('file')) binary = 'explorer.exe';
-
-          if (!binary || !WINDOWS_ALLOWED_APPS.includes(binary as any)) {
-            return { success: false, error: 'APP_NOT_ALLOWED', toolName: this.definition.name };
-          }
-
-          await this.runBinary(binary, []);
-          return { success: true, data: `Launched ${binary} on Windows`, toolName: this.definition.name };
-        }
-
-        if (isMac) {
-          let macApp: string | null = null;
-          if (app.toLowerCase() === 'calculator' || app.includes('calc')) macApp = 'Calculator';
-          else if (app.toLowerCase() === 'textedit' || app.includes('note') || app.includes('text')) macApp = 'TextEdit';
-          else if (app.toLowerCase() === 'safari' || app.includes('browser') || app.includes('safari')) macApp = 'Safari';
-
-          if (!macApp || !MACOS_ALLOWED_APPS.includes(macApp as any)) {
-            return { success: false, error: 'APP_NOT_ALLOWED', toolName: this.definition.name };
-          }
-
-          await this.runBinary('/usr/bin/open', ['-a', macApp]);
-          return { success: true, data: `Launched ${macApp} on macOS`, toolName: this.definition.name };
-        }
-
-        // Linux
-        let linuxApp: string | null = null;
-        if (app === 'gnome-calculator' || app.includes('calc')) linuxApp = 'gnome-calculator';
-        else if (app === 'gedit' || app.includes('note') || app.includes('text')) linuxApp = 'gedit';
-        else if (app === 'firefox' || app.includes('browser') || app.includes('firefox')) linuxApp = 'firefox';
-
-        if (!linuxApp || !LINUX_ALLOWED_APPS.includes(linuxApp as any)) {
-          return { success: false, error: 'APP_NOT_ALLOWED', toolName: this.definition.name };
-        }
-
-        await this.runBinary(linuxApp, []);
-        return { success: true, data: `Launched ${linuxApp} on Linux`, toolName: this.definition.name };
-      }
-
-      return { success: false, error: `Unknown action: ${action}`, toolName: this.definition.name };
-    } catch (err: any) {
-      return { success: false, error: err.message || 'System control execution failed', toolName: this.definition.name };
+      const appRes = resolveAllowedApp(params.app_name, platform);
+      if (!appRes.ok) return this.fail(appRes.error);
+      const authErr = await this.authorize(action, `system_control:launch_app:${appRes.value}`, `Launch allowed application ${appRes.value}.`, { action, app: appRes.value });
+      if (authErr) return this.fail(authErr);
+      if (isMac) await this.runBinary('/usr/bin/open', ['-a', appRes.value]);
+      else await this.runBinary(appRes.value, []);
+      return this.ok(`Launched ${appRes.value}`);
+    } catch (err) {
+      return this.fail(toSafeSystemControlErrorCode(action, err));
     }
   }
 
   private runBinary(file: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(file, args, { shell: false, timeout: 5000 }, (error, stdout, stderr) => {
+      execFile(file, args, { shell: false, timeout: this.timeoutMs }, (error, stdout, stderr) => {
         if (error) reject(error);
         else resolve((stdout || stderr || '').toString());
       });
+    });
+  }
+
+  private runBinaryWithStdin(file: string, args: string[], payloadBuffer: Buffer, timeoutMs: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let bufferCleared = false;
+      let writeDone = false;
+      let streamDestroyed = false;
+      let processDone = false;
+      let timedOut = false;
+      let pendingOutcome: { ok: boolean; value?: string; err?: unknown } | null = null;
+
+      const maybeZeroAndSettle = () => {
+        if (!bufferCleared && (writeDone || streamDestroyed) && processDone) {
+          payloadBuffer.fill(0);
+          bufferCleared = true;
+        }
+        if (!settled && bufferCleared && pendingOutcome) {
+          settled = true;
+          clearTimeout(timeoutTimer);
+          if (pendingOutcome.ok) resolve(pendingOutcome.value ?? '');
+          else reject(pendingOutcome.err);
+        }
+      };
+
+      const child = execFile(file, args, { shell: false, timeout: timeoutMs }, (error, stdout, stderr) => {
+        processDone = true;
+        pendingOutcome = timedOut ? { ok: false, err: { code: 'ETIMEDOUT', killed: true } } : error ? { ok: false, err: error } : { ok: true, value: (stdout || stderr || '').toString() };
+        maybeZeroAndSettle();
+      });
+
+      const timeoutTimer = setTimeout(() => {
+        if (processDone) return;
+        timedOut = true;
+        try { child.kill?.(); } catch { /* ignore */ }
+        if (child.stdin && !child.stdin.closed) {
+          try { child.stdin.destroy?.(); } catch { streamDestroyed = true; }
+        } else {
+          streamDestroyed = true;
+        }
+        maybeZeroAndSettle();
+      }, timeoutMs);
+
+      const stdin = child?.stdin;
+      if (!stdin) {
+        writeDone = true;
+        streamDestroyed = true;
+        try { child?.kill?.(); } catch { /* ignore */ }
+        pendingOutcome = pendingOutcome ?? { ok: false, err: { code: 'SYSTEM_CONTROL_EXECUTION_FAILED' } };
+        maybeZeroAndSettle();
+        return;
+      }
+
+      stdin.on?.('error', () => { maybeZeroAndSettle(); });
+      stdin.on?.('close', () => { streamDestroyed = true; maybeZeroAndSettle(); });
+      try {
+        stdin.write(payloadBuffer, () => { writeDone = true; maybeZeroAndSettle(); });
+        stdin.end();
+      } catch {
+        try { stdin.destroy?.(); } catch { streamDestroyed = true; }
+        maybeZeroAndSettle();
+      }
     });
   }
 }
