@@ -168,6 +168,8 @@ public static class ArcUnicodeInput {
 
     byte[] decodedBytes = null;
     char[] decodedChars = null;
+    List<INPUT> inputs = null;
+    INPUT[] arr = null;
     try {
       decodedBytes = Convert.FromBase64String(base64Text);
       if (decodedBytes.Length == 0 || (decodedBytes.Length % 2) != 0) return 30;
@@ -198,19 +200,21 @@ public static class ArcUnicodeInput {
       GetWindowThreadProcessId(fg, out fgPid);
       if (fgPid != expectedPid) return 21;
 
-      var inputs = new List<INPUT>(decodedChars.Length * 2);
+      inputs = new List<INPUT>(decodedChars.Length * 2);
       for (int i = 0; i < decodedChars.Length; i++) {
         ushort unit = decodedChars[i];
         inputs.Add(new INPUT { type = INPUT_KEYBOARD, U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = unit, dwFlags = KEYEVENTF_UNICODE, time = 0, dwExtraInfo = IntPtr.Zero } } });
         inputs.Add(new INPUT { type = INPUT_KEYBOARD, U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = unit, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time = 0, dwExtraInfo = IntPtr.Zero } } });
       }
-      INPUT[] arr = inputs.ToArray();
+      arr = inputs.ToArray();
       uint sent = SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(INPUT)));
       if (sent != (uint)arr.Length) return 31;
       return 0;
     } catch (FormatException) {
       return 30;
     } finally {
+      if (arr != null) Array.Clear(arr, 0, arr.Length);
+      if (inputs != null) { inputs.Clear(); inputs = null; }
       if (decodedBytes != null) Array.Clear(decodedBytes, 0, decodedBytes.Length);
       if (decodedChars != null) Array.Clear(decodedChars, 0, decodedChars.Length);
     }
@@ -234,34 +238,42 @@ export function buildWindowsKeyPressScript(targetHwnd: string, targetPid: number
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
+using System.Reflection;
 using System.Runtime.InteropServices;
 public static class ArcWinFocus {
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-  public static int VerifyAndFocus(long hwndVal, uint expectedPid) {
+  public static int FocusAndSendKeys(long hwndVal, uint expectedPid, string sendKeysSeq) {
     if (hwndVal <= 0 || expectedPid == 0) return 20;
     IntPtr target = new IntPtr(hwndVal);
     if (!IsWindow(target)) return 20;
     uint actualPid = 0;
     GetWindowThreadProcessId(target, out actualPid);
     if (actualPid != expectedPid) return 21;
-    SetForegroundWindow(target);
-    IntPtr fg = GetForegroundWindow();
-    if (fg != target) return 22;
-    uint fgPid = 0;
-    GetWindowThreadProcessId(fg, out fgPid);
-    if (fgPid != expectedPid) return 21;
-    return 0;
+    Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+    if (shellType == null) return 23;
+    object shell = null;
+    try {
+      shell = Activator.CreateInstance(shellType);
+      if (shell == null) return 23;
+      SetForegroundWindow(target);
+      IntPtr fg = GetForegroundWindow();
+      if (fg != target) return 22;
+      uint fgPid = 0;
+      GetWindowThreadProcessId(fg, out fgPid);
+      if (fgPid != expectedPid) return 21;
+      shellType.InvokeMember("SendKeys", BindingFlags.InvokeMethod, null, shell, new object[] { sendKeysSeq });
+      return 0;
+    } finally {
+      if (shell != null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
+    }
   }
 }
 "@
-$rc = [ArcWinFocus]::VerifyAndFocus([long]${safeHwnd}, [uint32]${safePid})
-if ($rc -ne 0) { exit $rc }
-$wsh = New-Object -ComObject WScript.Shell
-$wsh.SendKeys('${escapedSeq}')
-exit 0
+$rc = [ArcWinFocus]::FocusAndSendKeys([long]${safeHwnd}, [uint32]${safePid}, '${escapedSeq}')
+exit $rc
 `;
 }
 

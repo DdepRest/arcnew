@@ -104,6 +104,8 @@ describe('SystemControlTool', () => {
     expect(def.description.toLowerCase()).not.toContain('capture');
     expect(def.parameters.properties.volume_level.description).toContain('"0"');
     expect(def.parameters.properties.volume_level.description).not.toContain('+10');
+    expect(def.parameters.properties.click_type.enum).toEqual(['left', 'right', 'double', 'middle']);
+    expect(def.parameters.properties.scroll_direction.enum).toEqual(['up', 'down']);
     expect(def.parameters.properties.x.description).toContain('DIP');
     expect(def.parameters.properties.scroll_direction.description.toLowerCase()).toContain('required');
     expect(def.parameters.properties.text.description).toContain('stdin');
@@ -272,5 +274,66 @@ describe('SystemControlTool', () => {
     expect(childProcess.execFile).toHaveBeenCalledTimes(1);
     expect(lastChild!.kill).toHaveBeenCalledTimes(1);
     expect(lastChild!.stdin.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('authorizes and executes mouse_move and mouse_scroll and blocks both on approval denial', async () => {
+    const moveOk = makeDeps();
+    const moveRes = await moveOk.tool.execute({ action: 'mouse_move', x: -500, y: 300 });
+    expect(moveRes.success).toBe(true);
+    expect(moveOk.policyEvaluate).toHaveBeenCalledWith('SYSTEM', 'system_control:mouse_move', false);
+    expect(moveOk.requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ actionType: 'SYSTEM', target: 'system_control:mouse_move' }),
+      { requireTrustedWindow: true }
+    );
+    expect(childProcess.execFile).toHaveBeenCalledWith('xdotool', ['mousemove', '--', '-750', '450'], expect.objectContaining({ shell: false }), expect.any(Function));
+
+    vi.clearAllMocks();
+    const moveDenied = makeDeps();
+    moveDenied.requestApproval.mockResolvedValue(false);
+    expect(await moveDenied.tool.execute({ action: 'mouse_move', x: 100, y: 100 })).toEqual({
+      success: false, error: 'APPROVAL_DENIED', toolName: 'system_control'
+    });
+    expect(childProcess.execFile).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    const scrollOk = makeDeps();
+    const scrollRes = await scrollOk.tool.execute({ action: 'mouse_scroll', scroll_direction: 'up' });
+    expect(scrollRes.success).toBe(true);
+    expect(scrollOk.policyEvaluate).toHaveBeenCalledWith('SYSTEM', 'system_control:mouse_scroll', false);
+    expect(scrollOk.requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ actionType: 'SYSTEM', target: 'system_control:mouse_scroll' }),
+      { requireTrustedWindow: true }
+    );
+    expect(childProcess.execFile).toHaveBeenCalledWith('xdotool', ['click', '--repeat', '5', '4'], expect.objectContaining({ shell: false }), expect.any(Function));
+
+    vi.clearAllMocks();
+    const scrollDenied = makeDeps();
+    scrollDenied.requestApproval.mockResolvedValue(false);
+    expect(await scrollDenied.tool.execute({ action: 'mouse_scroll', scroll_direction: 'down' })).toEqual({
+      success: false, error: 'APPROVAL_DENIED', toolName: 'system_control'
+    });
+    expect(childProcess.execFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['0', 0],
+    ['1', 0],
+    ['2', 1],
+    ['100', 50]
+  ])('generates safe Windows set_volume script without 1..0 bug for volume %s (steps=%d)', async (level, expectedSteps) => {
+    const win = makeDeps({ getPlatform: () => 'win32' });
+    const res = await win.tool.execute({ action: 'set_volume', volume_level: level });
+    expect(res.success).toBe(true);
+    const callArgs = (childProcess.execFile as any).mock.calls[0];
+    expect(callArgs[0]).toBe('powershell.exe');
+    const decoded = Buffer.from(callArgs[1][2], 'base64').toString('utf16le');
+    expect(decoded).not.toContain('1..$steps');
+    expect(decoded).toContain(`$steps = [Math]::Round(${level} / 2)`);
+    expect(decoded).toContain('if ($steps -gt 0) { for ($i = 0; $i -lt $steps; $i++) { $wsh.SendKeys([char]175) } }');
+    // Match .NET [Math]::Round half-to-even (banker's rounding) used by PowerShell.
+    const raw = Number(level) / 2;
+    const floor = Math.floor(raw);
+    const dotnetSteps = raw - floor === 0.5 ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(raw);
+    expect(dotnetSteps).toBe(expectedSteps);
   });
 });

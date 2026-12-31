@@ -38,10 +38,21 @@ describe('ToolDispatcher logging and error sanitization', () => {
     expect(logs).toContain('textLength');
   });
 
-  it('sanitizes unknown tool names, Wikipedia empty fallback, and Wikipedia/web_search errors', async () => {
+  it('sanitizes unknown tool names, arbitrary actions/keys, Wikipedia empty fallback, and Wikipedia/web_search errors', async () => {
     const dispatcher = ToolDispatcher.getInstance();
-    const unknownRes = await dispatcher.executeTool('missing_tool', { text: 'SECRET_PARAM_123' });
-    expect(unknownRes).toEqual({ success: false, error: 'TOOL_NOT_FOUND', toolName: 'missing_tool' });
+    const unknownRes = await dispatcher.executeTool('evil\nmissing_tool_SECRET', {
+      action: 'evil_action_SECRET',
+      my_secret_key_999: 'SECRET_PARAM_123'
+    });
+    expect(unknownRes).toEqual({ success: false, error: 'TOOL_NOT_FOUND', toolName: 'unknown_tool' });
+    const unknownLogs = combinedLogs();
+    expect(unknownLogs).not.toContain('missing_tool_SECRET');
+    expect(unknownLogs).not.toContain('evil_action_SECRET');
+    expect(unknownLogs).not.toContain('my_secret_key_999');
+    expect(unknownLogs).not.toContain('SECRET_PARAM_123');
+    expect(unknownLogs).toContain('unknown_tool');
+    expect(unknownLogs).toContain('unknown_action');
+    expect(unknownLogs).toContain('unknownParamKeyCount');
 
     const origWiki = (dispatcher as any).tools.get('wikipedia');
     const origWeb = (dispatcher as any).tools.get('web_search');

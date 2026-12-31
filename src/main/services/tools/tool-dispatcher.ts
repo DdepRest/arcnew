@@ -8,24 +8,41 @@ import { GetWeatherTool } from './get-weather.tool';
 import { logger } from '../../utils/logger';
 import { extractWeatherLocation, validateCityLocation, WEATHER_STOP_WORDS } from './weather-geocoding.util';
 
-function formatSafeToolLogMeta(toolName: string, params: unknown): Record<string, unknown> {
+const SAFE_TOOL_NAME_RE = /^[a-z0-9_:-]{1,64}$/i;
+const ALLOWED_LOG_ACTIONS = new Set([
+  'set_volume', 'get_system_info', 'launch_app', 'mouse_click', 'mouse_move', 'mouse_scroll', 'type_text', 'key_press'
+]);
+const ALLOWED_LOG_PARAM_KEYS = new Set([
+  'action', 'volume_level', 'app_name', 'click_type', 'x', 'y', 'text', 'key', 'scroll_direction',
+  'query', 'location', 'limit', 'topK', 'title', 'status', 'id', 'isWeatherFallback'
+]);
+
+function sanitizeToolIdentifier(rawName: unknown, registeredTools: Map<string, ToolInstance>): string {
+  if (typeof rawName !== 'string') return 'unknown_tool';
+  const candidate = rawName.trim();
+  if (!candidate || /[\x00-\x1f\x7f]/.test(candidate)) return 'unknown_tool';
+  if (!SAFE_TOOL_NAME_RE.test(candidate)) return 'unknown_tool';
+  return registeredTools.has(candidate) ? candidate : 'unknown_tool';
+}
+
+function formatSafeToolLogMeta(safeToolName: string, params: unknown): Record<string, unknown> {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return { toolName, hasParams: false };
+    return { toolName: safeToolName, hasParams: false };
   }
   const obj = params as Record<string, unknown>;
-  const meta: Record<string, unknown> = {
-    toolName,
-    paramKeys: Object.keys(obj)
-  };
-  if (typeof obj.action === 'string') {
-    meta.action = obj.action;
+  const safeKeys: string[] = [];
+  let unknownParamKeyCount = 0;
+  for (const key of Object.keys(obj)) {
+    if (ALLOWED_LOG_PARAM_KEYS.has(key)) safeKeys.push(key);
+    else unknownParamKeyCount++;
   }
-  if (typeof obj.text === 'string') {
-    meta.textLength = obj.text.length;
+  const meta: Record<string, unknown> = { toolName: safeToolName, paramKeys: safeKeys };
+  if (unknownParamKeyCount > 0) meta.unknownParamKeyCount = unknownParamKeyCount;
+  if (obj.action !== undefined) {
+    meta.action = typeof obj.action === 'string' && ALLOWED_LOG_ACTIONS.has(obj.action) ? obj.action : 'unknown_action';
   }
-  if (typeof obj.query === 'string') {
-    meta.queryLength = obj.query.length;
-  }
+  if (typeof obj.text === 'string') meta.textLength = obj.text.length;
+  if (typeof obj.query === 'string') meta.queryLength = obj.query.length;
   return meta;
 }
 
@@ -71,11 +88,11 @@ export class ToolDispatcher {
   }
 
   async executeTool(name: string, params: any): Promise<ToolResult> {
-    const safeName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 64) : 'unknown';
     const normalizedName = name === 'memory_search' ? 'memory:search' : name;
-    console.log('[ToolDispatcher] EXECUTE TOOL TRIGGERED:', formatSafeToolLogMeta(normalizedName, params));
+    const safeName = sanitizeToolIdentifier(normalizedName, this.tools);
+    console.log('[ToolDispatcher] EXECUTE TOOL TRIGGERED:', formatSafeToolLogMeta(safeName, params));
 
-    const tool = this.tools.get(normalizedName);
+    const tool = safeName !== 'unknown_tool' ? this.tools.get(safeName) : undefined;
     if (!tool) {
       console.error('[ToolDispatcher] ERROR: Tool not found:', { toolName: safeName });
       return { success: false, error: 'TOOL_NOT_FOUND', toolName: safeName };
@@ -165,13 +182,13 @@ export class ToolDispatcher {
     }
 
     try {
-      console.log('[ToolDispatcher] Calling tool.execute:', formatSafeToolLogMeta(normalizedName, params));
+      console.log('[ToolDispatcher] Calling tool.execute:', formatSafeToolLogMeta(safeName, params));
       const result = await tool.execute(params);
-      console.log('[ToolDispatcher] Tool result:', { toolName: normalizedName, success: Boolean(result.success) });
+      console.log('[ToolDispatcher] Tool result:', { toolName: safeName, success: Boolean(result.success) });
       return result;
     } catch (e: unknown) {
       console.error('[ToolDispatcher] Tool execution error:', {
-        ...formatSafeToolLogMeta(normalizedName, params),
+        ...formatSafeToolLogMeta(safeName, params),
         errorCode: getSafeErrorCode(e)
       });
       return { success: false, error: getSafeErrorCode(e), toolName: safeName };

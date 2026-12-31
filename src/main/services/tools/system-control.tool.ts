@@ -52,12 +52,12 @@ export class SystemControlTool implements ToolInstance {
         },
         volume_level: { type: 'string', description: 'Integer percentage string from "0" through "100" only (required for set_volume).' },
         app_name: { type: 'string', description: 'Exact supported application alias for launch_app (e.g., "calculator", "notepad", "paint", "explorer", "safari", "firefox").' },
-        click_type: { type: 'string', description: 'Mouse click type: "left", "right", "double", or "middle". Default is "left".' },
+        click_type: { type: 'string', description: 'Mouse click type: "left", "right", "double", or "middle". Default is "left".', enum: ['left', 'right', 'double', 'middle'] },
         x: { type: 'number', description: 'Required finite virtual desktop X coordinate in DIP for mouse_click/mouse_move (Windows and Linux X11 only; negative allowed for secondary monitors).' },
         y: { type: 'number', description: 'Required finite virtual desktop Y coordinate in DIP for mouse_click/mouse_move (Windows and Linux X11 only; negative allowed for secondary monitors).' },
         text: { type: 'string', description: 'Literal text for type_text (Windows SendInput Unicode and Linux X11 xdotool --file - via stdin, targeting verified non-A.R.C. active window). Max 2000 UTF-16 code units and 8000 UTF-8 bytes; ASCII control characters (including newline, carriage return, tab, null) prohibited.' },
         key: { type: 'string', description: 'Key or shortcut for key_press (Windows and Linux X11 only, targeting verified non-A.R.C. active window). Optional only when omitted (defaults to "Enter"). Strict [Modifier+]*BaseKey grammar (Win: Ctrl/Alt/Shift; X11: Ctrl/Alt/Shift/Super/Meta).' },
-        scroll_direction: { type: 'string', description: 'Required for mouse_scroll: "up" or "down" only (no default).' }
+        scroll_direction: { type: 'string', description: 'Required for mouse_scroll: "up" or "down" only (no default).', enum: ['up', 'down'] }
       },
       required: ['action']
     }
@@ -229,7 +229,7 @@ export class SystemControlTool implements ToolInstance {
         const authErr = await this.authorize(action, 'system_control:set_volume', `Set system volume to ${vol.value}%.`, { action, volumeLevel: vol.value });
         if (authErr) return this.fail(authErr);
         if (isWin) {
-          const ps = `$wsh = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $wsh.SendKeys([char]174) }; $steps = [Math]::Round(${vol.value} / 2); 1..$steps | ForEach-Object { $wsh.SendKeys([char]175) }`;
+          const ps = `$wsh = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $wsh.SendKeys([char]174) }; $steps = [Math]::Round(${vol.value} / 2); if ($steps -gt 0) { for ($i = 0; $i -lt $steps; $i++) { $wsh.SendKeys([char]175) } }`;
           await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(ps)]);
           return this.ok(`Volume set to approx ${vol.value}%`);
         }
