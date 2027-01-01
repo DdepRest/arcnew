@@ -277,4 +277,51 @@ describe('qa-library-store', () => {
     expect(ctx.gitDiff).not.toContain(sentinel);
     expect(ctx.snippets.some((s) => s.content.includes(sentinel))).toBe(false);
   });
+
+  it('prevents :(glob)** git pathspec bypass, blocks sensitive dir variants, and handles spaces/Unicode/special chars', async () => {
+    const { execFileSync } = await import('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-qa-pathspec-'));
+    tempDirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'pathspec-repo' }), 'utf8');
+
+    const sensitiveDirs = ['privateKeys', 'api-keys', 'secrets-prod', 'credentials-vault', 'tokens_backup'];
+    for (const d of sensitiveDirs) {
+      fs.mkdirSync(path.join(dir, 'src', d), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'src', d, 'config.ts'), 'export const x = "init";\n', 'utf8');
+    }
+    const unicodeFile = 'src/модуль проверки [v1].ts';
+    const globName = ':(glob)**';
+    fs.writeFileSync(path.join(dir, unicodeFile), 'export const u = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, globName), 'glob-literal-v1\n', 'utf8');
+
+    execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'qa@example.com'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'QA'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['--literal-pathspecs', 'add', '--', 'package.json', unicodeFile, globName, ...sensitiveDirs.map((d) => `src/${d}/config.ts`)], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    const sentinel = 'GLOB_BYPASS_SENTINEL_424242';
+    for (const d of sensitiveDirs) {
+      fs.writeFileSync(path.join(dir, 'src', d, 'config.ts'), `export const x = "${sentinel}_${d}";\n`, 'utf8');
+    }
+    fs.writeFileSync(path.join(dir, unicodeFile), 'export const u = 2;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, globName), 'glob-literal-v2\n', 'utf8');
+
+    const ctx = await collectQaWorkspaceContext(dir, 'проверка модуля');
+    expect(ctx.changedFiles).toContain(unicodeFile);
+    expect(ctx.changedFiles).toContain(globName);
+    expect(ctx.fileList).toContain(unicodeFile);
+    expect(ctx.gitStatus).toContain(unicodeFile);
+    expect(ctx.gitDiff).toContain('export const u = 2;');
+    expect(ctx.gitDiff).toContain('glob-literal-v2');
+
+    for (const d of sensitiveDirs) {
+      expect(ctx.changedFiles?.some((p) => p.includes(d))).toBe(false);
+      expect(ctx.fileList.some((p) => p.includes(d))).toBe(false);
+      expect(ctx.gitStatus).not.toContain(d);
+      expect(ctx.gitDiffStat).not.toContain(d);
+    }
+    expect(ctx.gitDiff).not.toContain(sentinel);
+    expect(ctx.snippets.some((s) => s.content.includes(sentinel))).toBe(false);
+  });
 });

@@ -9,16 +9,19 @@ import {
   buildSafeDiffPathspec,
   compileGitignoreRules,
   EXCLUDED_DIRS,
-  filterGitStatusLines,
+  filterGitStatusEntries,
   isAllowedContextPath,
   isGitignored,
+  isSensitiveDirSegment,
   loadGitignoreRules,
   parseGitStatusPaths,
+  parseGitStatusZ,
+  parseNullDelimitedPaths,
   SENSITIVE_NAME_RE,
   type GitignoreRule
 } from './qa-context-filter';
 
-export { compileGitignoreRules, isAllowedContextPath, isGitignored, parseGitStatusPaths, SENSITIVE_NAME_RE };
+export { compileGitignoreRules, isAllowedContextPath, isGitignored, isSensitiveDirSegment, parseGitStatusPaths, SENSITIVE_NAME_RE };
 export type { GitignoreRule };
 
 export const QA_CONTEXT_LIMITS = {
@@ -86,16 +89,20 @@ export function validateAndBindWorkspace(rawPath: string): QaResult<QaWorkspaceB
   };
 }
 
-function execGitSafe(cwd: string, args: string[], timeoutMs = 4_000): Promise<string> {
+function execGitRaw(cwd: string, args: string[], timeoutMs = 4_000): Promise<string> {
   return new Promise((resolve) => {
-    execFile('git', args, { cwd, shell: false, windowsHide: true, timeout: timeoutMs, maxBuffer: 256 * 1024 }, (err, stdout) => {
+    execFile('git', args, { cwd, shell: false, windowsHide: true, timeout: timeoutMs, maxBuffer: 256 * 1024, encoding: 'utf8' }, (err, stdout) => {
       if (err) {
         resolve('');
         return;
       }
-      resolve(maskSecrets(String(stdout ?? '')).slice(0, QA_CONTEXT_LIMITS.MAX_DIFF_BYTES));
+      resolve(String(stdout ?? ''));
     });
   });
+}
+
+function execGitSafe(cwd: string, args: string[], timeoutMs = 4_000): Promise<string> {
+  return execGitRaw(cwd, args, timeoutMs).then((out) => maskSecrets(out).slice(0, QA_CONTEXT_LIMITS.MAX_DIFF_BYTES));
 }
 
 export async function collectQaWorkspaceContext(realPath: string, taskDescription: string): Promise<QaWorkspaceContextSummary> {
@@ -103,27 +110,30 @@ export async function collectQaWorkspaceContext(realPath: string, taskDescriptio
   const hasNegationRules = ignoreRules.some((r) => r.negated);
   const isGitRepo = fs.existsSync(path.join(realPath, '.git'));
 
-  const [rawGitStatus, rawDiffNames] = isGitRepo
+  // Use NUL-delimited (-z) output so spaces, Unicode, quotes, and special pathspec characters are never mangled.
+  const [rawGitStatusZ, rawDiffNamesZ] = isGitRepo
     ? await Promise.all([
-        execGitSafe(realPath, ['status', '--short']),
-        execGitSafe(realPath, ['diff', '--name-only'])
+        execGitRaw(realPath, ['status', '--short', '-z']),
+        execGitRaw(realPath, ['diff', '--name-only', '-z'])
       ])
     : ['', ''];
 
-  const discoveredPaths = new Set<string>(parseGitStatusPaths(rawGitStatus));
-  for (const line of rawDiffNames.split(/\r?\n/)) {
-    const clean = line.trim().split('\\').join('/').replace(/^\.\//, '');
-    if (clean) discoveredPaths.add(clean);
+  const statusEntries = parseGitStatusZ(rawGitStatusZ);
+  const { changedFiles: allowedStatusFiles, statusText } = filterGitStatusEntries(statusEntries, ignoreRules);
+  const discoveredPaths = new Set<string>(allowedStatusFiles);
+  for (const rel of parseNullDelimitedPaths(rawDiffNamesZ)) {
+    if (isAllowedContextPath(rel, ignoreRules)) discoveredPaths.add(rel);
   }
   // Strictly filter out sensitive and gitignored paths BEFORE invoking git diff.
-  const changedFiles = Array.from(discoveredPaths).filter((p) => isAllowedContextPath(p, ignoreRules));
+  const changedFiles = Array.from(discoveredPaths);
   const diffPathspec = buildSafeDiffPathspec(changedFiles);
-  const gitStatus = isGitRepo ? filterGitStatusLines(rawGitStatus, ignoreRules) : '';
+  const gitStatus = isGitRepo ? maskSecrets(statusText).slice(0, QA_CONTEXT_LIMITS.MAX_DIFF_BYTES) : '';
 
+  // --literal-pathspecs prevents filenames like `:(glob)**` from expanding to sensitive files.
   const [gitDiffStat, gitDiff] = isGitRepo && diffPathspec.length > 0
     ? await Promise.all([
-        execGitSafe(realPath, ['diff', '--stat', '--', ...diffPathspec]),
-        execGitSafe(realPath, ['diff', '--', ...diffPathspec])
+        execGitSafe(realPath, ['--literal-pathspecs', 'diff', '--stat', '--', ...diffPathspec]),
+        execGitSafe(realPath, ['--literal-pathspecs', 'diff', '--', ...diffPathspec])
       ])
     : ['', ''];
 

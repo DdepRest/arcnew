@@ -16,7 +16,16 @@ export const EXCLUDED_DIRS = new Set([
 
 // Exclude any file whose name contains "key", "secret", "credential", "token", .env*, certs or binaries.
 export const SENSITIVE_NAME_RE = /(?:^\.env|\.(?:key|pem|pfx|p12|crt|cer|db|sqlite|sqlite3|log|exe|dll|node|png|jpg|jpeg|gif|webp|ico|woff2?|ttf|zip|7z|gz|pt|gguf|bin)$|key|secret|credential|token)/i;
-const SENSITIVE_DIR_SEGMENT_RE = /^(?:\.env.*|secrets?|credentials?|tokens?|keys?)$/i;
+
+/**
+ * Detects sensitive directory names across case, separators (-, _, .), and camelCase
+ * (e.g. privateKeys, api-keys, secrets-prod, credentials-vault, tokens_backup, .env.local).
+ */
+export function isSensitiveDirSegment(dirSeg: string): boolean {
+  if (/^\.env(?:$|[._-])/i.test(dirSeg)) return true;
+  const normalized = dirSeg.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return /(?:^|[^a-z0-9])(?:secrets?|credentials?|creds|tokens?|keys?|keystore|keychain|passw(?:or)?ds?)(?:$|[^a-z0-9])/.test(normalized);
+}
 
 export interface GitignoreRule {
   negated: boolean;
@@ -120,7 +129,7 @@ export function isAllowedContextPath(relPosix: string, ignoreRules: readonly Git
   if (!norm || norm.includes('\0') || /^[A-Za-z]:/.test(norm)) return false;
   const segments = norm.split('/');
   if (segments.some((seg) => !seg || seg === '..' || seg === '.' || EXCLUDED_DIRS.has(seg))) return false;
-  if (segments.slice(0, -1).some((dirSeg) => SENSITIVE_DIR_SEGMENT_RE.test(dirSeg))) return false;
+  if (segments.slice(0, -1).some((dirSeg) => isSensitiveDirSegment(dirSeg))) return false;
   const base = segments[segments.length - 1];
   if (SENSITIVE_NAME_RE.test(base)) return false;
   if (isGitignored(norm, false, ignoreRules)) return false;
@@ -169,10 +178,65 @@ export function filterGitStatusLines(rawStatus: string, ignoreRules: readonly Gi
   return kept.join('\n');
 }
 
+export interface GitStatusEntry {
+  xy: string;
+  primaryPath: string;
+  origPath?: string;
+}
+
+/**
+ * Parses `git status --short -z` output without losing spaces, Unicode, or special characters.
+ * In -z mode, renames/copies emit `XY newPath\0oldPath\0`.
+ */
+export function parseGitStatusZ(rawStatusZ: string): GitStatusEntry[] {
+  const tokens = rawStatusZ.split('\0');
+  const entries: GitStatusEntry[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token || token.length < 4) continue;
+    const xy = token.slice(0, 2);
+    const primaryPath = token.slice(3).split('\\').join('/').replace(/^\.\//, '');
+    let origPath: string | undefined;
+    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
+      const next = tokens[++i];
+      if (next) origPath = next.split('\\').join('/').replace(/^\.\//, '');
+    }
+    if (primaryPath) entries.push({ xy, primaryPath, origPath });
+  }
+  return entries;
+}
+
+export function parseNullDelimitedPaths(rawZ: string): string[] {
+  return rawZ
+    .split('\0')
+    .filter((p) => p.length > 0)
+    .map((p) => p.split('\\').join('/').replace(/^\.\//, ''));
+}
+
+export function filterGitStatusEntries(
+  entries: readonly GitStatusEntry[],
+  ignoreRules: readonly GitignoreRule[]
+): { changedFiles: string[]; statusText: string } {
+  const changed = new Set<string>();
+  const lines: string[] = [];
+  for (const entry of entries) {
+    const paths = entry.origPath ? [entry.origPath, entry.primaryPath] : [entry.primaryPath];
+    if (!paths.every((p) => !p.endsWith('/') && isAllowedContextPath(p, ignoreRules))) continue;
+    changed.add(entry.primaryPath);
+    lines.push(entry.origPath ? `${entry.xy} ${entry.origPath} -> ${entry.primaryPath}` : `${entry.xy} ${entry.primaryPath}`);
+  }
+  return { changedFiles: Array.from(changed), statusText: lines.join('\n') };
+}
+
+/**
+ * Returns a bounded list of literal repo-relative paths.
+ * Callers MUST pass `--literal-pathspecs` to git so names like `:(glob)**` are never interpreted as globs.
+ */
 export function buildSafeDiffPathspec(allowedPaths: readonly string[]): string[] {
   const out: string[] = [];
   let totalChars = 0;
   for (const p of allowedPaths) {
+    if (!p || p.includes('\0')) continue;
     if (out.length >= 60) break;
     if (totalChars + p.length + 3 > 4000) break;
     out.push(p);
