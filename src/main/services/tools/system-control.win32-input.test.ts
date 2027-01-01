@@ -125,6 +125,30 @@ describe('system-control.win32-input', () => {
     expect(script).not.toContain('[FieldOffset(8)]');
     expect(script).toContain('[Console]::In.ReadToEnd()');
     expect(script).toContain('if ($null -eq $b64) { $b64 = \'\' }');
+
+    // chunkArr must be prepared BEFORE final HWND/PID, foreground, and key-state checks immediately preceding SendInput.
+    const loopStart = script.indexOf('for (int cIdx = 0; cIdx < chunkCount; cIdx++)');
+    expect(loopStart).toBeGreaterThan(-1);
+    const loopBody = script.slice(loopStart);
+    const chunkArrIdx = loopBody.indexOf('chunkArr = chunkList.ToArray();');
+    const winCheckIdx = loopBody.indexOf('VerifyWindowIdentity(target, expectedPid);');
+    const fgCheckIdx = loopBody.indexOf('CheckDesktopAndKeyState(target, expectedPid, ModVks, out ilCheck);');
+    const finalFgIdx = loopBody.indexOf('if (ArcWin32Native.GetForegroundWindow() != target)');
+    const sendIdx = loopBody.indexOf('ArcWin32Native.SendInput((uint)chunkArr.Length, chunkArr, inputSize);');
+    expect(chunkArrIdx).toBeGreaterThan(-1);
+    expect(winCheckIdx).toBeGreaterThan(chunkArrIdx);
+    expect(fgCheckIdx).toBeGreaterThan(winCheckIdx);
+    expect(finalFgIdx).toBeGreaterThan(fgCheckIdx);
+    expect(sendIdx).toBeGreaterThan(finalFgIdx);
+    expect(loopBody.slice(finalFgIdx, sendIdx)).not.toContain('chunkList');
+    expect(loopBody.slice(finalFgIdx, sendIdx)).not.toContain('ToArray');
+
+    // TryReadIntegrityLevel failure on target must re-check HWND/PID before returning 41.
+    const ilFailBlock = script.match(/if \(!TryReadIntegrityLevel\(hTargetProc, out targetIl\)\) \{([\s\S]*?)\}/);
+    expect(ilFailBlock).not.toBeNull();
+    expect(ilFailBlock![1]).toContain('VerifyWindowIdentity(target, expectedPid)');
+    expect(ilFailBlock![1]).toContain('if (recheck != 0) return recheck;');
+    expect(ilFailBlock![1]).toContain('return 41;');
   });
 
   it('generates native VK key_press script with ordered down/up, 2-attempt KEYUP recovery, and no SendKeys', () => {

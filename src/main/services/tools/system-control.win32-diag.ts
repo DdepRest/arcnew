@@ -109,6 +109,49 @@ export function resolveWin32PublicErrorCode(rc: number): string | null {
   return WIN32_ERROR_CODE_MAP[rc];
 }
 
+export function hasDuplicateJsonObjectKeys(jsonText: string): boolean {
+  const stack: Array<{ kind: 'object'; expectKey: boolean; keys: Set<string> } | { kind: 'array' }> = [];
+  for (let i = 0; i < jsonText.length; i++) {
+    const ch = jsonText[i];
+    if (ch === '{') {
+      stack.push({ kind: 'object', expectKey: true, keys: new Set() });
+    } else if (ch === '}') {
+      stack.pop();
+    } else if (ch === '[') {
+      stack.push({ kind: 'array' });
+    } else if (ch === ']') {
+      stack.pop();
+    } else if (ch === ':') {
+      const top = stack[stack.length - 1];
+      if (top && top.kind === 'object') top.expectKey = false;
+    } else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top && top.kind === 'object') top.expectKey = true;
+    } else if (ch === '"') {
+      const start = i;
+      i++;
+      while (i < jsonText.length) {
+        if (jsonText[i] === '\\') { i += 2; continue; }
+        if (jsonText[i] === '"') break;
+        i++;
+      }
+      if (i >= jsonText.length) return true;
+      const top = stack[stack.length - 1];
+      if (top && top.kind === 'object' && top.expectKey) {
+        let key: string;
+        try {
+          key = JSON.parse(jsonText.slice(start, i + 1)) as string;
+        } catch {
+          return true;
+        }
+        if (top.keys.has(key)) return true;
+        top.keys.add(key);
+      }
+    }
+  }
+  return false;
+}
+
 export function parseWin32Diagnostics(stdout: string | null | undefined): Win32InputDiagnostics | null {
   if (typeof stdout !== 'string' || stdout.length === 0) return null;
 
@@ -128,7 +171,7 @@ export function parseWin32Diagnostics(stdout: string | null | undefined): Win32I
     return null;
   }
 
-  if (!isPlainRecord(parsed)) return null;
+  if (!isPlainRecord(parsed) || hasDuplicateJsonObjectKeys(jsonText)) return null;
 
   const keys = Object.keys(parsed);
   if (keys.length !== REQUIRED_DIAG_KEYS.length) return null;

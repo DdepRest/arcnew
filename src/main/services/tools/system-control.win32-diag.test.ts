@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hasDuplicateJsonObjectKeys,
   parseWin32Diagnostics,
   resolveWin32PublicErrorCode,
   WIN32_DIAG_MAX_LENGTH,
@@ -111,6 +112,28 @@ describe('system-control.win32-diag', () => {
     expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${JSON.stringify(makeValidDiag({ timerMode: 'high_res_waitable', timerFallbackUsed: true }))}`)).toBeNull();
     expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${JSON.stringify(makeValidDiag({ elapsedMs: 12.5 }))}`)).toBeNull();
     expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${JSON.stringify(makeValidDiag({ scalarCount: -1 }))}`)).toBeNull();
+  });
+
+  it('rejects duplicate JSON object keys (including escaped keys) and key-like sequences inside string values', () => {
+    const baseJson = JSON.stringify(makeValidDiag());
+    const dupVersion = baseJson.replace('"version":1', '"version":1,"version":1');
+    const dupRc = baseJson.replace('"rc":0', '"rc":0,"rc":41');
+    const dupEscapedRc = baseJson.replace('"rc":0', '"rc":0,"\\u0072c":0');
+    expect(hasDuplicateJsonObjectKeys(dupVersion)).toBe(true);
+    expect(hasDuplicateJsonObjectKeys(dupRc)).toBe(true);
+    expect(hasDuplicateJsonObjectKeys(dupEscapedRc)).toBe(true);
+    expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${dupVersion}`)).toBeNull();
+    expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${dupRc}`)).toBeNull();
+    expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${dupEscapedRc}`)).toBeNull();
+
+    // Key-like sequences inside string values are parsed as strings (not falsely treated as object keys)
+    // and still rejected by strict enum validation in parseWin32Diagnostics.
+    const trickyInputKind = JSON.stringify(makeValidDiag({ inputKind: 'unicode","version":1,"version":1' }));
+    const trickyIlCheck = JSON.stringify(makeValidDiag({ ilCheck: '{"rc":0,"rc":1}' }));
+    expect(hasDuplicateJsonObjectKeys(trickyInputKind)).toBe(false);
+    expect(hasDuplicateJsonObjectKeys(trickyIlCheck)).toBe(false);
+    expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${trickyInputKind}`)).toBeNull();
+    expect(parseWin32Diagnostics(`${WIN32_DIAG_PREFIX}${trickyIlCheck}`)).toBeNull();
   });
 
   it('keeps serialized worst-case diagnostic records comfortably within the 512-char limit', () => {

@@ -183,17 +183,6 @@ public static class ArcUnicodeInput {
       int inputSize = Marshal.SizeOf(typeof(ArcWin32Native.INPUT));
       for (int cIdx = 0; cIdx < chunkCount; cIdx++) {
         if (sw.ElapsedMilliseconds >= internalDeadlineMs) { rc = 39; return rc; }
-        int winRc = ArcWin32Native.VerifyWindowIdentity(target, expectedPid);
-        if (winRc != 0) { rc = winRc; return rc; }
-        IntPtr fg = ArcWin32Native.GetForegroundWindow();
-        if (fg != target) { rc = diag.ChunksAttempted == 0 ? 22 : 32; return rc; }
-        uint fgPid = 0;
-        ArcWin32Native.GetWindowThreadProcessId(fg, out fgPid);
-        if (fgPid != expectedPid) { rc = 21; return rc; }
-        int ksRc = ArcWin32Native.CheckDesktopAndKeyState(target, expectedPid, ModVks, out ilCheck);
-        diag.IlCheck = ilCheck;
-        if (ksRc != 0) { rc = (ksRc == 33 && diag.ChunksAttempted > 0) ? 38 : ksRc; return rc; }
-        if (ArcWin32Native.GetForegroundWindow() != target) { rc = diag.ChunksAttempted == 0 ? 22 : 32; return rc; }
         chunkList.Clear();
         int startScalar = cIdx * chunkSize;
         int endScalar = Math.Min(scalarCount, startScalar + chunkSize);
@@ -207,6 +196,17 @@ public static class ArcUnicodeInput {
           }
         }
         chunkArr = chunkList.ToArray();
+        int winRc = ArcWin32Native.VerifyWindowIdentity(target, expectedPid);
+        if (winRc != 0) { rc = winRc; return rc; }
+        IntPtr fg = ArcWin32Native.GetForegroundWindow();
+        if (fg != target) { rc = diag.ChunksAttempted == 0 ? 22 : 32; return rc; }
+        uint fgPid = 0;
+        ArcWin32Native.GetWindowThreadProcessId(fg, out fgPid);
+        if (fgPid != expectedPid) { rc = 21; return rc; }
+        int ksRc = ArcWin32Native.CheckDesktopAndKeyState(target, expectedPid, ModVks, out ilCheck);
+        diag.IlCheck = ilCheck;
+        if (ksRc != 0) { rc = (ksRc == 33 && diag.ChunksAttempted > 0) ? 38 : ksRc; return rc; }
+        if (ArcWin32Native.GetForegroundWindow() != target) { rc = diag.ChunksAttempted == 0 ? 22 : 32; return rc; }
         diag.ChunksAttempted++;
         uint sent = ArcWin32Native.SendInput((uint)chunkArr.Length, chunkArr, inputSize);
         diag.AcceptedEvents += (int)sent;

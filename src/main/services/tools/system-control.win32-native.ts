@@ -285,6 +285,8 @@ public static class ArcWin32Native {
       }
       uint targetIl = 0;
       if (!TryReadIntegrityLevel(hTargetProc, out targetIl)) {
+        int recheck = VerifyWindowIdentity(target, expectedPid);
+        if (recheck != 0) return recheck;
         ilCheck = "unverifiable";
         return 41;
       }
