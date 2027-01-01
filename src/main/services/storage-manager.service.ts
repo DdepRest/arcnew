@@ -112,6 +112,44 @@ export class StorageManagerService {
     return dataDir;
   }
 
+  /**
+   * Configures an isolated profile for QA Target mode before DB/services init.
+   * Rejects paths equal to or overlapping the main portable data directory.
+   */
+  public static initIsolatedProfilePath(
+    userDataDir: string,
+    sessionDataDir: string
+  ): { ok: true; userDataDir: string; sessionDataDir: string } | { ok: false; error: string } {
+    const resolvedUserData = path.resolve(userDataDir);
+    const resolvedSessionData = path.resolve(sessionDataDir);
+    const mainDataDir = path.resolve(path.join(StorageManagerService.getAppRoot(), 'data'));
+
+    const overlaps = (a: string, b: string) => {
+      const rel = path.relative(b, a);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    if (
+      overlaps(resolvedUserData, mainDataDir) ||
+      overlaps(mainDataDir, resolvedUserData) ||
+      overlaps(resolvedSessionData, mainDataDir) ||
+      overlaps(mainDataDir, resolvedSessionData)
+    ) {
+      return { ok: false, error: 'ISOLATED_PROFILE_OVERLAPS_MAIN_DATA' };
+    }
+
+    fs.mkdirSync(resolvedUserData, { recursive: true });
+    fs.mkdirSync(resolvedSessionData, { recursive: true });
+    for (const sub of ['database', 'config', 'models', 'macros', 'cache', 'logs']) {
+      fs.mkdirSync(path.join(resolvedUserData, sub), { recursive: true });
+    }
+    StorageManagerService.dataDir = resolvedUserData;
+    if (app && typeof app.setPath === 'function') {
+      app.setPath('userData', resolvedUserData);
+      app.setPath('sessionData', resolvedSessionData);
+    }
+    return { ok: true, userDataDir: resolvedUserData, sessionDataDir: resolvedSessionData };
+  }
+
   public static getDirectorySizeBytes(dirPath: string): number {
     let size = 0;
     try {

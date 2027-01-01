@@ -14,6 +14,7 @@ import { registerTranscriptionIpc } from './transcription.ipc';
 import { registerTasksIpc } from './tasks.ipc';
 import { registerSettingsIpc } from './settings.ipc';
 import { registerApprovalIpc } from './approval.ipc';
+import { registerQaIpc } from './qa.ipc';
 
 export function registerIpcHandlers() {
     registerFilesIpc();
@@ -32,5 +33,6 @@ export function registerIpcHandlers() {
     registerTasksIpc();
     registerSettingsIpc();
     registerApprovalIpc();
+    registerQaIpc();
     console.log("Domain-specific IPC Handlers registered");
 }

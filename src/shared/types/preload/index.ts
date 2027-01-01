@@ -1,6 +1,7 @@
 export * from './system-dialog.types';
 export * from './voice-media.types';
 export * from './ai-cognitive.types';
+export * from '../../qa/qa-preload.types';
 
 import type {
   PreloadDialogApi,
@@ -18,6 +19,7 @@ import type {
   PreloadMemorySkillsApi,
   PreloadObjectivesApi
 } from './ai-cognitive.types';
+import type { PreloadQaApi } from '../../qa/qa-preload.types';
 
 export interface ArcPreloadApi
   extends PreloadDialogApi,
@@ -29,4 +31,5 @@ export interface ArcPreloadApi
     PreloadObjectivesApi,
     PreloadMediaVkApi,
     PreloadTranscriptionApi,
-    PreloadTasksFilesApi {}
+    PreloadTasksFilesApi,
+    PreloadQaApi {}

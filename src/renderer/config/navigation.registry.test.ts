@@ -115,5 +115,6 @@ describe('navigation.registry', () => {
     expect(resolveGlobalRailActiveId('tools')).toBe('modules');
     expect(resolveGlobalRailActiveId('architecture')).toBe('modules');
     expect(resolveGlobalRailActiveId('sandbox')).toBe('modules');
+    expect(resolveGlobalRailActiveId('qa')).toBe('qa');
   });
 });

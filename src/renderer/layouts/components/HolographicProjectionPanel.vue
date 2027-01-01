@@ -105,6 +105,7 @@ const SettingsPanel = defineResilientAsyncView(() => import('../../features/sett
 const TasksView = defineResilientAsyncView(() => import('../../features/tasks/components/TasksView.vue'));
 const ObjectivesView = defineResilientAsyncView(() => import('../../features/objectives/components/ObjectivesView.vue'));
 const TranscriptionView = defineResilientAsyncView(() => import('../../features/transcription/components/TranscriptionView.vue'));
+const QaWorkspaceView = defineResilientAsyncView(() => import('../../features/qa/components/QaWorkspaceView.vue'));
 const UpdatesHistorySection = defineResilientAsyncView(() => import('../../features/settings/components/UpdatesHistorySection.vue'));
 
 const props = withDefaults(defineProps<{
@@ -144,6 +145,7 @@ const currentTabComponent = computed(() => {
     case 'transcription': return TranscriptionView;
     case 'files': return FilesTabView;
     case 'vision': return VisionTabView;
+    case 'qa': return QaWorkspaceView;
     case 'updates': return UpdatesHistorySection;
     default: return FallbackTabView;
   }

@@ -11,6 +11,7 @@ import { createTranscriptionPreloadApi } from './preload-transcription';
 import { createTtsPreloadApi } from './preload-tts';
 import { plain } from './preload-utils';
 import { createVoiceSttPreloadApi } from './preload-voice-stt';
+import { createQaPreloadApi } from './preload-qa';
 
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
@@ -24,7 +25,8 @@ const api: ArcPreloadApi = {
   ...createObjectivesPreloadApi(ipcRenderer),
   ...createMediaVkPreloadApi(ipcRenderer),
   ...createTranscriptionPreloadApi(ipcRenderer),
-  ...createTasksFilesPreloadApi(ipcRenderer)
+  ...createTasksFilesPreloadApi(ipcRenderer),
+  ...createQaPreloadApi(ipcRenderer, plain)
 };
 
 contextBridge.exposeInMainWorld('api', api);

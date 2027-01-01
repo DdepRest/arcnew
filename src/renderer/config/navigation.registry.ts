@@ -30,6 +30,7 @@ export type NavIconKey =
   | 'settings'
   | 'vision'
   | 'transcription'
+  | 'qa'
   | 'updates';
 
 export interface NavRedirectTarget {
@@ -204,6 +205,19 @@ export const NAVIGATION_ITEMS: Record<TabName, NavPresentationDef> = {
     showInSpotlight: true,
     allowGlobalPin: true
   },
+  qa: {
+    id: 'qa',
+    labelRu: 'QA',
+    labelEn: 'QA',
+    tabBarLabel: TAB_REGISTRY.qa,
+    descriptionRu: 'Автономный QA Host, планы проверок и библиотека регрессии',
+    iconKey: 'qa',
+    group: 'workspace',
+    showInGlobalRail: true,
+    showInMobileNav: false,
+    showInSpotlight: true,
+    allowGlobalPin: true
+  },
   modules: {
     id: 'modules',
     labelRu: 'Модули',
@@ -372,6 +386,7 @@ export const GLOBAL_RAIL_ORDER: readonly TabName[] = [
   'commands',
   'transcription',
   'vision',
+  'qa',
   'modules',
   'settings'
 ];
@@ -395,6 +410,7 @@ export const SPOTLIGHT_ORDER: readonly TabName[] = [
   'settings',
   'vision',
   'transcription',
+  'qa',
   'modules',
   'updates'
 ];

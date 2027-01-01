@@ -19,6 +19,7 @@ import {
   Settings,
   Eye,
   FileAudio,
+  ShieldCheck,
   History
 } from 'lucide-vue-next';
 import type { NavIconKey } from './navigation.registry';
@@ -43,6 +44,7 @@ export const NAVIGATION_ICONS: Record<NavIconKey, Component> = {
   settings: Settings,
   vision: Eye,
   transcription: FileAudio,
+  qa: ShieldCheck,
   updates: History
 };
 

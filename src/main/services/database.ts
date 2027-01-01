@@ -231,9 +231,12 @@ export class DatabaseService {
         return this.healthStatus;
     }
 
-    static init() {
+    static init(options?: { strictIsolatedProfileDir?: string }) {
         let dbPath = '';
         let DatabaseClass: any;
+        const strictProfileDir = options?.strictIsolatedProfileDir
+            ? path.resolve(options.strictIsolatedProfileDir)
+            : '';
 
         try {
             const CandidateClass = require('better-sqlite3');
@@ -248,6 +251,21 @@ export class DatabaseService {
         const isTestEnv = Boolean(process.env.NODE_ENV === 'test' || process.env.VITEST);
 
         try {
+            if (strictProfileDir) {
+                const dbDir = path.join(strictProfileDir, 'database');
+                fs.mkdirSync(dbDir, { recursive: true });
+                dbPath = path.join(dbDir, 'arc.db');
+                this.initWithConfig({
+                    dbPath,
+                    backupRootDir: path.join(strictProfileDir, 'backups'),
+                    DatabaseClass,
+                    isTestEnv: false,
+                    isPackaged: Boolean(app?.isPackaged),
+                    allowDevJsonFallback: !app?.isPackaged
+                });
+                console.log(`[DatabaseService] Initialized strict isolated DB at`, dbPath);
+                return;
+            }
             if (isTestEnv) {
                 this.initWithConfig({
                     dbPath: ':memory:',
@@ -290,6 +308,9 @@ export class DatabaseService {
                 });
             }
         } catch (e: any) {
+            if (strictProfileDir) {
+                throw new Error(`TARGET_ISOLATION_DB_FAILED: ${e?.message || String(e)}`);
+            }
             console.warn('[DatabaseService] Could not open db at userData, entering safe fallback setup:', e);
             dbPath = isTestEnv ? ':memory:' : path.join(process.cwd(), 'arc.db');
             if (isTestEnv) {

@@ -19,6 +19,7 @@ export type TabName =
   | 'settings'
   | 'vision'
   | 'transcription'
+  | 'qa'
   | 'updates';
 
 export type ReactorState = 
@@ -53,5 +54,6 @@ export const TAB_REGISTRY: Record<TabName, string> = {
   settings: 'SETTINGS',
   vision: 'VISION',
   transcription: 'АУДИО',
+  qa: 'QA',
   updates: 'ОБНОВЛЕНИЯ'
 };
