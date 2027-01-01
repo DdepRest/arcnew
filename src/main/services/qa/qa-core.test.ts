@@ -324,4 +324,19 @@ describe('qa-library-store', () => {
     expect(ctx.gitDiff).not.toContain(sentinel);
     expect(ctx.snippets.some((s) => s.content.includes(sentinel))).toBe(false);
   });
+
+  it('blocks acronym-to-word CamelCase sensitive directory names without blocking normal directories', async () => {
+    const { isAllowedContextPath, isSensitiveDirSegment } = await import('./qa-workspace-context');
+    const blockedDirs = ['APIKeys', 'JWTSecrets', 'DBCredentials', 'OAuthTokens', 'SSLKey', 'APIKeyVault'];
+    for (const d of blockedDirs) {
+      expect(isSensitiveDirSegment(d), `${d} must be flagged sensitive`).toBe(true);
+      expect(isAllowedContextPath(`src/${d}/config.ts`, []), `src/${d}/config.ts must be excluded`).toBe(false);
+    }
+
+    const allowedDirs = ['security', 'UIControls', 'HTTPSProxy', 'components'];
+    for (const d of allowedDirs) {
+      expect(isSensitiveDirSegment(d), `${d} must stay allowed`).toBe(false);
+      expect(isAllowedContextPath(`src/${d}/index.ts`, []), `src/${d}/index.ts must stay allowed`).toBe(true);
+    }
+  });
 });

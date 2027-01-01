@@ -23,7 +23,10 @@ export const SENSITIVE_NAME_RE = /(?:^\.env|\.(?:key|pem|pfx|p12|crt|cer|db|sqli
  */
 export function isSensitiveDirSegment(dirSeg: string): boolean {
   if (/^\.env(?:$|[._-])/i.test(dirSeg)) return true;
-  const normalized = dirSeg.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  const normalized = dirSeg
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase();
   return /(?:^|[^a-z0-9])(?:secrets?|credentials?|creds|tokens?|keys?|keystore|keychain|passw(?:or)?ds?)(?:$|[^a-z0-9])/.test(normalized);
 }
 
