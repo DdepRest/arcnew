@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  buildWindowsKeyPressScript,
-  buildWindowsMouseScript,
-  buildWindowsUnicodeTypeScript,
-  createTargetWindowAdapter
-} from './system-control.window';
+import { buildWindowsMouseScript, createTargetWindowAdapter } from './system-control.window';
 
 describe('system-control.window', () => {
   it('captures and re-verifies Linux X11 active window and rejects self, closed, changed, and unfocused states', async () => {
@@ -62,34 +57,5 @@ describe('system-control.window', () => {
     expect(script).toContain('result = 12;');
     expect(script).toContain('return result;');
     expect(script).toContain('mouse_event(downFlag, 0, 0, 0, 0);');
-  });
-
-  it('generates static Windows Unicode SendInput script reading stdin with Array.Clear in finally', () => {
-    const script = buildWindowsUnicodeTypeScript('12345', 777);
-    expect(script).toContain('SendInput');
-    expect(script).toContain('KEYEVENTF_UNICODE');
-    expect(script).toContain('public struct InputUnion');
-    expect(script).not.toContain('[FieldOffset(8)]');
-    expect(script).not.toContain('WScript.Shell');
-    expect(script).toContain('[Console]::In.ReadToEnd()');
-    expect(script).toContain('if (sent != (uint)arr.Length) return 31;');
-    expect(script).toContain('if (arr != null) Array.Clear(arr, 0, arr.Length);');
-    expect(script).toContain('if (inputs != null) { inputs.Clear(); inputs = null; }');
-    expect(script).toContain('Array.Clear(decodedBytes, 0, decodedBytes.Length);');
-    expect(script).toContain('Array.Clear(decodedChars, 0, decodedChars.Length);');
-    expect(script).toContain('IntPtr fg = GetForegroundWindow();');
-  });
-
-  it('generates Windows key_press script creating WScript.Shell before final focus check and sending inside one C# method', () => {
-    const script = buildWindowsKeyPressScript('12345', 777, '%{F4}');
-    expect(script).toContain('FocusAndSendKeys([long]12345, [uint32]777, \'%{F4}\')');
-    const createIdx = script.indexOf('Activator.CreateInstance(shellType)');
-    const focusIdx = script.indexOf('IntPtr fg = GetForegroundWindow();');
-    const sendIdx = script.indexOf('InvokeMember("SendKeys"');
-    expect(createIdx).toBeGreaterThan(-1);
-    expect(focusIdx).toBeGreaterThan(createIdx);
-    expect(sendIdx).toBeGreaterThan(focusIdx);
-    expect(script).toContain('Marshal.FinalReleaseComObject(shell)');
-    expect(script).not.toContain('New-Object -ComObject WScript.Shell');
   });
 });

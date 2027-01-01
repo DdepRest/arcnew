@@ -188,22 +188,71 @@ describe('SystemControlTool', () => {
     expect(childProcess.execFile).toHaveBeenCalledTimes(1);
   });
 
-  it('sends Windows type_text using static PowerShell script and UTF-16LE Base64 over stdin only', async () => {
+  it('sends Windows type_text with dynamic timeout, stdin UTF-16LE Base64, and strict ARC_WIN32_DIAG parsing', async () => {
     const { tool } = makeDeps({
       getPlatform: () => 'win32',
       captureActiveWindow: vi.fn(async () => ({ ok: true as const, value: { platform: 'win32' as const, windowId: '555', pid: 888, appLabel: 'notepad' } }))
     });
     const secret = 'Привет %{F4} SUPER_SECRET_999';
     const b64Secret = Buffer.from(secret, 'utf16le').toString('base64');
+    const okDiag = `ARC_WIN32_DIAG:${JSON.stringify({
+      version: 1, rc: 0, inputKind: 'unicode', scalarCount: secret.length, chunkCount: secret.length,
+      chunksAttempted: secret.length, chunksAccepted: secret.length, expectedEvents: secret.length * 2,
+      acceptedEvents: secret.length * 2, elapsedMs: 700, timerMode: 'high_res_waitable', timerFallbackUsed: false,
+      waitCount: secret.length - 1, maxWaitMs: 26, totalWaitMs: 650, waitOverrunCount: 0, ilCheck: 'ok'
+    })}`;
+    execImpl = (_f, _a, cb) => cb(null, okDiag, '');
     const res = await tool.execute({ action: 'type_text', text: secret });
     expect(res.success).toBe(true);
+    expect(res.data).toContain('SendInput');
+    expect(res.data).toContain('not confirmed');
+    expect(res.data).toContain('Do not retry');
     expect(res.data).not.toContain(secret);
 
     const callArgs = (childProcess.execFile as any).mock.calls[0];
     expect(callArgs[0]).toBe('powershell.exe');
+    expect(callArgs[2].timeout).toBeGreaterThan(5000);
     expect(JSON.stringify(callArgs[1])).not.toContain(secret);
     expect(JSON.stringify(callArgs[1])).not.toContain(b64Secret);
     expect(lastWrittenBuffers[0].toString('ascii')).toBe(b64Secret);
+
+    // Non-zero exit with valid diag maps safely from rc and never leaks stdout/stderr
+    execImpl = (_f, _a, cb) => cb({ code: 41, message: secret }, okDiag.replace('"rc":0', '"rc":41'), secret);
+    expect(await tool.execute({ action: 'type_text', text: secret })).toEqual({
+      success: false, error: 'TARGET_PROCESS_INTEGRITY_UNVERIFIABLE', toolName: 'system_control'
+    });
+
+    // Missing diag on exit 0 fails closed
+    execImpl = (_f, _a, cb) => cb(null, 'ok', '');
+    expect(await tool.execute({ action: 'type_text', text: 'abc' })).toEqual({
+      success: false, error: 'TYPE_TEXT_EXECUTION_FAILED', toolName: 'system_control'
+    });
+  });
+
+  it('sends Windows key_press via native VK script and parses key_chord diagnostics on success and failure', async () => {
+    const { tool } = makeDeps({
+      getPlatform: () => 'win32',
+      captureActiveWindow: vi.fn(async () => ({ ok: true as const, value: { platform: 'win32' as const, windowId: '555', pid: 888, appLabel: 'notepad' } }))
+    });
+    const okDiag = `ARC_WIN32_DIAG:${JSON.stringify({
+      version: 1, rc: 0, inputKind: 'key_chord', scalarCount: 0, chunkCount: 1, chunksAttempted: 1, chunksAccepted: 1,
+      expectedEvents: 4, acceptedEvents: 4, elapsedMs: 120, timerMode: 'high_res_waitable', timerFallbackUsed: false,
+      waitCount: 10, maxWaitMs: 11, totalWaitMs: 105, waitOverrunCount: 0, ilCheck: 'ok'
+    })}`;
+    execImpl = (_f, _a, cb) => cb(null, okDiag, '');
+    const res = await tool.execute({ action: 'key_press', key: 'Alt+F4' });
+    expect(res.success).toBe(true);
+    expect(res.data).toContain('SendInput');
+    expect(res.data).toContain('not confirmed');
+    const decoded = Buffer.from((childProcess.execFile as any).mock.calls[0][1][2], 'base64').toString('utf16le');
+    expect(decoded).not.toContain('WScript.Shell');
+    expect(decoded).not.toContain('SendKeys');
+    expect(decoded).toContain('ArcWinKeyChord');
+
+    execImpl = (_f, _a, cb) => cb({ code: 35 }, okDiag.replace('"rc":0', '"rc":35'), '');
+    expect(await tool.execute({ action: 'key_press', key: 'Alt+F4' })).toEqual({
+      success: false, error: 'KEY_CHORD_RECOVERY_FAILED', toolName: 'system_control'
+    });
   });
 
   it('binds key_press to target window and fails closed on Wayland, missing DISPLAY, macOS, and focus errors', async () => {

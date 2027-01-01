@@ -1,4 +1,6 @@
 import { maskSecrets } from '../../../shared/utils/log-sanitizer';
+import { WIN32_ERROR_CODE_MAP } from './system-control.win32-diag';
+import { translateKeyChordToWindowsVk } from './system-control.win32-input';
 
 export const WINDOWS_ALLOWED_APPS = ['calc.exe', 'notepad.exe', 'mspaint.exe', 'explorer.exe'] as const;
 export const MACOS_ALLOWED_APPS = ['Calculator', 'TextEdit', 'Safari'] as const;
@@ -64,11 +66,6 @@ const NAMED_BASE_KEYS: Record<string, string> = {
   backspace: 'Backspace', delete: 'Delete', insert: 'Insert', home: 'Home', end: 'End',
   pageup: 'PageUp', pagedown: 'PageDown', up: 'Up', down: 'Down', left: 'Left', right: 'Right',
   f1: 'F1', f2: 'F2', f3: 'F3', f4: 'F4', f5: 'F5', f6: 'F6', f7: 'F7', f8: 'F8', f9: 'F9', f10: 'F10', f11: 'F11', f12: 'F12'
-};
-const WIN_SENDKEYS_BASE: Record<string, string> = {
-  Enter: '{ENTER}', Return: '{ENTER}', Space: ' ', Tab: '{TAB}', Escape: '{ESC}', Esc: '{ESC}',
-  Backspace: '{BACKSPACE}', Delete: '{DELETE}', Insert: '{INSERT}', Home: '{HOME}', End: '{END}',
-  PageUp: '{PGUP}', PageDown: '{PGDN}', Up: '{UP}', Down: '{DOWN}', Left: '{LEFT}', Right: '{RIGHT}'
 };
 const X11_KEYSYM_BASE: Record<string, string> = {
   Enter: 'Return', Return: 'Return', Space: 'space', Tab: 'Tab', Escape: 'Escape', Esc: 'Escape',
@@ -240,13 +237,9 @@ export function parseKeyChord(key: unknown): ValidationResult<ParsedKeyChord> {
 
 export function translateKeyChordForPlatform(chord: ParsedKeyChord, platform: NodeJS.Platform): ValidationResult<TranslatedKeyChord> {
   if (platform === 'win32') {
-    const modSet = new Set(chord.modifiers);
-    for (const m of modSet) {
-      if (m !== 'ctrl' && m !== 'alt' && m !== 'shift') return { ok: false, error: 'UNSUPPORTED_KEY_FOR_PLATFORM' };
-    }
-    const prefix = `${modSet.has('ctrl') ? '^' : ''}${modSet.has('alt') ? '%' : ''}${modSet.has('shift') ? '+' : ''}`;
-    const base = /^F([1-9]|1[0-2])$/.test(chord.baseKey) ? `{${chord.baseKey}}` : WIN_SENDKEYS_BASE[chord.baseKey] ?? chord.baseKey;
-    return { ok: true, value: { canonicalDisplay: chord.canonicalDisplay, sequence: `${prefix}${base}` } };
+    const winChord = translateKeyChordToWindowsVk(chord);
+    if (!winChord.ok) return winChord;
+    return { ok: true, value: { canonicalDisplay: winChord.value.canonicalDisplay, sequence: winChord.value.sequence } };
   }
 
   if (platform === 'darwin') {
@@ -295,12 +288,9 @@ export function encodeWindowsUtf16Base64Buffer(text: string): Buffer {
 export function toSafeSystemControlErrorCode(action: string, err: unknown): string {
   const e = err as { code?: unknown; killed?: unknown; message?: unknown; stderr?: unknown } | null | undefined;
   const code = e?.code;
-  const codeMap: Record<number, string> = {
-    10: 'DPI_CONTEXT_SWITCH_FAILED', 11: 'MOUSE_POSITION_FAILED', 12: 'DPI_CONTEXT_RESTORE_FAILED',
-    20: 'TARGET_WINDOW_CLOSED', 21: 'TARGET_WINDOW_CHANGED', 22: 'TARGET_WINDOW_FOCUS_FAILED',
-    30: 'INVALID_PARAMS', 31: 'UNICODE_INPUT_PARTIAL_OR_FAILED'
-  };
-  if (typeof code === 'number' && codeMap[code]) return codeMap[code];
+  if (typeof code === 'number' && Object.prototype.hasOwnProperty.call(WIN32_ERROR_CODE_MAP, code)) {
+    return WIN32_ERROR_CODE_MAP[code];
+  }
   if (code === 'ETIMEDOUT' || e?.killed === true) return 'EXECUTION_TIMEOUT';
   if (code === 'ENOENT') return 'EXECUTABLE_NOT_FOUND';
   const internalText = `${typeof e?.message === 'string' ? e.message : ''}\n${typeof e?.stderr === 'string' ? e.stderr : ''}`;

@@ -75,9 +75,9 @@ describe('system-control.input', () => {
     const altF4 = parseKeyChord('Alt+F4');
     const ctrlC = parseKeyChord('Ctrl+C');
     const ctrlShiftT = parseKeyChord('Ctrl+Shift+T');
-    expect(altF4.ok && translateKeyChordForPlatform(altF4.value, 'win32')).toEqual({ ok: true, value: { canonicalDisplay: 'Alt+F4', sequence: '%{F4}' } });
-    expect(ctrlC.ok && translateKeyChordForPlatform(ctrlC.value, 'win32')).toEqual({ ok: true, value: { canonicalDisplay: 'Ctrl+c', sequence: '^c' } });
-    expect(ctrlShiftT.ok && translateKeyChordForPlatform(ctrlShiftT.value, 'win32')).toEqual({ ok: true, value: { canonicalDisplay: 'Ctrl+Shift+t', sequence: '^+t' } });
+    expect(altF4.ok && translateKeyChordForPlatform(altF4.value, 'win32')).toEqual({ ok: true, value: { canonicalDisplay: 'Alt+F4', sequence: 'VK_MENU+VK_F4' } });
+    expect(ctrlC.ok && translateKeyChordForPlatform(ctrlC.value, 'win32')).toEqual({ ok: true, value: { canonicalDisplay: 'Ctrl+c', sequence: 'VK_CONTROL+VK_C' } });
+    expect(ctrlShiftT.ok && translateKeyChordForPlatform(ctrlShiftT.value, 'win32')).toEqual({ ok: true, value: { canonicalDisplay: 'Ctrl+Shift+t', sequence: 'VK_CONTROL+VK_SHIFT+VK_T' } });
 
     const winR = parseKeyChord('Win+R');
     expect(winR.ok && translateKeyChordForPlatform(winR.value, 'win32')).toEqual({ ok: false, error: 'UNSUPPORTED_KEY_FOR_PLATFORM' });
@@ -114,6 +114,13 @@ describe('system-control.input', () => {
     expect(toSafeSystemControlErrorCode('mouse_click', { code: 12 })).toBe('DPI_CONTEXT_RESTORE_FAILED');
     expect(toSafeSystemControlErrorCode('type_text', { code: 30 })).toBe('INVALID_PARAMS');
     expect(toSafeSystemControlErrorCode('type_text', { code: 31 })).toBe('UNICODE_INPUT_PARTIAL_OR_FAILED');
+    expect(toSafeSystemControlErrorCode('type_text', { code: 32 })).toBe('UNICODE_INPUT_ABORTED_FOCUS_LOST');
+    expect(toSafeSystemControlErrorCode('key_press', { code: 33 })).toBe('KEY_STATE_CONFLICT');
+    expect(toSafeSystemControlErrorCode('key_press', { code: 35 })).toBe('KEY_CHORD_RECOVERY_FAILED');
+    expect(toSafeSystemControlErrorCode('type_text', { code: 37 })).toBe('KEY_STATE_UNVERIFIABLE');
+    expect(toSafeSystemControlErrorCode('type_text', { code: 39 })).toBe('UNICODE_INPUT_DEADLINE_EXCEEDED');
+    expect(toSafeSystemControlErrorCode('key_press', { code: 40 })).toBe('TARGET_PROCESS_ELEVATED_UIPI');
+    expect(toSafeSystemControlErrorCode('key_press', { code: 41 })).toBe('TARGET_PROCESS_INTEGRITY_UNVERIFIABLE');
     expect(toSafeSystemControlErrorCode('key_press', { stderr: 'osascript is not allowed to send keystrokes. (1002)' })).toBe('MACOS_ACCESSIBILITY_PERMISSION_DENIED');
     expect(toSafeSystemControlErrorCode('type_text', new Error('SUPER_SECRET_PASSWORD_999'))).toBe('TYPE_TEXT_EXECUTION_FAILED');
   });

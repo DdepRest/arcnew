@@ -12,9 +12,13 @@ import {
   validateVolumeLevel, WINDOWS_ALLOWED_APPS
 } from './system-control.input';
 import {
-  buildWindowsKeyPressScript, buildWindowsMouseScript, buildWindowsUnicodeTypeScript,
-  createTargetWindowAdapter, encodePowerShellScript, SystemControlTargetWindowAdapter
+  buildWindowsMouseScript, createTargetWindowAdapter, encodePowerShellScript, SystemControlTargetWindowAdapter
 } from './system-control.window';
+import {
+  buildWindowsKeyPressScript, buildWindowsUnicodeTypeScript, calculateWindowsUnicodeTimeoutMs,
+  countUnicodeScalars, translateKeyChordToWindowsVk
+} from './system-control.win32-input';
+import { parseWin32Diagnostics, resolveWin32PublicErrorCode, Win32DiagInputKind } from './system-control.win32-diag';
 
 export { WINDOWS_ALLOWED_APPS, MACOS_ALLOWED_APPS, LINUX_ALLOWED_APPS };
 
@@ -56,7 +60,7 @@ export class SystemControlTool implements ToolInstance {
         x: { type: 'number', description: 'Required finite virtual desktop X coordinate in DIP for mouse_click/mouse_move (Windows and Linux X11 only; negative allowed for secondary monitors).' },
         y: { type: 'number', description: 'Required finite virtual desktop Y coordinate in DIP for mouse_click/mouse_move (Windows and Linux X11 only; negative allowed for secondary monitors).' },
         text: { type: 'string', description: 'Literal text for type_text (Windows SendInput Unicode and Linux X11 xdotool --file - via stdin, targeting verified non-A.R.C. active window). Max 2000 UTF-16 code units and 8000 UTF-8 bytes; ASCII control characters (including newline, carriage return, tab, null) prohibited.' },
-        key: { type: 'string', description: 'Key or shortcut for key_press (Windows and Linux X11 only, targeting verified non-A.R.C. active window). Optional only when omitted (defaults to "Enter"). Strict [Modifier+]*BaseKey grammar (Win: Ctrl/Alt/Shift; X11: Ctrl/Alt/Shift/Super/Meta).' },
+        key: { type: 'string', description: 'Key or shortcut for key_press (Windows and Linux X11 only, targeting verified non-A.R.C. active window). Optional only when omitted (defaults to "Enter"). Strict [Modifier+]*BaseKey grammar (Win: Ctrl/Alt/Shift; X11: Ctrl/Alt/Shift/Super/Meta). Single letters act as physical virtual keys (CapsLock/layout dependent); use type_text for literal text.' },
         scroll_direction: { type: 'string', description: 'Required for mouse_scroll: "up" or "down" only (no default).', enum: ['up', 'down'] }
       },
       required: ['action']
@@ -182,9 +186,12 @@ export class SystemControlTool implements ToolInstance {
         const verify = await this.targetWindowAdapter.verifyAndFocusWindow(targetWin);
         if (!verify.ok) return this.fail(verify.error);
         if (isWin) {
-          const script = buildWindowsUnicodeTypeScript(targetWin.windowId, targetWin.pid);
-          await this.runBinaryWithStdin('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)], encodeWindowsUtf16Base64Buffer(textRes.value), this.timeoutMs);
-          return this.ok(`Typed text into target window (${textRes.value.length} chars)`);
+          const scalarCount = countUnicodeScalars(textRes.value);
+          const timeoutPlan = calculateWindowsUnicodeTimeoutMs(scalarCount);
+          const script = buildWindowsUnicodeTypeScript(targetWin.windowId, targetWin.pid, timeoutPlan.internalDeadlineMs);
+          const winRes = await this.runWin32InputScript(action, 'unicode', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)], encodeWindowsUtf16Base64Buffer(textRes.value), timeoutPlan.timeoutMs);
+          if (!winRes.ok) return this.fail(winRes.error);
+          return this.ok(`Text input events dispatched and accepted by Windows SendInput (${textRes.value.length} chars, ${scalarCount} scalars); application receipt is not confirmed. Do not retry automatically.`);
         }
         try {
           await this.runBinaryWithStdin('xdotool', ['type', '--delay', '50', '--window', targetWin.windowId, '--file', '-'], Buffer.from(textRes.value, 'utf8'), this.timeoutMs);
@@ -211,9 +218,12 @@ export class SystemControlTool implements ToolInstance {
         const verify = await this.targetWindowAdapter.verifyAndFocusWindow(targetWin);
         if (!verify.ok) return this.fail(verify.error);
         if (isWin) {
-          const script = buildWindowsKeyPressScript(targetWin.windowId, targetWin.pid, translated.value.sequence);
-          await this.runBinary('powershell.exe', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)]);
-          return this.ok(`Pressed key ${translated.value.canonicalDisplay} in target window`);
+          const vkChord = translateKeyChordToWindowsVk(parsed.value);
+          if (!vkChord.ok) return this.fail(vkChord.error);
+          const script = buildWindowsKeyPressScript(targetWin.windowId, targetWin.pid, vkChord.value);
+          const winRes = await this.runWin32InputScript(action, 'key_chord', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)], null, this.timeoutMs);
+          if (!winRes.ok) return this.fail(winRes.error);
+          return this.ok(`Key chord events dispatched and accepted by Windows SendInput (${translated.value.canonicalDisplay}); application receipt is not confirmed. Do not retry automatically.`);
         }
         try {
           await this.runBinary('xdotool', ['key', '--window', targetWin.windowId, '--', translated.value.sequence]);
@@ -253,24 +263,71 @@ export class SystemControlTool implements ToolInstance {
     }
   }
 
-  private runBinary(file: string, args: string[]): Promise<string> {
+  private runBinary(file: string, args: string[], timeoutMs = this.timeoutMs): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(file, args, { shell: false, timeout: this.timeoutMs }, (error, stdout, stderr) => {
+      execFile(file, args, { shell: false, timeout: timeoutMs }, (error, stdout, stderr) => {
         if (error) reject(error);
         else resolve((stdout || stderr || '').toString());
       });
     });
   }
 
-  private runBinaryWithStdin(file: string, args: string[], payloadBuffer: Buffer, timeoutMs: number): Promise<string> {
-    return new Promise((resolve, reject) => {
+  private async runWin32InputScript(
+    action: string,
+    expectedKind: Win32DiagInputKind,
+    args: string[],
+    payloadBuffer: Buffer | null,
+    timeoutMs: number
+  ): Promise<{ ok: true; error?: never } | { ok: false; error: string }> {
+    const outcome = payloadBuffer
+      ? await this.runBinaryWithStdinOutcome('powershell.exe', args, payloadBuffer, timeoutMs)
+      : await this.runBinaryOutcome('powershell.exe', args, timeoutMs);
+    const diag = parseWin32Diagnostics(outcome.stdout);
+    if (!outcome.ok) {
+      if (toSafeSystemControlErrorCode(action, outcome.err) === 'EXECUTION_TIMEOUT') return { ok: false, error: 'EXECUTION_TIMEOUT' };
+      if (diag && diag.inputKind === expectedKind && diag.rc !== 0) {
+        return { ok: false, error: resolveWin32PublicErrorCode(diag.rc) ?? toSafeSystemControlErrorCode(action, outcome.err) };
+      }
+      return { ok: false, error: toSafeSystemControlErrorCode(action, outcome.err) };
+    }
+    if (!diag || diag.inputKind !== expectedKind) {
+      return { ok: false, error: action === 'type_text' ? 'TYPE_TEXT_EXECUTION_FAILED' : 'SYSTEM_CONTROL_EXECUTION_FAILED' };
+    }
+    if (diag.rc !== 0) {
+      return { ok: false, error: resolveWin32PublicErrorCode(diag.rc) ?? (action === 'type_text' ? 'TYPE_TEXT_EXECUTION_FAILED' : 'SYSTEM_CONTROL_EXECUTION_FAILED') };
+    }
+    if (diag.acceptedEvents !== diag.expectedEvents || diag.chunksAccepted !== diag.chunkCount) {
+      return { ok: false, error: expectedKind === 'unicode' ? 'UNICODE_INPUT_PARTIAL_OR_FAILED' : 'KEY_CHORD_PARTIAL_OR_FAILED' };
+    }
+    return { ok: true };
+  }
+
+  private runBinaryOutcome(file: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stdout: string; err?: unknown }> {
+    return new Promise((resolve) => {
+      execFile(file, args, { shell: false, timeout: timeoutMs }, (error, stdout) => {
+        const raw: unknown = stdout;
+        const out = typeof raw === 'string' ? raw : Buffer.isBuffer(raw) ? raw.toString('utf8') : '';
+        if (error) resolve({ ok: false, stdout: out, err: error });
+        else resolve({ ok: true, stdout: out });
+      });
+    });
+  }
+
+  private async runBinaryWithStdin(file: string, args: string[], payloadBuffer: Buffer, timeoutMs: number): Promise<string> {
+    const res = await this.runBinaryWithStdinOutcome(file, args, payloadBuffer, timeoutMs);
+    if (!res.ok) throw res.err;
+    return res.stdout;
+  }
+
+  private runBinaryWithStdinOutcome(file: string, args: string[], payloadBuffer: Buffer, timeoutMs: number): Promise<{ ok: boolean; stdout: string; err?: unknown }> {
+    return new Promise((resolve) => {
       let settled = false;
       let bufferCleared = false;
       let writeDone = false;
       let streamDestroyed = false;
       let processDone = false;
       let timedOut = false;
-      let pendingOutcome: { ok: boolean; value?: string; err?: unknown } | null = null;
+      let pendingOutcome: { ok: boolean; stdout: string; err?: unknown } | null = null;
 
       const maybeZeroAndSettle = () => {
         if (!bufferCleared && (writeDone || streamDestroyed) && processDone) {
@@ -280,14 +337,17 @@ export class SystemControlTool implements ToolInstance {
         if (!settled && bufferCleared && pendingOutcome) {
           settled = true;
           clearTimeout(timeoutTimer);
-          if (pendingOutcome.ok) resolve(pendingOutcome.value ?? '');
-          else reject(pendingOutcome.err);
+          resolve(pendingOutcome);
         }
       };
 
-      const child = execFile(file, args, { shell: false, timeout: timeoutMs }, (error, stdout, stderr) => {
+      const child = execFile(file, args, { shell: false, timeout: timeoutMs }, (error, stdout) => {
         processDone = true;
-        pendingOutcome = timedOut ? { ok: false, err: { code: 'ETIMEDOUT', killed: true } } : error ? { ok: false, err: error } : { ok: true, value: (stdout || stderr || '').toString() };
+        const raw: unknown = stdout;
+        const out = typeof raw === 'string' ? raw : Buffer.isBuffer(raw) ? raw.toString('utf8') : '';
+        pendingOutcome = timedOut
+          ? { ok: false, stdout: out, err: { code: 'ETIMEDOUT', killed: true } }
+          : error ? { ok: false, stdout: out, err: error } : { ok: true, stdout: out };
         maybeZeroAndSettle();
       });
 
@@ -308,7 +368,7 @@ export class SystemControlTool implements ToolInstance {
         writeDone = true;
         streamDestroyed = true;
         try { child?.kill?.(); } catch { /* ignore */ }
-        pendingOutcome = pendingOutcome ?? { ok: false, err: { code: 'SYSTEM_CONTROL_EXECUTION_FAILED' } };
+        pendingOutcome = pendingOutcome ?? { ok: false, stdout: '', err: { code: 'SYSTEM_CONTROL_EXECUTION_FAILED' } };
         maybeZeroAndSettle();
         return;
       }
