@@ -19,6 +19,7 @@ import {
   countUnicodeScalars, translateKeyChordToWindowsVk
 } from './system-control.win32-input';
 import { parseWin32Diagnostics, resolveWin32PublicErrorCode, Win32DiagInputKind } from './system-control.win32-diag';
+import { buildWin32PowerShellLaunch } from './system-control.win32-launcher';
 
 export { WINDOWS_ALLOWED_APPS, MACOS_ALLOWED_APPS, LINUX_ALLOWED_APPS };
 
@@ -189,7 +190,9 @@ export class SystemControlTool implements ToolInstance {
           const scalarCount = countUnicodeScalars(textRes.value);
           const timeoutPlan = calculateWindowsUnicodeTimeoutMs(scalarCount);
           const script = buildWindowsUnicodeTypeScript(targetWin.windowId, targetWin.pid, timeoutPlan.internalDeadlineMs);
-          const winRes = await this.runWin32InputScript(action, 'unicode', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)], encodeWindowsUtf16Base64Buffer(textRes.value), timeoutPlan.timeoutMs);
+          const launch = buildWin32PowerShellLaunch(script);
+          if (!launch.ok) return this.fail(launch.error);
+          const winRes = await this.runWin32InputScript(action, 'unicode', launch.file, launch.args, encodeWindowsUtf16Base64Buffer(textRes.value), timeoutPlan.timeoutMs);
           if (!winRes.ok) return this.fail(winRes.error);
           return this.ok(`Text input events dispatched and accepted by Windows SendInput (${textRes.value.length} chars, ${scalarCount} scalars); application receipt is not confirmed. Do not retry automatically.`);
         }
@@ -221,7 +224,9 @@ export class SystemControlTool implements ToolInstance {
           const vkChord = translateKeyChordToWindowsVk(parsed.value);
           if (!vkChord.ok) return this.fail(vkChord.error);
           const script = buildWindowsKeyPressScript(targetWin.windowId, targetWin.pid, vkChord.value);
-          const winRes = await this.runWin32InputScript(action, 'key_chord', ['-NoProfile', '-EncodedCommand', encodePowerShellScript(script)], null, this.timeoutMs);
+          const launch = buildWin32PowerShellLaunch(script);
+          if (!launch.ok) return this.fail(launch.error);
+          const winRes = await this.runWin32InputScript(action, 'key_chord', launch.file, launch.args, null, this.timeoutMs);
           if (!winRes.ok) return this.fail(winRes.error);
           return this.ok(`Key chord events dispatched and accepted by Windows SendInput (${translated.value.canonicalDisplay}); application receipt is not confirmed. Do not retry automatically.`);
         }
@@ -275,15 +280,17 @@ export class SystemControlTool implements ToolInstance {
   private async runWin32InputScript(
     action: string,
     expectedKind: Win32DiagInputKind,
+    file: string,
     args: string[],
     payloadBuffer: Buffer | null,
     timeoutMs: number
   ): Promise<{ ok: true; error?: never } | { ok: false; error: string }> {
     const outcome = payloadBuffer
-      ? await this.runBinaryWithStdinOutcome('powershell.exe', args, payloadBuffer, timeoutMs)
-      : await this.runBinaryOutcome('powershell.exe', args, timeoutMs);
+      ? await this.runBinaryWithStdinOutcome(file, args, payloadBuffer, timeoutMs)
+      : await this.runBinaryOutcome(file, args, timeoutMs);
     const diag = parseWin32Diagnostics(outcome.stdout);
     if (!outcome.ok) {
+      if ((outcome.err as { code?: unknown } | undefined)?.code === 'ENAMETOOLONG') return { ok: false, error: 'WIN32_COMMAND_TOO_LONG' };
       if (toSafeSystemControlErrorCode(action, outcome.err) === 'EXECUTION_TIMEOUT') return { ok: false, error: 'EXECUTION_TIMEOUT' };
       if (diag && diag.inputKind === expectedKind && diag.rc !== 0) {
         return { ok: false, error: resolveWin32PublicErrorCode(diag.rc) ?? toSafeSystemControlErrorCode(action, outcome.err) };

@@ -1,7 +1,10 @@
 import { EventEmitter } from 'events';
+import { gunzipSync } from 'zlib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as childProcess from 'child_process';
 import { SystemControlTool } from './system-control.tool';
+import { calculateWindowsCommandLineLength, WIN32_COMMAND_LINE_BUDGET } from './system-control.win32-launcher';
+import * as win32Launcher from './system-control.win32-launcher';
 
 type MockChildControl = {
   stdin: EventEmitter & { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; closed: boolean };
@@ -211,22 +214,31 @@ describe('SystemControlTool', () => {
 
     const callArgs = (childProcess.execFile as any).mock.calls[0];
     expect(callArgs[0]).toBe('powershell.exe');
+    expect(callArgs[1].slice(0, 2)).toEqual(['-NoProfile', '-Command']);
+    expect(calculateWindowsCommandLineLength(callArgs[0], callArgs[1])).toBeLessThanOrEqual(WIN32_COMMAND_LINE_BUDGET);
+    const typeMatch = String(callArgs[1][2]).match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/);
+    expect(typeMatch).not.toBeNull();
+    const typeScript = gunzipSync(Buffer.from(typeMatch![1], 'base64')).toString('utf8');
+    expect(typeScript).toContain('ArcUnicodeInput');
+    expect(typeScript).not.toContain(secret);
     expect(callArgs[2].timeout).toBeGreaterThan(5000);
     expect(JSON.stringify(callArgs[1])).not.toContain(secret);
     expect(JSON.stringify(callArgs[1])).not.toContain(b64Secret);
     expect(lastWrittenBuffers[0].toString('ascii')).toBe(b64Secret);
 
-    // Non-zero exit with valid diag maps safely from rc and never leaks stdout/stderr
     execImpl = (_f, _a, cb) => cb({ code: 41, message: secret }, okDiag.replace('"rc":0', '"rc":41'), secret);
-    expect(await tool.execute({ action: 'type_text', text: secret })).toEqual({
-      success: false, error: 'TARGET_PROCESS_INTEGRITY_UNVERIFIABLE', toolName: 'system_control'
-    });
-
-    // Missing diag on exit 0 fails closed
+    expect(await tool.execute({ action: 'type_text', text: secret })).toEqual({ success: false, error: 'TARGET_PROCESS_INTEGRITY_UNVERIFIABLE', toolName: 'system_control' });
     execImpl = (_f, _a, cb) => cb(null, 'ok', '');
-    expect(await tool.execute({ action: 'type_text', text: 'abc' })).toEqual({
-      success: false, error: 'TYPE_TEXT_EXECUTION_FAILED', toolName: 'system_control'
-    });
+    expect(await tool.execute({ action: 'type_text', text: 'abc' })).toEqual({ success: false, error: 'TYPE_TEXT_EXECUTION_FAILED', toolName: 'system_control' });
+    vi.clearAllMocks();
+    execImpl = (_f, _a, cb) => cb({ code: 'ENAMETOOLONG' }, '', '');
+    expect(await tool.execute({ action: 'type_text', text: 'abc' })).toEqual({ success: false, error: 'WIN32_COMMAND_TOO_LONG', toolName: 'system_control' });
+    expect(childProcess.execFile).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+    const spy = vi.spyOn(win32Launcher, 'buildWin32PowerShellLaunch').mockReturnValueOnce({ ok: false, error: 'WIN32_COMMAND_TOO_LONG' });
+    expect(await tool.execute({ action: 'type_text', text: 'abc' })).toEqual({ success: false, error: 'WIN32_COMMAND_TOO_LONG', toolName: 'system_control' });
+    expect(childProcess.execFile).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('sends Windows key_press via native VK script and parses key_chord diagnostics on success and failure', async () => {
@@ -244,15 +256,17 @@ describe('SystemControlTool', () => {
     expect(res.success).toBe(true);
     expect(res.data).toContain('SendInput');
     expect(res.data).toContain('not confirmed');
-    const decoded = Buffer.from((childProcess.execFile as any).mock.calls[0][1][2], 'base64').toString('utf16le');
+    const kpArgs = (childProcess.execFile as any).mock.calls[0];
+    expect(kpArgs[1].slice(0, 2)).toEqual(['-NoProfile', '-Command']);
+    expect(calculateWindowsCommandLineLength(kpArgs[0], kpArgs[1])).toBeLessThanOrEqual(WIN32_COMMAND_LINE_BUDGET);
+    const kpMatch = String(kpArgs[1][2]).match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/);
+    expect(kpMatch).not.toBeNull();
+    const decoded = gunzipSync(Buffer.from(kpMatch![1], 'base64')).toString('utf8');
     expect(decoded).not.toContain('WScript.Shell');
     expect(decoded).not.toContain('SendKeys');
     expect(decoded).toContain('ArcWinKeyChord');
-
     execImpl = (_f, _a, cb) => cb({ code: 35 }, okDiag.replace('"rc":0', '"rc":35'), '');
-    expect(await tool.execute({ action: 'key_press', key: 'Alt+F4' })).toEqual({
-      success: false, error: 'KEY_CHORD_RECOVERY_FAILED', toolName: 'system_control'
-    });
+    expect(await tool.execute({ action: 'key_press', key: 'Alt+F4' })).toEqual({ success: false, error: 'KEY_CHORD_RECOVERY_FAILED', toolName: 'system_control' });
   });
 
   it('binds key_press to target window and fails closed on Wayland, missing DISPLAY, macOS, and focus errors', async () => {
@@ -364,25 +378,21 @@ describe('SystemControlTool', () => {
     expect(childProcess.execFile).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['0', 0],
-    ['1', 0],
-    ['2', 1],
-    ['100', 50]
-  ])('generates safe Windows set_volume script without 1..0 bug for volume %s (steps=%d)', async (level, expectedSteps) => {
-    const win = makeDeps({ getPlatform: () => 'win32' });
-    const res = await win.tool.execute({ action: 'set_volume', volume_level: level });
-    expect(res.success).toBe(true);
-    const callArgs = (childProcess.execFile as any).mock.calls[0];
-    expect(callArgs[0]).toBe('powershell.exe');
-    const decoded = Buffer.from(callArgs[1][2], 'base64').toString('utf16le');
-    expect(decoded).not.toContain('1..$steps');
-    expect(decoded).toContain(`$steps = [Math]::Round(${level} / 2)`);
-    expect(decoded).toContain('if ($steps -gt 0) { for ($i = 0; $i -lt $steps; $i++) { $wsh.SendKeys([char]175) } }');
-    // Match .NET [Math]::Round half-to-even (banker's rounding) used by PowerShell.
-    const raw = Number(level) / 2;
-    const floor = Math.floor(raw);
-    const dotnetSteps = raw - floor === 0.5 ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(raw);
-    expect(dotnetSteps).toBe(expectedSteps);
-  });
+  it.each([['0', 0], ['1', 0], ['2', 1], ['100', 50]])(
+    'generates safe Windows set_volume script without 1..0 bug for volume %s (steps=%d)',
+    async (level, expectedSteps) => {
+      const win = makeDeps({ getPlatform: () => 'win32' });
+      expect((await win.tool.execute({ action: 'set_volume', volume_level: level })).success).toBe(true);
+      const callArgs = (childProcess.execFile as any).mock.calls[0];
+      expect(callArgs[0]).toBe('powershell.exe');
+      const decoded = Buffer.from(callArgs[1][2], 'base64').toString('utf16le');
+      expect(decoded).not.toContain('1..$steps');
+      expect(decoded).toContain(`$steps = [Math]::Round(${level} / 2)`);
+      expect(decoded).toContain('if ($steps -gt 0) { for ($i = 0; $i -lt $steps; $i++) { $wsh.SendKeys([char]175) } }');
+      // Match .NET [Math]::Round half-to-even (banker's rounding) used by PowerShell.
+      const raw = Number(level) / 2;
+      const floor = Math.floor(raw);
+      expect(raw - floor === 0.5 ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(raw)).toBe(expectedSteps);
+    }
+  );
 });
