@@ -5,6 +5,21 @@ import * as path from 'path';
 import type { QaBoundWorkspace, QaResult } from '../../../shared/qa/qa.types';
 import { maskSecrets } from '../../../shared/utils/log-sanitizer';
 import type { QaWorkspaceContextSummary } from './qa-ai-planner';
+import {
+  buildSafeDiffPathspec,
+  compileGitignoreRules,
+  EXCLUDED_DIRS,
+  filterGitStatusLines,
+  isAllowedContextPath,
+  isGitignored,
+  loadGitignoreRules,
+  parseGitStatusPaths,
+  SENSITIVE_NAME_RE,
+  type GitignoreRule
+} from './qa-context-filter';
+
+export { compileGitignoreRules, isAllowedContextPath, isGitignored, parseGitStatusPaths, SENSITIVE_NAME_RE };
+export type { GitignoreRule };
 
 export const QA_CONTEXT_LIMITS = {
   MAX_FILES: 40,
@@ -14,153 +29,11 @@ export const QA_CONTEXT_LIMITS = {
   MAX_TEST_IDS: 200
 } as const;
 
-const EXCLUDED_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'out',
-  'dist',
-  'build',
-  'data',
-  'qa-data',
-  'coverage',
-  '.cache',
-  '.test-cache'
-]);
-
-// Exclude any file whose name contains "key", "secret", "credential", "token", .env*, certs or binaries.
-export const SENSITIVE_NAME_RE = /(?:^\.env|\.(?:key|pem|pfx|p12|crt|cer|db|sqlite|sqlite3|log|exe|dll|node|png|jpg|jpeg|gif|webp|ico|woff2?|ttf|zip|7z|gz|pt|gguf|bin)$|key|secret|credential|token)/i;
 const TEST_ID_ATTR_RE = /data-testid\s*=\s*["']([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})["']/g;
 
 export interface QaWorkspaceBindingInternal {
   workspace: QaBoundWorkspace;
   realPath: string;
-}
-
-export interface GitignoreRule {
-  negated: boolean;
-  dirOnly: boolean;
-  rooted: boolean;
-  regex: RegExp;
-}
-
-function globToRegexSource(glob: string): string {
-  let out = '';
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    if (ch === '\\' && i + 1 < glob.length) {
-      out += glob[++i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      continue;
-    }
-    if (ch === '*') {
-      if (glob[i + 1] === '*') {
-        const after = glob[i + 2];
-        if (after === '/') {
-          out += '(?:.*/)?';
-          i += 2;
-        } else {
-          out += '.*';
-          i += 1;
-        }
-      } else {
-        out += '[^/]*';
-      }
-      continue;
-    }
-    if (ch === '?') {
-      out += '[^/]';
-      continue;
-    }
-    out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return out;
-}
-
-export function compileGitignoreRules(lines: readonly string[]): GitignoreRule[] {
-  const rules: GitignoreRule[] = [];
-  for (const rawLine of lines) {
-    let line = rawLine.replace(/\r$/, '');
-    // Trim unescaped trailing whitespace.
-    line = line.replace(/(?<!\\)\s+$/, '');
-    if (!line || line.startsWith('#')) continue;
-
-    let negated = false;
-    if (line.startsWith('!')) {
-      negated = true;
-      line = line.slice(1);
-    } else if (line.startsWith('\\#') || line.startsWith('\\!')) {
-      line = line.slice(1);
-    }
-    if (!line) continue;
-
-    let dirOnly = false;
-    if (line.endsWith('/')) {
-      dirOnly = true;
-      line = line.replace(/\/+$/, '');
-    }
-    if (!line) continue;
-
-    const rooted = line.startsWith('/') || line.includes('/');
-    const pattern = line.replace(/^\/+/, '');
-    const globSrc = globToRegexSource(pattern);
-    const expr = rooted
-      ? `^${globSrc}(?:/.*)?$`
-      : `(?:^|/)${globSrc}(?:/.*)?$`;
-    rules.push({
-      negated,
-      dirOnly,
-      rooted,
-      regex: new RegExp(expr)
-    });
-  }
-  return rules;
-}
-
-export function isGitignored(relPosix: string, isDirectory: boolean, rules: readonly GitignoreRule[]): boolean {
-  const norm = relPosix.replace(/^\/+/, '').replace(/\/+$/, '');
-  if (!norm) return false;
-  let ignored = false;
-  for (const rule of rules) {
-    if (rule.dirOnly) {
-      if (isDirectory) {
-        if (rule.regex.test(norm)) ignored = !rule.negated;
-      } else {
-        // A dirOnly rule ignores files strictly inside a matching parent directory.
-        const parent = path.posix.dirname(norm);
-        if (parent !== '.' && rule.regex.test(parent)) ignored = !rule.negated;
-      }
-      continue;
-    }
-    if (rule.regex.test(norm)) {
-      ignored = !rule.negated;
-    }
-  }
-  return ignored;
-}
-
-function loadGitignoreRules(rootDir: string): GitignoreRule[] {
-  const ignorePath = path.join(rootDir, '.gitignore');
-  if (!fs.existsSync(ignorePath)) return [];
-  try {
-    return compileGitignoreRules(fs.readFileSync(ignorePath, 'utf8').split(/\r?\n/));
-  } catch {
-    return [];
-  }
-}
-
-export function parseGitStatusPaths(gitStatusShort: string): string[] {
-  const paths = new Set<string>();
-  for (const rawLine of gitStatusShort.split(/\r?\n/)) {
-    if (rawLine.length < 4) continue;
-    let body = rawLine.slice(3).trim();
-    const renameIdx = body.lastIndexOf(' -> ');
-    if (renameIdx !== -1) body = body.slice(renameIdx + 4).trim();
-    if (body.startsWith('"') && body.endsWith('"') && body.length >= 2) {
-      body = body.slice(1, -1).replace(/\\(["\\])/g, '$1');
-    }
-    const posix = body.split('\\').join('/').replace(/^\.\//, '');
-    if (posix && !posix.endsWith('/')) paths.add(posix);
-  }
-  return Array.from(paths);
 }
 
 export function validateAndBindWorkspace(rawPath: string): QaResult<QaWorkspaceBindingInternal> {
@@ -230,15 +103,30 @@ export async function collectQaWorkspaceContext(realPath: string, taskDescriptio
   const hasNegationRules = ignoreRules.some((r) => r.negated);
   const isGitRepo = fs.existsSync(path.join(realPath, '.git'));
 
-  const [gitStatus, gitDiffStat, gitDiff] = isGitRepo
+  const [rawGitStatus, rawDiffNames] = isGitRepo
     ? await Promise.all([
         execGitSafe(realPath, ['status', '--short']),
-        execGitSafe(realPath, ['diff', '--stat']),
-        execGitSafe(realPath, ['diff'])
+        execGitSafe(realPath, ['diff', '--name-only'])
       ])
-    : ['', '', ''];
+    : ['', ''];
 
-  const changedFiles = parseGitStatusPaths(gitStatus);
+  const discoveredPaths = new Set<string>(parseGitStatusPaths(rawGitStatus));
+  for (const line of rawDiffNames.split(/\r?\n/)) {
+    const clean = line.trim().split('\\').join('/').replace(/^\.\//, '');
+    if (clean) discoveredPaths.add(clean);
+  }
+  // Strictly filter out sensitive and gitignored paths BEFORE invoking git diff.
+  const changedFiles = Array.from(discoveredPaths).filter((p) => isAllowedContextPath(p, ignoreRules));
+  const diffPathspec = buildSafeDiffPathspec(changedFiles);
+  const gitStatus = isGitRepo ? filterGitStatusLines(rawGitStatus, ignoreRules) : '';
+
+  const [gitDiffStat, gitDiff] = isGitRepo && diffPathspec.length > 0
+    ? await Promise.all([
+        execGitSafe(realPath, ['diff', '--stat', '--', ...diffPathspec]),
+        execGitSafe(realPath, ['diff', '--', ...diffPathspec])
+      ])
+    : ['', ''];
+
   const changedSet = new Set(changedFiles.map((f) => f.toLowerCase()));
   const changedDirs = new Set(changedFiles.map((f) => path.posix.dirname(f).toLowerCase()));
 
@@ -271,8 +159,7 @@ export async function collectQaWorkspaceContext(realPath: string, taskDescriptio
         continue;
       }
       if (!entry.isFile()) continue;
-      if (isGitignored(rel, false, ignoreRules)) continue;
-      if (SENSITIVE_NAME_RE.test(entry.name)) continue;
+      if (!isAllowedContextPath(rel, ignoreRules)) continue;
       if (!/\.(?:ts|tsx|js|mjs|cjs|vue|json)$/i.test(entry.name)) continue;
       candidates.push(rel);
 

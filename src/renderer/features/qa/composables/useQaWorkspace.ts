@@ -11,11 +11,22 @@ import type {
   QaScenarioRecord
 } from '../../../../shared/qa/qa.types';
 
-function readModelSettingsSnapshot(): QaModelSettingsSnapshot {
+import { useAiConfigStore } from '../../../stores/aiConfig';
+
+export function extractExclusiveProviderId(
+  providers: ReadonlyArray<{ id?: string; enabled?: boolean; isExclusive?: boolean }>
+): string | undefined {
+  const match = providers.find((p) => p && p.enabled && p.isExclusive && typeof p.id === 'string' && p.id.trim().length > 0);
+  return match ? match.id!.trim().slice(0, 120) : undefined;
+}
+
+export function readModelSettingsSnapshot(
+  providers: ReadonlyArray<{ id?: string; enabled?: boolean; isExclusive?: boolean }> = []
+): QaModelSettingsSnapshot {
+  const exclusiveProviderId = extractExclusiveProviderId(providers);
   try {
     const raw = localStorage.getItem('arc_settings') || localStorage.getItem('arc-settings');
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
+    const parsed = raw ? JSON.parse(raw) : {};
     return {
       activeModelKey: typeof parsed?.activeModelKey === 'string' ? parsed.activeModelKey : undefined,
       activeModelName: typeof parsed?.activeModelName === 'string' ? parsed.activeModelName : undefined,
@@ -24,10 +35,11 @@ function readModelSettingsSnapshot(): QaModelSettingsSnapshot {
       localLLMPriority: parsed?.localLLMPriority === 'primary' || parsed?.localLLMPriority === 'fallback'
         ? parsed.localLLMPriority
         : undefined,
-      forcedOfflineMode: Boolean(parsed?.forcedOfflineMode)
+      forcedOfflineMode: Boolean(parsed?.forcedOfflineMode),
+      ...(exclusiveProviderId ? { exclusiveProviderId } : {})
     };
   } catch {
-    return {};
+    return exclusiveProviderId ? { exclusiveProviderId } : {};
   }
 }
 
@@ -44,6 +56,18 @@ export function useQaWorkspace() {
   const logs = ref<string[]>([]);
   const errorMessage = ref<string | null>(null);
   const busy = ref(false);
+  const aiConfigStore = useAiConfigStore();
+
+  const getModelSettingsSnapshot = async (): Promise<QaModelSettingsSnapshot> => {
+    if (aiConfigStore.providers.length === 0) {
+      try {
+        await aiConfigStore.loadProviders();
+      } catch {
+        // Leave exclusiveProviderId unset so Main/qa-ai-client stays fail-closed on disk.
+      }
+    }
+    return readModelSettingsSnapshot(aiConfigStore.providers);
+  };
 
   let unsubscribe: (() => void) | null = null;
 
@@ -133,11 +157,12 @@ export function useQaWorkspace() {
     errorMessage.value = null;
     busy.value = true;
     try {
+      const modelSettings = await getModelSettingsSnapshot();
       const res = await window.api.qaGeneratePlan({
         taskId: taskId.value.trim(),
         description: description.value.trim(),
         mode: mode.value,
-        modelSettings: readModelSettingsSnapshot()
+        modelSettings
       });
       if (res.ok && res.value) {
         plannedTest.value = res.value;
@@ -158,12 +183,13 @@ export function useQaWorkspace() {
     errorMessage.value = null;
     busy.value = true;
     try {
+      const modelSettings = await getModelSettingsSnapshot();
       const res = await window.api.qaStartRun({
         taskId: taskId.value.trim(),
         description: description.value.trim(),
         mode: mode.value,
         plan: plannedTest.value ?? undefined,
-        modelSettings: readModelSettingsSnapshot()
+        modelSettings
       });
       if (res.ok && res.value) {
         activeRun.value = res.value;
@@ -195,7 +221,8 @@ export function useQaWorkspace() {
     errorMessage.value = null;
     busy.value = true;
     try {
-      const res = await window.api.qaAnalyzeRun(activeRun.value.runId, readModelSettingsSnapshot());
+      const modelSettings = await getModelSettingsSnapshot();
+      const res = await window.api.qaAnalyzeRun(activeRun.value.runId, modelSettings);
       if (res.ok && res.value) {
         activeRun.value = { ...activeRun.value, analysis: res.value };
         pushLog('Анализ результатов добавлен (статусы не изменены)');
@@ -235,6 +262,7 @@ export function useQaWorkspace() {
 
   onMounted(() => {
     unsubscribe = window.api.qaSubscribeToEvents(handleEvent);
+    if (aiConfigStore.providers.length === 0) void aiConfigStore.loadProviders();
     void refreshHostStatus();
     void refreshLists();
   });

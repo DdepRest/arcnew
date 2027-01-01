@@ -6,22 +6,38 @@ import { qaCoordinator } from '../services/qa/qa-coordinator';
 
 const VALID_MODES = new Set<string>(['AUTO_QA', 'FULL_REGRESSION', 'EXPLORE']);
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 
 function isPlainObj(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === 'object' && !Array.isArray(v));
 }
 
-function sanitizeModelSettings(raw: unknown): QaModelSettingsSnapshot | undefined {
-  if (!isPlainObj(raw)) return undefined;
+export function sanitizeModelSettings(raw: unknown): { ok: true; value?: QaModelSettingsSnapshot } | { ok: false; error: 'INVALID_PAYLOAD' } {
+  if (raw === undefined || raw === null) return { ok: true, value: undefined };
+  if (!isPlainObj(raw)) return { ok: true, value: undefined };
+
+  let exclusiveProviderId: string | undefined;
+  if (raw.exclusiveProviderId !== undefined) {
+    if (typeof raw.exclusiveProviderId !== 'string' || !PROVIDER_ID_RE.test(raw.exclusiveProviderId.trim())) {
+      // Never silently drop a malformed exclusiveProviderId (would widen routing).
+      return { ok: false, error: 'INVALID_PAYLOAD' };
+    }
+    exclusiveProviderId = raw.exclusiveProviderId.trim();
+  }
+
   return {
-    ...(typeof raw.activeModelKey === 'string' ? { activeModelKey: raw.activeModelKey.slice(0, 120) } : {}),
-    ...(typeof raw.activeModelName === 'string' ? { activeModelName: raw.activeModelName.slice(0, 120) } : {}),
-    ...(typeof raw.useLocalLLM === 'boolean' ? { useLocalLLM: raw.useLocalLLM } : {}),
-    ...(typeof raw.localLLMModel === 'string' ? { localLLMModel: raw.localLLMModel.slice(0, 120) } : {}),
-    ...(raw.localLLMPriority === 'primary' || raw.localLLMPriority === 'fallback'
-      ? { localLLMPriority: raw.localLLMPriority }
-      : {}),
-    ...(typeof raw.forcedOfflineMode === 'boolean' ? { forcedOfflineMode: raw.forcedOfflineMode } : {})
+    ok: true,
+    value: {
+      ...(typeof raw.activeModelKey === 'string' ? { activeModelKey: raw.activeModelKey.slice(0, 120) } : {}),
+      ...(typeof raw.activeModelName === 'string' ? { activeModelName: raw.activeModelName.slice(0, 120) } : {}),
+      ...(typeof raw.useLocalLLM === 'boolean' ? { useLocalLLM: raw.useLocalLLM } : {}),
+      ...(typeof raw.localLLMModel === 'string' ? { localLLMModel: raw.localLLMModel.slice(0, 120) } : {}),
+      ...(raw.localLLMPriority === 'primary' || raw.localLLMPriority === 'fallback'
+        ? { localLLMPriority: raw.localLLMPriority }
+        : {}),
+      ...(typeof raw.forcedOfflineMode === 'boolean' ? { forcedOfflineMode: raw.forcedOfflineMode } : {}),
+      ...(exclusiveProviderId ? { exclusiveProviderId } : {})
+    }
   };
 }
 
@@ -77,11 +93,13 @@ export function registerQaIpc(): void {
     ) {
       return { ok: false, error: 'INVALID_PAYLOAD' };
     }
+    const settingsRes = sanitizeModelSettings(modelSettings);
+    if (!settingsRes.ok) return { ok: false, error: 'INVALID_PAYLOAD' };
     const req: QaGeneratePlanRequest = {
       taskId: taskId.trim(),
       description: description.trim(),
       mode: mode as QaMode,
-      modelSettings: sanitizeModelSettings(modelSettings)
+      modelSettings: settingsRes.value
     };
     return qaCoordinator.generatePlan(req);
   });
@@ -103,12 +121,14 @@ export function registerQaIpc(): void {
     ) {
       return { ok: false, error: 'INVALID_PAYLOAD' };
     }
+    const settingsRes = sanitizeModelSettings(modelSettings);
+    if (!settingsRes.ok) return { ok: false, error: 'INVALID_PAYLOAD' };
     const req: QaStartRunRequest = {
       taskId: taskId.trim(),
       description: description.trim(),
       mode: mode as QaMode,
       ...(plan !== undefined ? { plan: plan as any } : {}),
-      modelSettings: sanitizeModelSettings(modelSettings)
+      modelSettings: settingsRes.value
     };
     return qaCoordinator.startRun(req);
   });
@@ -158,6 +178,8 @@ export function registerQaIpc(): void {
     if (!isPlainObj(payload) || typeof payload.runId !== 'string' || !SAFE_ID_RE.test(payload.runId)) {
       return { ok: false, error: 'INVALID_PAYLOAD' };
     }
-    return qaCoordinator.analyzeRun(payload.runId, sanitizeModelSettings(payload.modelSettings));
+    const settingsRes = sanitizeModelSettings(payload.modelSettings);
+    if (!settingsRes.ok) return { ok: false, error: 'INVALID_PAYLOAD' };
+    return qaCoordinator.analyzeRun(payload.runId, settingsRes.value);
   });
 }

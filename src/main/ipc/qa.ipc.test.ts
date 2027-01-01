@@ -85,4 +85,39 @@ describe('qa.ipc security and validation', () => {
     const badRunId = await handlers.get('qa:get-run')!({ sender: {} }, '../etc/passwd');
     expect(badRunId).toEqual({ ok: false, error: 'INVALID_PAYLOAD' });
   });
+
+  it('forwards valid exclusiveProviderId without extra secrets and rejects malformed exclusiveProviderId', async () => {
+    const { qaCoordinator } = await import('../services/qa/qa-coordinator');
+    const genMock = qaCoordinator.generatePlan as unknown as ReturnType<typeof vi.fn>;
+    genMock.mockClear();
+
+    const okRes = await handlers.get('qa:generate-plan')!({ sender: {} }, {
+      taskId: 'ARC-159',
+      description: 'exclusive routing check',
+      mode: 'AUTO_QA',
+      modelSettings: {
+        activeModelKey: 'openrouter',
+        exclusiveProviderId: 'openrouter-primary',
+        apiKey: 'sk-must-be-dropped',
+        endpoint: 'https://evil.example'
+      }
+    });
+    expect(okRes.ok).toBe(true);
+    const forwarded = genMock.mock.calls[0][0].modelSettings;
+    expect(forwarded).toEqual({
+      activeModelKey: 'openrouter',
+      exclusiveProviderId: 'openrouter-primary'
+    });
+    expect('apiKey' in forwarded).toBe(false);
+    expect('endpoint' in forwarded).toBe(false);
+
+    const badRes = await handlers.get('qa:generate-plan')!({ sender: {} }, {
+      taskId: 'ARC-159',
+      description: 'bad exclusive id',
+      mode: 'AUTO_QA',
+      modelSettings: { exclusiveProviderId: 'bad id!!!' }
+    });
+    expect(badRes).toEqual({ ok: false, error: 'INVALID_PAYLOAD' });
+    expect(genMock).toHaveBeenCalledTimes(1);
+  });
 });

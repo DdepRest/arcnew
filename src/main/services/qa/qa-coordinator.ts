@@ -175,10 +175,23 @@ class QaCoordinator {
       return { ok: false, error: 'WORKSPACE_INVALID', message: 'Сначала привяжите локальный репозиторий A.R.C.' };
     }
     let plan: QaTestPlanV1;
-    if (req.plan) {
+    if (req.mode === 'FULL_REGRESSION') {
+      // Never trust a renderer-supplied plan for FULL_REGRESSION — always rebuild deterministically on Main.
+      const gen = await this.generatePlan({
+        taskId: req.taskId,
+        description: req.description,
+        mode: 'FULL_REGRESSION',
+        modelSettings: req.modelSettings
+      });
+      if (!gen.ok || !gen.value) return { ok: false, error: gen.error, message: gen.message };
+      plan = gen.value;
+    } else if (req.plan) {
       const check = validateQaTestPlan(req.plan);
       if (!check.ok) {
         return { ok: false, error: 'INVALID_PLAN', message: check.errors[0]?.message ?? 'Некорректный тест-план.' };
+      }
+      if (check.plan.mode !== req.mode) {
+        return { ok: false, error: 'INVALID_PLAN', message: 'Режим переданного плана не совпадает с выбранным режимом проверки.' };
       }
       plan = check.plan;
     } else {

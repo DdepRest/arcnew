@@ -43,11 +43,43 @@ const BASE_ENV_ALLOWLIST = new Set([
   'OS'
 ]);
 
+/**
+ * Explicit allowlist for caller-supplied extraEnv overrides.
+ * Loader/injection variables (NODE_OPTIONS, NODE_PATH, PYTHONPATH, ELECTRON_RUN_AS_NODE, etc.)
+ * and arbitrary custom variables are rejected.
+ */
+export const EXTRA_ENV_ALLOWLIST = new Set([
+  'CI',
+  'TERM',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'COLORTERM',
+  'NO_COLOR',
+  'FORCE_COLOR'
+]);
+
+const BLOCKED_RUNTIME_ENV_KEYS = new Set([
+  'NODE_OPTIONS',
+  'NODE_PATH',
+  'PYTHONPATH',
+  'PYTHONHOME',
+  'ELECTRON_RUN_AS_NODE',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'OPENSSL_CONF',
+  'GIT_SSH_COMMAND',
+  'GIT_EXEC_PATH',
+  'NPM_CONFIG_REGISTRY'
+]);
+
 const SENSITIVE_ENV_KEY_RE = /(?:API_KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE_KEY|COOKIE|SESSION|OPENAI|GEMINI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|HF_|GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN)/i;
 
 /**
  * Builds a minimal, secret-free environment for spawned QA subprocesses.
- * Never passes Main A.R.C. process.env verbatim to repo-executed code.
+ * Never passes Main A.R.C. process.env or options.env verbatim to repo-executed code.
  */
 export function buildSanitizedProcessEnv(
   sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -56,8 +88,8 @@ export function buildSanitizedProcessEnv(
   const result: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(sourceEnv)) {
     if (value === undefined) continue;
-    if (SENSITIVE_ENV_KEY_RE.test(key)) continue;
     const upper = key.toUpperCase();
+    if (BLOCKED_RUNTIME_ENV_KEYS.has(upper) || SENSITIVE_ENV_KEY_RE.test(key)) continue;
     if (BASE_ENV_ALLOWLIST.has(upper) || upper === 'NODE_ENV') {
       result[key] = value;
     }
@@ -65,8 +97,11 @@ export function buildSanitizedProcessEnv(
   result.CI = '1';
   if (extraEnv) {
     for (const [key, value] of Object.entries(extraEnv)) {
-      if (SENSITIVE_ENV_KEY_RE.test(key)) continue;
-      result[key] = value;
+      if (value === undefined) continue;
+      const upper = key.toUpperCase();
+      if (BLOCKED_RUNTIME_ENV_KEYS.has(upper) || SENSITIVE_ENV_KEY_RE.test(key)) continue;
+      if (!EXTRA_ENV_ALLOWLIST.has(upper)) continue;
+      result[upper] = value;
     }
   }
   return result;
@@ -166,7 +201,7 @@ export function runQaProcess(options: QaProcessRunOptions): Promise<QaProcessRun
         shell: false,
         windowsHide: true,
         detached: process.platform !== 'win32',
-        env: options.env ?? buildSanitizedProcessEnv(process.env, options.extraEnv),
+        env: buildSanitizedProcessEnv(options.env ?? process.env, options.extraEnv),
         stdio: ['ignore', 'pipe', 'pipe']
       });
     } catch (err: any) {

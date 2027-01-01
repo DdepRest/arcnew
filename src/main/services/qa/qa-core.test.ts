@@ -200,18 +200,81 @@ describe('qa-library-store', () => {
     try {
       const envRes = await runQaProcess({
         executable: process.execPath,
-        args: ['-e', 'console.log(JSON.stringify({ o: process.env.OPENAI_API_KEY || null, a: process.env.ARC_TEST_API_KEY || null, s: process.env.MY_SECRET_TOKEN || null, ci: process.env.CI || null }))'],
+        args: ['-e', 'console.log(JSON.stringify({ o: process.env.OPENAI_API_KEY || null, a: process.env.ARC_TEST_API_KEY || null, s: process.env.MY_SECRET_TOKEN || null, nodeOpts: process.env.NODE_OPTIONS || null, nodePath: process.env.NODE_PATH || null, pyPath: process.env.PYTHONPATH || null, eRunNode: process.env.ELECTRON_RUN_AS_NODE || null, custom: process.env.CUSTOM_QA_VAR || null, noColor: process.env.NO_COLOR || null, ci: process.env.CI || null }))'],
         cwd: os.tmpdir(),
         timeoutMs: 5_000,
-        extraEnv: { OPENAI_API_KEY: 'must-still-block', QA_CUSTOM_FLAG: 'enabled' }
+        env: {
+          PATH: process.env.PATH,
+          OPENAI_API_KEY: 'bypass-attempt-secret',
+          NODE_OPTIONS: '--require=/tmp/evil.js',
+          NODE_PATH: '/tmp/evil-modules',
+          PYTHONPATH: '/tmp/evil-py',
+          ELECTRON_RUN_AS_NODE: '1',
+          CUSTOM_QA_VAR: 'should-be-dropped'
+        },
+        extraEnv: {
+          OPENAI_API_KEY: 'must-still-block',
+          NODE_OPTIONS: '--inspect',
+          NODE_PATH: '/tmp/bad',
+          PYTHONPATH: '/tmp/bad-py',
+          ELECTRON_RUN_AS_NODE: '1',
+          CUSTOM_QA_VAR: 'should-be-dropped-too',
+          NO_COLOR: '1'
+        }
       });
       expect(envRes.exitCode).toBe(0);
       const parsed = JSON.parse(envRes.stdout.trim());
-      expect(parsed).toEqual({ o: null, a: null, s: null, ci: '1' });
+      expect(parsed).toEqual({
+        o: null,
+        a: null,
+        s: null,
+        nodeOpts: null,
+        nodePath: null,
+        pyPath: null,
+        eRunNode: null,
+        custom: null,
+        noColor: '1',
+        ci: '1'
+      });
     } finally {
       if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevOpenAi;
       if (prevArcKey === undefined) delete process.env.ARC_TEST_API_KEY; else process.env.ARC_TEST_API_KEY = prevArcKey;
       if (prevSecret === undefined) delete process.env.MY_SECRET_TOKEN; else process.env.MY_SECRET_TOKEN = prevSecret;
     }
+  });
+
+  it('excludes modified tracked sensitive files from git diff, git diff --stat, and git status before invoking diff', async () => {
+    const { execFileSync } = await import('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-qa-gitdiff-'));
+    tempDirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'diff-repo' }), 'utf8');
+    fs.mkdirSync(path.join(dir, 'src', 'secrets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'safe.ts'), 'export const v = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'apiKey.ts'), 'export const k = "initial";\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'secrets', 'cfg.ts'), 'export const c = "initial";\n', 'utf8');
+
+    execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'qa@example.com'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'QA'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    const sentinel = 'ULTRA_SECRET_SENTINEL_987654';
+    fs.writeFileSync(path.join(dir, 'src', 'safe.ts'), 'export const v = 2;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'apiKey.ts'), `export const k = "${sentinel}";\n`, 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'secrets', 'cfg.ts'), `export const c = "${sentinel}_DIR";\n`, 'utf8');
+
+    const ctx = await collectQaWorkspaceContext(dir, 'update safe file');
+    expect(ctx.changedFiles).toContain('src/safe.ts');
+    expect(ctx.changedFiles?.some((p) => p.includes('apiKey') || p.includes('secrets'))).toBe(false);
+    expect(ctx.gitStatus).toContain('src/safe.ts');
+    expect(ctx.gitStatus).not.toContain('apiKey');
+    expect(ctx.gitStatus).not.toContain('secrets');
+    expect(ctx.gitDiffStat).toContain('src/safe.ts');
+    expect(ctx.gitDiffStat).not.toContain('apiKey');
+    expect(ctx.gitDiffStat).not.toContain('secrets');
+    expect(ctx.gitDiff).toContain('export const v = 2;');
+    expect(ctx.gitDiff).not.toContain(sentinel);
+    expect(ctx.snippets.some((s) => s.content.includes(sentinel))).toBe(false);
   });
 });
