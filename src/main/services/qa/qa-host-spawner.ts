@@ -36,12 +36,16 @@ export async function spawnDetachedQaHost(options: QaHostSpawnOptions): Promise<
     qaRoot: options.paths.qaRoot
   });
 
+  let asyncSpawnError: string | null = null;
   try {
     const child = spawn(execPath, args, {
       detached: true,
       windowsHide: true,
       stdio: 'ignore',
       shell: false
+    });
+    child.once('error', (err) => {
+      asyncSpawnError = err instanceof Error ? err.message : 'SPAWN_ERROR';
     });
     child.unref();
   } catch (err) {
@@ -50,13 +54,19 @@ export async function spawnDetachedQaHost(options: QaHostSpawnOptions): Promise<
 
   const deadline = Date.now() + (options.waitTimeoutMs ?? 8_000);
   while (Date.now() < deadline) {
+    if (asyncSpawnError) {
+      return { ok: false, error: `SPAWN_FAILED: ${asyncSpawnError}` };
+    }
     const meta = readHostLockMeta(options.paths);
     const secret = readHostSecret(options.paths);
     if (meta && secret && meta.instanceId === secret.instanceId) {
       return { ok: true };
     }
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 100));
   }
 
+  if (asyncSpawnError) {
+    return { ok: false, error: `SPAWN_FAILED: ${asyncSpawnError}` };
+  }
   return { ok: false, error: 'HOST_UNRESPONSIVE' };
 }

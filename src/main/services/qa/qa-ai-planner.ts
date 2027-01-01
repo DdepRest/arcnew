@@ -9,7 +9,10 @@ export interface QaWorkspaceContextSummary {
   workspaceName: string;
   isGitRepo: boolean;
   fileList: string[];
+  changedFiles?: string[];
+  gitStatus?: string;
   gitDiffStat?: string;
+  gitDiff?: string;
   testIds: string[];
   snippets: Array<{ path: string; content: string }>;
 }
@@ -64,7 +67,10 @@ function buildPlannerUserPrompt(params: GenerateQaPlanParams): string {
     taskDescription: params.description.slice(0, 2000),
     workspace: params.workspaceContext.workspaceName,
     isGitRepo: params.workspaceContext.isGitRepo,
+    changedFiles: (params.workspaceContext.changedFiles ?? []).slice(0, 40),
+    gitStatus: (params.workspaceContext.gitStatus ?? '').slice(0, 4000),
     gitDiffStat: (params.workspaceContext.gitDiffStat ?? '').slice(0, 4000),
+    gitDiff: (params.workspaceContext.gitDiff ?? '').slice(0, 8000),
     files: params.workspaceContext.fileList.slice(0, 40),
     availableTestIds: params.workspaceContext.testIds.slice(0, 100),
     approvedRegressionScenarios: approved,

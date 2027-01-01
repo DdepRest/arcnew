@@ -265,7 +265,11 @@ export class QaRunner {
           uiProbes
         });
         caseResult.assertions = assertionResults;
-        caseResult.status = evaluateQaCaseStatus(testCase.assertions, assertionResults, { interrupted: signal.aborted });
+        caseResult.status = evaluateQaCaseStatus(testCase.assertions, assertionResults, {
+          interrupted: signal.aborted,
+          stepStatuses: caseResult.steps.map((s) => s.status),
+          expectedStepCount: testCase.steps.length
+        });
         caseResult.finishedAt = new Date().toISOString();
         caseResult.durationMs = caseResult.startedAt ? Date.now() - Date.parse(caseResult.startedAt) : 0;
 

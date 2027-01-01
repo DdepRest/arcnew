@@ -34,7 +34,23 @@ export interface QaProcessProbe {
 }
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const RECOVERY_STALE_MS = 10_000;
+
+function readJsonOwnerInstanceId(filePath: string): string | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return raw && typeof raw.instanceId === 'string' ? raw.instanceId : null;
+  } catch {
+    return null;
+  }
+}
+
+function unlinkIfOwned(filePath: string, expectedInstanceId: string): void {
+  const owner = readJsonOwnerInstanceId(filePath);
+  if (owner === expectedInstanceId) {
+    safeUnlink(filePath);
+  }
+}
 
 function writeJsonAtomicSync(filePath: string, data: unknown, mode = 0o600): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -133,18 +149,9 @@ export function readHostSecret(paths: QaPaths): QaHostSecretRecord | null {
 
 function tryAcquireRecoveryLock(lockPath: string): number | null {
   try {
+    // Never steal host-recovery.lock by age alone — another process may still own it.
     return fs.openSync(lockPath, 'wx', 0o600);
-  } catch (err: any) {
-    if (err?.code !== 'EEXIST') return null;
-    try {
-      const stat = fs.statSync(lockPath);
-      if (Date.now() - stat.mtimeMs > RECOVERY_STALE_MS) {
-        fs.unlinkSync(lockPath);
-        return fs.openSync(lockPath, 'wx', 0o600);
-      }
-    } catch {
-      return null;
-    }
+  } catch {
     return null;
   }
 }
@@ -204,15 +211,8 @@ export async function acquireQaHostLock(
           }
         }
       } else {
-        // Lock exists without metadata yet: brief creation window -> avoid stealing.
-        try {
-          const stat = fs.statSync(paths.hostLockFile);
-          if (Date.now() - stat.mtimeMs < 2_500) {
-            return { ok: false, reason: 'LOCK_CONTENTION' };
-          }
-        } catch {
-          continue;
-        }
+        // Missing or unreadable metadata NEVER proves the lock owner exited — do not steal by age.
+        return { ok: false, reason: 'LOCK_CONTENTION' };
       }
 
       // Only reclaim provably dead/reused PID inside an exclusive recovery lock.
@@ -223,16 +223,21 @@ export async function acquireQaHostLock(
       try {
         // Re-verify owner didn't change while acquiring recovery lock.
         const current = readHostLockMeta(paths);
-        if (current && probe.isAlive(current.pid)) {
+        if (!current) {
+          return { ok: false, reason: 'LOCK_CONTENTION' };
+        }
+        if (probe.isAlive(current.pid)) {
           const actualCreatedAt = await probe.getProcessCreatedAt(current.pid);
           const reused = Boolean(current.processCreatedAt && actualCreatedAt && current.processCreatedAt !== actualCreatedAt);
           if (!reused) {
             return { ok: false, reason: 'HOST_UNRESPONSIVE', meta: current };
           }
         }
-        safeUnlink(paths.hostLockFile);
-        safeUnlink(paths.hostLockMeta);
-        safeUnlink(paths.hostSecretFile);
+        // Only remove files belonging to the verified dead/reused instanceId.
+        const deadId = current.instanceId;
+        unlinkIfOwned(paths.hostLockMeta, deadId);
+        unlinkIfOwned(paths.hostSecretFile, deadId);
+        unlinkIfOwned(paths.hostLockFile, deadId);
         if (platform !== 'win32') safeUnlink(paths.pipeName);
       } finally {
         try { fs.closeSync(recoveryFd); } catch {}
@@ -241,8 +246,10 @@ export async function acquireQaHostLock(
       continue;
     }
 
+    let createdInstanceId: string | null = null;
     try {
       const instanceId = crypto.randomUUID();
+      createdInstanceId = instanceId;
       const now = new Date();
       const processCreatedAt = await probe.getProcessCreatedAt(process.pid);
       const meta: QaHostLockMeta = {
@@ -265,9 +272,14 @@ export async function acquireQaHostLock(
       writeJsonAtomicSync(paths.hostSecretFile, secret, 0o600);
       const acl = await applyRestrictiveQaAcl(paths.hostSecretFile, 'file', { platform, runner: options?.aclRunner });
       if (!acl.ok) {
-        safeUnlink(paths.hostSecretFile);
-        try { fs.closeSync(fd); } catch {}
-        safeUnlink(paths.hostLockFile);
+        unlinkIfOwned(paths.hostSecretFile, instanceId);
+        if (platform !== 'win32') {
+          unlinkIfOwned(paths.hostLockFile, instanceId);
+          try { fs.closeSync(fd); } catch {}
+        } else {
+          try { fs.closeSync(fd); } catch {}
+          unlinkIfOwned(paths.hostLockFile, instanceId);
+        }
         return { ok: false, reason: 'HOST_ACL_FAILED' };
       }
       writeJsonAtomicSync(paths.hostLockMeta, meta, 0o644);
@@ -276,22 +288,45 @@ export async function acquireQaHostLock(
       const release = () => {
         if (released) return;
         released = true;
-        try { fs.closeSync(fd!); } catch {}
-        // Only remove lock files if we still own instanceId.
-        const current = readHostLockMeta(paths);
-        if (!current || current.instanceId === instanceId) {
-          safeUnlink(paths.hostLockMeta);
-          safeUnlink(paths.hostSecretFile);
-          safeUnlink(paths.hostLockFile);
+        // Remove owned metadata and secret WHILE still holding the exclusive host.lock handle.
+        unlinkIfOwned(paths.hostLockMeta, instanceId);
+        unlinkIfOwned(paths.hostSecretFile, instanceId);
+        // Remove host.lock while still holding fd on POSIX; on Windows close first and verify ownership.
+        if (platform !== 'win32') {
+          unlinkIfOwned(paths.hostLockFile, instanceId);
+          try { fs.closeSync(fd!); } catch {}
+        } else {
+          try { fs.closeSync(fd!); } catch {}
+          unlinkIfOwned(paths.hostLockFile, instanceId);
         }
       };
 
       return { ok: true, handle: { fd, meta, secret, release } };
     } catch {
-      try { if (fd !== null) fs.closeSync(fd); } catch {}
-      safeUnlink(paths.hostSecretFile);
-      safeUnlink(paths.hostLockMeta);
-      safeUnlink(paths.hostLockFile);
+      if (createdInstanceId) {
+        unlinkIfOwned(paths.hostLockMeta, createdInstanceId);
+        unlinkIfOwned(paths.hostSecretFile, createdInstanceId);
+      }
+      const removeOwnLock = () => {
+        if (createdInstanceId && readJsonOwnerInstanceId(paths.hostLockFile) === createdInstanceId) {
+          safeUnlink(paths.hostLockFile);
+          return;
+        }
+        try {
+          if (fs.existsSync(paths.hostLockFile) && fs.readFileSync(paths.hostLockFile, 'utf8') === '') {
+            safeUnlink(paths.hostLockFile);
+          }
+        } catch {
+          // Best-effort cleanup
+        }
+      };
+      if (platform !== 'win32') {
+        removeOwnLock();
+        try { if (fd !== null) fs.closeSync(fd); } catch {}
+      } else {
+        try { if (fd !== null) fs.closeSync(fd); } catch {}
+        removeOwnLock();
+      }
       return { ok: false, reason: 'LOCK_CONTENTION' };
     }
   }

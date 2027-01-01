@@ -20,6 +20,9 @@
     <div v-else class="qa-hint">
       Репозиторий не привязан. Выберите локальный каталог проекта A.R.C.
     </div>
+    <div v-if="workspace" class="qa-hint qa-notice" data-testid="qa-exec-rights-warning">
+      Тесты и конфигурации репозитория выполняются с правами текущего пользователя. Передаётся минимальное окружение без API-ключей Main A.R.C., но это не полная песочница ОС.
+    </div>
 
     <div class="qa-fields">
       <label class="qa-field">
@@ -131,6 +134,7 @@ defineEmits<{
 .qa-field { display: flex; flex-direction: column; gap: 6px; }
 .qa-label { font-size: 12px; color: var(--arc-text-secondary); }
 .qa-hint { font-size: 12px; color: var(--arc-text-hint); }
+.qa-notice { color: var(--arc-text-secondary); background: var(--arc-well); border: 1px solid var(--arc-divider); border-left: 2px solid var(--status-warn); border-radius: 6px; padding: 8px 10px; }
 .qa-primary { font-size: 13px; color: var(--arc-text-primary); }
 .qa-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .qa-well { background: var(--arc-well); border: 1px solid var(--arc-divider); border-radius: 8px; padding: 10px 12px; }

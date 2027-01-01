@@ -150,39 +150,106 @@ function normalizeEndpoint(p: QaAiProviderConfig, ollama: boolean): string {
   return trimmed;
 }
 
+function matchesModelRef(p: QaAiProviderConfig, ref: string | undefined): boolean {
+  const needle = (ref || '').trim().toLowerCase();
+  if (!needle) return false;
+  return (
+    p.id.toLowerCase() === needle ||
+    p.model.toLowerCase() === needle ||
+    (p.name ?? '').toLowerCase() === needle ||
+    p.model.toLowerCase().includes(needle) ||
+    p.id.toLowerCase().includes(needle)
+  );
+}
+
+function prioritizeMatching(list: QaAiProviderConfig[], predicate: (p: QaAiProviderConfig) => boolean): QaAiProviderConfig[] {
+  const matched: QaAiProviderConfig[] = [];
+  const rest: QaAiProviderConfig[] = [];
+  for (const p of list) {
+    if (predicate(p)) matched.push(p);
+    else rest.push(p);
+  }
+  return [...matched, ...rest];
+}
+
+function matchesActiveModel(p: QaAiProviderConfig, settings?: QaModelSettingsSnapshot): boolean {
+  if (!settings) return false;
+  return matchesModelRef(p, settings.activeModelKey) || matchesModelRef(p, settings.activeModelName);
+}
+
+function isLocalLoopback(p: QaAiProviderConfig): boolean {
+  return isOllamaProvider(p) && isLoopbackHost(p.endpoint);
+}
+
 /**
  * Standalone, read-only, tool-free AI client for QA planning & post-run analysis.
  * Strictly avoids BuiltInLlmService, ProviderManager, ProviderHealthManager, and aiRouter.
+ *
+ * Exclusivity note: live ProviderManager resets stale `isExclusive: true` flags in
+ * ai-providers.json on startup. Prefer passing `modelSettings.exclusiveProviderId`
+ * from live state; if absent, any on-disk `isExclusive: true` entry is still treated
+ * fail-closed as exclusive so QA never silently widens a restricted provider to cloud.
  */
 export async function callQaAiModel(options: QaAiRequestOptions): Promise<QaResult<{ text: string; providerId: string; model: string }>> {
   const providersPath = options.providersFilePath ?? resolveDefaultProvidersPath();
+  const settings = options.modelSettings;
   const allProviders = readProvidersReadOnly(providersPath);
   const enabled = allProviders
     .filter((p) => p.enabled && isSafeHttpUrl(p.endpoint))
     .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
 
-  const exclusive = enabled.filter((p) => p.isExclusive);
-  if (exclusive.length > 0 && options.modelSettings?.forcedOfflineMode) {
-    const anyLocalExclusive = exclusive.some((p) => isOllamaProvider(p) && isLoopbackHost(p.endpoint));
-    if (!anyLocalExclusive) {
-      return { ok: false, error: 'QA_AI_OFFLINE_BLOCKED', message: 'Эксклюзивный облачный провайдер заблокирован в офлайн-режиме.' };
-    }
+  const explicitExclusiveId = settings?.exclusiveProviderId?.trim() || '';
+  const exclusive = explicitExclusiveId
+    ? enabled.filter((p) => p.id === explicitExclusiveId)
+    : enabled.filter((p) => p.isExclusive);
+  const hasExclusiveConstraint = Boolean(explicitExclusiveId) || exclusive.length > 0;
+
+  if (explicitExclusiveId && exclusive.length === 0) {
+    return { ok: false, error: 'QA_AI_EXCLUSIVE_BLOCKED', message: `Эксклюзивный провайдер ${explicitExclusiveId} не найден или отключён.` };
   }
 
-  let candidates = exclusive.length > 0 ? exclusive : enabled;
-  if (options.modelSettings?.forcedOfflineMode) {
-    candidates = candidates.filter((p) => isOllamaProvider(p) && isLoopbackHost(p.endpoint));
+  let candidates = hasExclusiveConstraint ? exclusive : enabled;
+
+  if (settings?.forcedOfflineMode) {
+    candidates = candidates.filter((p) => isLocalLoopback(p));
     if (candidates.length === 0) {
       return {
         ok: false,
-        error: looksLikeBuiltinOnly(options.modelSettings) ? 'QA_AI_BUILTIN_UNAVAILABLE' : 'QA_AI_OFFLINE_BLOCKED',
+        error: looksLikeBuiltinOnly(settings) ? 'QA_AI_BUILTIN_UNAVAILABLE' : 'QA_AI_OFFLINE_BLOCKED',
         message: 'Включён forcedOfflineMode, а локальный Ollama недоступен. Встроенная модель A.R.C. не поддерживается в QA MVP.'
       };
     }
+    candidates = prioritizeMatching(candidates, (p) => matchesModelRef(p, settings.localLLMModel));
+  } else if (settings?.useLocalLLM && settings.localLLMPriority !== 'fallback') {
+    // Local-primary (default when useLocalLLM=true without fallback): NEVER send repo context to cloud.
+    candidates = prioritizeMatching(
+      candidates.filter((p) => isLocalLoopback(p)),
+      (p) => matchesModelRef(p, settings.localLLMModel)
+    );
+    if (candidates.length === 0) {
+      return {
+        ok: false,
+        error: 'QA_AI_BUILTIN_UNAVAILABLE',
+        message: 'Выбран локальный режим AI без облачного fallback, а локальный Ollama недоступен. Контекст репозитория не отправлен в облако.'
+      };
+    }
+  } else if (settings?.useLocalLLM && settings.localLLMPriority === 'fallback') {
+    // Cloud/active provider first, loopback Ollama as fallback.
+    const cloudFirst = prioritizeMatching(
+      candidates.filter((p) => !isLocalLoopback(p)),
+      (p) => matchesActiveModel(p, settings)
+    );
+    const localFallback = prioritizeMatching(
+      candidates.filter((p) => isLocalLoopback(p)),
+      (p) => matchesModelRef(p, settings.localLLMModel)
+    );
+    candidates = [...cloudFirst, ...localFallback];
+  } else {
+    candidates = prioritizeMatching(candidates, (p) => matchesActiveModel(p, settings));
   }
 
   if (candidates.length === 0) {
-    if (looksLikeBuiltinOnly(options.modelSettings)) {
+    if (looksLikeBuiltinOnly(settings)) {
       return {
         ok: false,
         error: 'QA_AI_BUILTIN_UNAVAILABLE',
@@ -242,15 +309,19 @@ export async function callQaAiModel(options: QaAiRequestOptions): Promise<QaResu
       { role: 'user', content: options.userPrompt }
     ];
 
+    const effectiveModel = isLocalLoopback(provider) && settings?.localLLMModel?.trim()
+      ? settings.localLLMModel.trim()
+      : provider.model;
+
     const body = isOllamaNativeChat
       ? {
-          model: provider.model,
+          model: effectiveModel,
           messages,
           stream: false,
           options: { temperature: options.temperature ?? 0.1 }
         }
       : {
-          model: provider.model,
+          model: effectiveModel,
           messages,
           temperature: options.temperature ?? 0.1,
           max_tokens: options.maxTokens ?? Math.min(provider.maxTokens ?? 4096, 4096),
@@ -263,7 +334,8 @@ export async function callQaAiModel(options: QaAiRequestOptions): Promise<QaResu
         const resp = await httpPost(endpoint, body, {
           headers,
           timeout: Math.max(500, Math.min(perReqTimeout, totalDeadline - Date.now())),
-          signal: options.signal
+          signal: options.signal,
+          maxRedirects: 0
         });
         const text = extractTextFromResponse(resp?.data, isOllamaNativeChat).trim();
         if (!text) {
@@ -271,7 +343,7 @@ export async function callQaAiModel(options: QaAiRequestOptions): Promise<QaResu
           lastMessage = `Пустой ответ от ${provider.id}.`;
           break;
         }
-        return { ok: true, value: { text, providerId: provider.id, model: provider.model } };
+        return { ok: true, value: { text, providerId: provider.id, model: effectiveModel } };
       } catch (err: any) {
         const sanitized = maskSecrets(sanitizeError(err));
         const status = err?.response?.status ?? err?.status;
@@ -296,7 +368,7 @@ export async function callQaAiModel(options: QaAiRequestOptions): Promise<QaResu
       }
     }
 
-    if (exclusive.length > 0) {
+    if (hasExclusiveConstraint) {
       return { ok: false, error: 'QA_AI_EXCLUSIVE_BLOCKED', message: lastMessage };
     }
   }

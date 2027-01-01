@@ -106,6 +106,42 @@ describe('qa-host-lifecycle integration (POSIX Unix socket)', () => {
     // Missing node_modules/typescript/bin/tsc in temp workspace MUST yield BLOCKED, never PASS.
     expect(((getRes as { ok: true; result?: unknown }).result as any).status).toBe('BLOCKED');
 
+    // 3. Verify invalid plan is rejected before executing any step
+    const badPlanRes = await client2.call('run.start', {
+      workspaceDir,
+      workspaceName: 'demo-ws',
+      taskDescription: 'bad plan',
+      plan: { schemaVersion: 1, planId: 'p_bad', taskId: 'ARC-159', mode: 'AUTO_QA', summary: 'eval("x")', cases: [] }
+    });
+    expect(badPlanRes.ok).toBe(false);
+    expect((badPlanRes as { ok: false; error: string }).error).toBe('INVALID_PLAN');
+
+    // 4. Verify UNAUTHORIZED rejection on valid instanceId with wrong token
+    const unauthRes = await new Promise<any>((resolve, reject) => {
+      const s = net.createConnection(meta.pipeName);
+      s.once('connect', () => {
+        s.write(`${JSON.stringify({
+          version: QA_PROTOCOL_VERSION,
+          type: 'request',
+          id: 'r2',
+          correlationId: 'c2',
+          method: 'auth.hello',
+          payload: { protocolVersion: 1, instanceId: meta.instanceId, token: 'bad-token' },
+          ts: new Date().toISOString()
+        })}\n`);
+      });
+      s.on('data', (chunk) => {
+        const line = chunk.toString('utf8').trim();
+        if (line) {
+          s.destroy();
+          resolve(JSON.parse(line));
+        }
+      });
+      s.on('error', reject);
+    });
+    expect(unauthRes.ok).toBe(false);
+    expect(unauthRes.error).toBe('UNAUTHORIZED');
+
     client2.disconnect();
     await server.close();
   });

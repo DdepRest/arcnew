@@ -17,6 +17,7 @@ export interface QaActiveTarget {
 export class QaTargetManager {
   private child: ChildProcess | null = null;
   private active: QaActiveTarget | null = null;
+  private lastOptions?: { isPackaged?: boolean; mainEntryPath?: string };
 
   constructor(private readonly paths: QaPaths) {}
 
@@ -26,6 +27,7 @@ export class QaTargetManager {
 
   public async start(runId: string, options?: { isPackaged?: boolean; mainEntryPath?: string }): Promise<{ ok: true; target: QaActiveTarget } | { ok: false; error: string }> {
     await this.stop();
+    this.lastOptions = options;
     const profilePaths = getQaTargetProfilePaths(runId, this.paths.qaRoot);
     fs.mkdirSync(profilePaths.userDataDir, { recursive: true });
     fs.mkdirSync(profilePaths.sessionDataDir, { recursive: true });
@@ -85,8 +87,9 @@ export class QaTargetManager {
   }
 
   public async restart(runId: string): Promise<{ ok: true; target: QaActiveTarget } | { ok: false; error: string }> {
+    const savedOptions = this.lastOptions;
     await this.stop();
-    return this.start(runId);
+    return this.start(runId, savedOptions);
   }
 
   public async stop(): Promise<void> {

@@ -21,6 +21,7 @@ import { QaHostClient } from './qa-host-client';
 import { spawnDetachedQaHost } from './qa-host-spawner';
 import { QaLibraryStore } from './qa-library-store';
 import { getQaPaths, type QaPaths } from './qa-paths.util';
+import { buildFullRegressionPlan } from './qa-regression-planner';
 import { collectQaWorkspaceContext, validateAndBindWorkspace, type QaWorkspaceBindingInternal } from './qa-workspace-context';
 
 class QaCoordinator {
@@ -147,11 +148,18 @@ class QaCoordinator {
       return { ok: false, error: 'WORKSPACE_INVALID', message: 'Сначала привяжите локальный репозиторий A.R.C.' };
     }
     const ctx = await collectQaWorkspaceContext(this.boundWorkspace.realPath, req.description);
-    const approved = this.localStore
-      .listScenarios()
-      .filter((s) => s.status === 'approved')
-      .map((s) => ({ scenarioId: s.scenarioId, title: s.title, module: s.module }));
+    const allApprovedScenarios = this.localStore.listScenarios().filter((s) => s.status === 'approved');
 
+    if (req.mode === 'FULL_REGRESSION') {
+      return buildFullRegressionPlan({
+        taskId: req.taskId.trim(),
+        description: req.description.trim(),
+        approvedScenarios: allApprovedScenarios,
+        changedFiles: ctx.changedFiles ?? []
+      });
+    }
+
+    const approved = allApprovedScenarios.map((s) => ({ scenarioId: s.scenarioId, title: s.title, module: s.module }));
     return generateQaTestPlan({
       taskId: req.taskId.trim(),
       description: req.description.trim(),

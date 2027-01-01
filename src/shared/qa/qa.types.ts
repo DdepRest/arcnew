@@ -65,6 +65,8 @@ export interface QaModelSettingsSnapshot {
   localLLMModel?: string;
   localLLMPriority?: 'primary' | 'fallback';
   forcedOfflineMode?: boolean;
+  /** Explicit live exclusive provider id (note: ProviderManager resets stale isExclusive flags on startup). */
+  exclusiveProviderId?: string;
 }
 
 export interface QaHostStatusSnapshot {

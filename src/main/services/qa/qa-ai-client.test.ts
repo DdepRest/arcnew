@@ -101,4 +101,121 @@ describe('qa-ai-client isolation and policies', () => {
       }
     }
   });
+
+  it('does not fall back when exclusive provider fails, and allows loopback Ollama in forcedOfflineMode', async () => {
+    const fpExcl = writeProvidersFile([
+      { id: 'excl', type: 'cloud', endpoint: 'https://api.example.com/v1/chat/completions', model: 'm1', enabled: true, isExclusive: true, priority: 1 },
+      { id: 'other', type: 'cloud', endpoint: 'https://api2.example.com/v1/chat/completions', model: 'm2', enabled: true, priority: 2 }
+    ]);
+    const postExcl = vi.fn().mockRejectedValue({ response: { status: 403 }, message: 'forbidden' });
+    const resExcl = await callQaAiModel({
+      systemPrompt: 's',
+      userPrompt: 'u',
+      providersFilePath: fpExcl,
+      resolveApiKey: () => 'sk-123456',
+      httpPost: postExcl as any
+    });
+    expect(resExcl.ok).toBe(false);
+    expect(resExcl.error).toBe('QA_AI_EXCLUSIVE_BLOCKED');
+    expect(postExcl).toHaveBeenCalledTimes(1);
+
+    const fpOllama = writeProvidersFile([
+      { id: 'ollama', type: 'local', endpoint: 'http://127.0.0.1:11434/api/chat', model: 'qwen', enabled: true, priority: 1 }
+    ]);
+    const postOllama = vi.fn().mockResolvedValue({ data: { message: { content: '{"ok":true}' } } });
+    const resOllama = await callQaAiModel({
+      systemPrompt: 's',
+      userPrompt: 'u',
+      providersFilePath: fpOllama,
+      modelSettings: { forcedOfflineMode: true },
+      httpPost: postOllama as any
+    });
+    expect(resOllama.ok).toBe(true);
+    expect(resOllama.value?.providerId).toBe('ollama');
+  });
+
+  it('passes maxRedirects: 0 and never sends repo context to cloud when useLocalLLM is primary', async () => {
+    const fp = writeProvidersFile([
+      { id: 'cloud1', type: 'cloud', endpoint: 'https://api.example.com/v1/chat/completions', model: 'gpt-x', enabled: true, priority: 1 }
+    ]);
+    const postSpy = vi.fn().mockResolvedValue({ data: { choices: [{ message: { content: 'ok' } }] } });
+
+    const resLocalOnly = await callQaAiModel({
+      systemPrompt: 's',
+      userPrompt: 'repo secret context',
+      providersFilePath: fp,
+      modelSettings: { useLocalLLM: true, localLLMPriority: 'primary' },
+      resolveApiKey: () => 'sk-test',
+      httpPost: postSpy as any
+    });
+    expect(resLocalOnly.ok).toBe(false);
+    expect(resLocalOnly.error).toBe('QA_AI_BUILTIN_UNAVAILABLE');
+    expect(postSpy).not.toHaveBeenCalled();
+
+    const resCloud = await callQaAiModel({
+      systemPrompt: 's',
+      userPrompt: 'u',
+      providersFilePath: fp,
+      resolveApiKey: () => 'sk-test',
+      httpPost: postSpy as any
+    });
+    expect(resCloud.ok).toBe(true);
+    expect(postSpy.mock.calls[0][2]?.maxRedirects).toBe(0);
+  });
+
+  it('orders cloud before Ollama when localLLMPriority is fallback and honors activeModelKey and localLLMModel', async () => {
+    const fp = writeProvidersFile([
+      { id: 'ollama', type: 'local', endpoint: 'http://127.0.0.1:11434/api/chat', model: 'default-local', enabled: true, priority: 1 },
+      { id: 'cloudA', type: 'cloud', endpoint: 'https://a.example.com/v1/chat/completions', model: 'model-a', enabled: true, priority: 2 },
+      { id: 'cloudB', type: 'cloud', endpoint: 'https://b.example.com/v1/chat/completions', model: 'model-b', enabled: true, priority: 3 }
+    ]);
+    const called: Array<{ url: string; model: string }> = [];
+    const postFn = vi.fn(async (url: string, body: any) => {
+      called.push({ url, model: body.model });
+      if (url.includes('127.0.0.1')) return { data: { message: { content: '{"ok":true}' } } };
+      throw { response: { status: 403 }, message: 'blocked' };
+    });
+
+    const res = await callQaAiModel({
+      systemPrompt: 's',
+      userPrompt: 'u',
+      providersFilePath: fp,
+      modelSettings: {
+        activeModelKey: 'cloudB',
+        useLocalLLM: true,
+        localLLMPriority: 'fallback',
+        localLLMModel: 'qwen2.5-coder:7b'
+      },
+      resolveApiKey: () => 'sk-test',
+      httpPost: postFn as any
+    });
+    expect(res.ok).toBe(true);
+    expect(res.value?.providerId).toBe('ollama');
+    expect(res.value?.model).toBe('qwen2.5-coder:7b');
+    expect(called.map((c) => c.url)).toEqual([
+      'https://b.example.com/v1/chat/completions',
+      'https://a.example.com/v1/chat/completions',
+      'http://127.0.0.1:11434/api/chat'
+    ]);
+  });
+
+  it('enforces explicit exclusiveProviderId without falling back to other providers', async () => {
+    const fp = writeProvidersFile([
+      { id: 'p1', type: 'cloud', endpoint: 'https://1.example.com/v1/chat/completions', model: 'm1', enabled: true, priority: 1 },
+      { id: 'p2', type: 'cloud', endpoint: 'https://2.example.com/v1/chat/completions', model: 'm2', enabled: true, priority: 2 }
+    ]);
+    const postFn = vi.fn().mockRejectedValue({ response: { status: 403 }, message: 'denied' });
+    const res = await callQaAiModel({
+      systemPrompt: 's',
+      userPrompt: 'u',
+      providersFilePath: fp,
+      modelSettings: { exclusiveProviderId: 'p2' },
+      resolveApiKey: () => 'sk-test',
+      httpPost: postFn as any
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('QA_AI_EXCLUSIVE_BLOCKED');
+    expect(postFn).toHaveBeenCalledTimes(1);
+    expect(postFn.mock.calls[0][0]).toBe('https://2.example.com/v1/chat/completions');
+  });
 });

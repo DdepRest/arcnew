@@ -9,6 +9,67 @@ export interface QaProcessRunOptions {
   maxOutputBytes?: number;
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** Explicitly allowlisted extra env vars to forward (values still come from explicit map). */
+  extraEnv?: Record<string, string>;
+}
+
+const BASE_ENV_ALLOWLIST = new Set([
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'SYSTEMDRIVE',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'HOME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'SHELL',
+  'TERM',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'COLORTERM',
+  'NO_COLOR',
+  'FORCE_COLOR',
+  'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE',
+  'OS'
+]);
+
+const SENSITIVE_ENV_KEY_RE = /(?:API_KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE_KEY|COOKIE|SESSION|OPENAI|GEMINI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|HF_|GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN)/i;
+
+/**
+ * Builds a minimal, secret-free environment for spawned QA subprocesses.
+ * Never passes Main A.R.C. process.env verbatim to repo-executed code.
+ */
+export function buildSanitizedProcessEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  extraEnv?: Record<string, string>
+): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (value === undefined) continue;
+    if (SENSITIVE_ENV_KEY_RE.test(key)) continue;
+    const upper = key.toUpperCase();
+    if (BASE_ENV_ALLOWLIST.has(upper) || upper === 'NODE_ENV') {
+      result[key] = value;
+    }
+  }
+  result.CI = '1';
+  if (extraEnv) {
+    for (const [key, value] of Object.entries(extraEnv)) {
+      if (SENSITIVE_ENV_KEY_RE.test(key)) continue;
+      result[key] = value;
+    }
+  }
+  return result;
 }
 
 export interface QaProcessRunResult {
@@ -105,7 +166,7 @@ export function runQaProcess(options: QaProcessRunOptions): Promise<QaProcessRun
         shell: false,
         windowsHide: true,
         detached: process.platform !== 'win32',
-        env: options.env ?? process.env,
+        env: options.env ?? buildSanitizedProcessEnv(process.env, options.extraEnv),
         stdio: ['ignore', 'pipe', 'pipe']
       });
     } catch (err: any) {

@@ -71,6 +71,36 @@ describe('qa-workspace-context', () => {
     const cfg = ctx.snippets.find((s) => s.path === 'src/cfg.ts');
     expect(cfg?.content).not.toContain('sk-abcdef123456');
   });
+
+  it('excludes key-named files, evaluates ordered gitignore rules (negation/globs/rooted/dir), and parses git status paths', async () => {
+    const { compileGitignoreRules, isGitignored, parseGitStatusPaths, SENSITIVE_NAME_RE } = await import('./qa-workspace-context');
+    expect(SENSITIVE_NAME_RE.test('apiKeyHelper.ts')).toBe(true);
+    expect(SENSITIVE_NAME_RE.test('my_key.json')).toBe(true);
+    expect(SENSITIVE_NAME_RE.test('service.ts')).toBe(false);
+
+    const rules = compileGitignoreRules([
+      '# comment',
+      '/root-only.ts',
+      'logs/',
+      '**/*.tmp.ts',
+      'generated/*.js',
+      '!generated/keep.js'
+    ]);
+    expect(isGitignored('root-only.ts', false, rules)).toBe(true);
+    expect(isGitignored('src/root-only.ts', false, rules)).toBe(false);
+    expect(isGitignored('logs/app.ts', false, rules)).toBe(true);
+    expect(isGitignored('src/logs', true, rules)).toBe(true);
+    expect(isGitignored('a/b/foo.tmp.ts', false, rules)).toBe(true);
+    expect(isGitignored('generated/drop.js', false, rules)).toBe(true);
+    expect(isGitignored('generated/keep.js', false, rules)).toBe(false);
+
+    const status = [
+      ' M src/a.ts',
+      'R  src/old.ts -> src/new.ts',
+      '?? "src/with space.ts"'
+    ].join('\n');
+    expect(parseGitStatusPaths(status)).toEqual(['src/a.ts', 'src/new.ts', 'src/with space.ts']);
+  });
 });
 
 describe('qa-command-registry and qa-cdp-adapter', () => {
@@ -143,5 +173,45 @@ describe('qa-library-store', () => {
     expect(p1?.version).toBe(1);
     const p2 = store.promoteScenario(draft.scenarioId);
     expect(p2?.version).toBe(2);
+  });
+
+  it('rejects non-testid selectors in QaCdpAdapter and masks secrets in runQaProcess', async () => {
+    const { QaCdpAdapter } = await import('./qa-cdp-adapter');
+    const { runQaProcess } = await import('./qa-process-runner');
+    const adapter = new QaCdpAdapter(os.tmpdir());
+    await expect(adapter.waitTestId('div > .btn')).rejects.toThrow('INVALID_SELECTOR');
+    await expect(adapter.clickTestId('#id')).rejects.toThrow('INVALID_SELECTOR');
+
+    const res = await runQaProcess({
+      executable: process.execPath,
+      args: ['-e', 'console.log("token=sk-1234567890abcdef")'],
+      cwd: os.tmpdir(),
+      timeoutMs: 5_000
+    });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).not.toContain('sk-1234567890abcdef');
+
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    const prevArcKey = process.env.ARC_TEST_API_KEY;
+    const prevSecret = process.env.MY_SECRET_TOKEN;
+    process.env.OPENAI_API_KEY = 'sk-leak-check-openai';
+    process.env.ARC_TEST_API_KEY = 'arc-leak-check-key';
+    process.env.MY_SECRET_TOKEN = 'secret-leak-check-tok';
+    try {
+      const envRes = await runQaProcess({
+        executable: process.execPath,
+        args: ['-e', 'console.log(JSON.stringify({ o: process.env.OPENAI_API_KEY || null, a: process.env.ARC_TEST_API_KEY || null, s: process.env.MY_SECRET_TOKEN || null, ci: process.env.CI || null }))'],
+        cwd: os.tmpdir(),
+        timeoutMs: 5_000,
+        extraEnv: { OPENAI_API_KEY: 'must-still-block', QA_CUSTOM_FLAG: 'enabled' }
+      });
+      expect(envRes.exitCode).toBe(0);
+      const parsed = JSON.parse(envRes.stdout.trim());
+      expect(parsed).toEqual({ o: null, a: null, s: null, ci: '1' });
+    } finally {
+      if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevOpenAi;
+      if (prevArcKey === undefined) delete process.env.ARC_TEST_API_KEY; else process.env.ARC_TEST_API_KEY = prevArcKey;
+      if (prevSecret === undefined) delete process.env.MY_SECRET_TOKEN; else process.env.MY_SECRET_TOKEN = prevSecret;
+    }
   });
 });
