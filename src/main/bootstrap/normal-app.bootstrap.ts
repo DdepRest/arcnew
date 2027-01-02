@@ -109,8 +109,8 @@ export function bootstrapNormalApp(options?: NormalAppBootstrapOptions): void {
   const createWindow = () => {
     const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
     const mainDir = options?.mainEntryDir
-      ? path.resolve(options.mainEntryDir, '..')
-      : path.resolve(__dirname, '..');
+      ? path.resolve(options.mainEntryDir)
+      : path.resolve(__dirname);
     const trustedFileRoot = resolveTrustedRendererRoot(mainDir);
     const allowDevTools = isDevToolsAllowed({
       isDev,
@@ -227,7 +227,9 @@ export function bootstrapNormalApp(options?: NormalAppBootstrapOptions): void {
   };
 
   app.whenReady().then(async () => {
-    const mainDir = path.resolve(__dirname, '..');
+    const mainDir = options?.mainEntryDir
+      ? path.resolve(options.mainEntryDir)
+      : path.resolve(__dirname);
     if (!isQaTarget) {
       if (process.env.NODE_ENV !== 'production' || process.argv.includes('--reset-cache')) {
         try {
