@@ -65,11 +65,32 @@
           </button>
         </div>
 
-        <pre
-          v-if="draftViewMode === 'json'"
-          class="qa-json-pre qa-mono"
-          data-testid="qa-draft-json"
-        >{{ formattedDraftJson }}</pre>
+        <div v-if="draftViewMode === 'json'" class="qa-json-block">
+          <div class="qa-json-toolbar">
+            <button
+              type="button"
+              class="qa-btn"
+              data-testid="qa-draft-copy-json-btn"
+              :disabled="isCopyingJson || !formattedDraftJson"
+              @click="copyDraftJson"
+            >
+              Копировать JSON
+            </button>
+            <span
+              v-if="copyFeedback"
+              class="qa-copy-feedback"
+              :data-copy-status="copyFeedback.kind"
+              data-testid="qa-draft-copy-feedback"
+              role="status"
+            >
+              {{ copyFeedback.text }}
+            </span>
+          </div>
+          <pre
+            class="qa-json-pre qa-mono"
+            data-testid="qa-draft-json"
+          >{{ formattedDraftJson }}</pre>
+        </div>
 
         <ul v-else class="qa-list qa-draft-scroll" data-testid="qa-draft-cases">
           <li v-for="c in plannedTest.cases" :key="c.id" class="qa-case-card">
@@ -157,7 +178,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref } from 'vue';
 import type { QaTestPlanV1 } from '../../../../shared/qa/qa-plan.schema';
 import type { QaRunRecord } from '../../../../shared/qa/qa.types';
 
@@ -173,10 +194,70 @@ defineEmits<{
 
 const isDraftExpanded = ref(false);
 const draftViewMode = ref<'structured' | 'json'>('structured');
+const isCopyingJson = ref(false);
+const copyFeedback = ref<{ kind: 'ok' | 'error'; text: string } | null>(null);
+let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 const formattedDraftJson = computed(() =>
   props.plannedTest ? JSON.stringify(props.plannedTest, null, 2) : ''
 );
+
+function setCopyFeedback(kind: 'ok' | 'error', text: string): void {
+  if (copyFeedbackTimer !== null) {
+    clearTimeout(copyFeedbackTimer);
+  }
+  copyFeedback.value = { kind, text };
+  copyFeedbackTimer = setTimeout(() => {
+    copyFeedback.value = null;
+    copyFeedbackTimer = null;
+  }, 2500);
+}
+
+async function copyDraftJson(): Promise<void> {
+  if (isCopyingJson.value || !formattedDraftJson.value) return;
+  isCopyingJson.value = true;
+  const text = formattedDraftJson.value;
+  let copied = false;
+
+  try {
+    if (typeof window !== 'undefined' && typeof window.api?.writeClipboard === 'function') {
+      const ok = await window.api.writeClipboard(text);
+      if (ok === true) {
+        copied = true;
+      }
+    }
+  } catch {
+    copied = false;
+  }
+
+  if (!copied) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+  }
+
+  try {
+    if (copied) {
+      setCopyFeedback('ok', 'JSON скопирован');
+    } else {
+      setCopyFeedback('error', 'Не удалось скопировать JSON');
+    }
+  } finally {
+    isCopyingJson.value = false;
+  }
+}
+
+onUnmounted(() => {
+  if (copyFeedbackTimer !== null) {
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
+  }
+});
 
 function statusLabel(status: string): string {
   switch (status) {
@@ -211,6 +292,11 @@ function statusLabel(status: string): string {
 .qa-draft-scroll { max-height: 360px; overflow-y: auto; padding-right: 4px; }
 .qa-case-card { background: var(--arc-plane); border: 1px solid var(--arc-divider); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .qa-detail-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--arc-text-secondary); padding: 2px 0; border-top: 1px solid var(--arc-divider); word-break: break-word; }
+.qa-json-block { display: flex; flex-direction: column; gap: 6px; }
+.qa-json-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.qa-copy-feedback { font-size: 12px; color: var(--arc-text-secondary); }
+.qa-copy-feedback[data-copy-status='ok'] { color: var(--status-ok); }
+.qa-copy-feedback[data-copy-status='error'] { color: var(--status-err); }
 .qa-json-pre { margin: 0; max-height: 360px; overflow: auto; background: var(--arc-plane); border: 1px solid var(--arc-divider); border-radius: 8px; padding: 10px 12px; font-size: 11px; line-height: 1.45; color: var(--arc-text-secondary); white-space: pre; }
 .qa-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .qa-list-row { background: var(--arc-well); border: 1px solid var(--arc-divider); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
