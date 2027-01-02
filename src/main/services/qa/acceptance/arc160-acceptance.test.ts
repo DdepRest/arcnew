@@ -12,8 +12,13 @@ import {
 import { compareBundleManifests } from '../../../../../scripts/arc-160/artifact-identity';
 import {
   isMatchingProcessIdentity,
-  ProcessLedger
+  ProcessLedger,
+  terminateAndVerifyLedgerExit
 } from '../../../../../scripts/arc-160/process-ledger';
+import {
+  captureProductionBaselineManifest,
+  verifyProductionIntegrity
+} from '../../../../../scripts/arc-160/production-integrity';
 import {
   aggregateCampaignStatus,
   renderArc160MarkdownReport
@@ -387,7 +392,7 @@ describe('ARC-160 process ledger, soak duration, report & artifact invariants', 
       mainHashes: { 'index.js': 'aaa' },
       preloadHashes: { 'index.js': 'bbb' },
       rendererHashes: { 'index.html': 'ccc' },
-      electronExeSha256: 'exe1',
+      electronExeSha256: null,
       asarSha256: null,
       acceptanceSignaturesFound: [],
       instrumented: false
@@ -396,14 +401,63 @@ describe('ARC-160 process ledger, soak duration, report & artifact invariants', 
       ...pb,
       label: 'qa-acceptance',
       mainHashes: { 'index.js': 'aaa' },
+      electronExeSha256: 'exe1',
+      asarSha256: 'asar1',
       acceptanceSignaturesFound: ['bootstrapAcceptanceMain'],
       instrumented: true
     };
     const diff = compareBundleManifests({ productionBaseline: pb, qaAcceptance: qa, supervisorOutsideAsar: true });
     expect(diff.preloadMatches).toBe(true);
     expect(diff.rendererMatches).toBe(true);
+    expect(diff.electronExeComparison).toBe('UNKNOWN');
+    expect(diff.asarComparison).toBe('UNKNOWN');
+    expect(diff.electronExeMatches).toBe(false);
+    expect(diff.asarMatches).toBe(false);
     expect(diff.productionIdentical).toBe(false);
     expect(diff.prodOutputClean).toBe(true);
+
+    const pbClean = { ...pb, electronExeSha256: 'exe1', asarSha256: 'asar1' };
+    const qaClean = { ...qa, acceptanceSignaturesFound: [], instrumented: false };
+    const matchDiff = compareBundleManifests({ productionBaseline: pbClean, qaAcceptance: qaClean, supervisorOutsideAsar: true });
+    expect(matchDiff.electronExeComparison).toBe('MATCH');
+    expect(matchDiff.asarComparison).toBe('MATCH');
+    expect(matchDiff.productionIdentical).toBe(true);
+
+    const pbMismatch = { ...pb, electronExeSha256: 'exe-other', asarSha256: 'asar1' };
+    const misDiff = compareBundleManifests({ productionBaseline: pbMismatch, qaAcceptance: qaClean, supervisorOutsideAsar: true });
+    expect(misDiff.electronExeComparison).toBe('MISMATCH');
+    expect(misDiff.productionIdentical).toBe(false);
+
+    const prodBlockedAgg = aggregateCampaignStatus({
+      tests: [makeTestResult({ id: 'G-01', status: 'PASS' })],
+      soakDurationAchieved: true,
+      debugShortSoak: false,
+      unexpectedProcessesCount: 0,
+      productionDataStatus: 'BLOCKED',
+      prodOutputClean: true
+    });
+    expect(prodBlockedAgg.status).toBe('BLOCKED');
+
+    const prodFailAgg = aggregateCampaignStatus({
+      tests: [makeTestResult({ id: 'G-01', status: 'PASS' })],
+      soakDurationAchieved: true,
+      debugShortSoak: false,
+      unexpectedProcessesCount: 0,
+      productionDataStatus: 'FAIL',
+      prodOutputClean: true
+    });
+    expect(prodFailAgg.status).toBe('FAIL');
+
+    const cleanupFailAgg = aggregateCampaignStatus({
+      tests: [makeTestResult({ id: 'G-01', status: 'PASS' })],
+      soakDurationAchieved: true,
+      debugShortSoak: false,
+      unexpectedProcessesCount: 0,
+      cleanupFailedCount: 1,
+      productionDataStatus: 'PASS',
+      prodOutputClean: true
+    });
+    expect(cleanupFailAgg.status).toBe('FAIL');
 
     const report: Arc160Report = {
       schemaVersion: 1,
@@ -428,7 +482,7 @@ describe('ARC-160 process ledger, soak duration, report & artifact invariants', 
       sameHostInstanceAfterReconnect: true,
       targetApplicationCleanup: true,
       targetSupervisorCleanup: false,
-      productionDataIntegrity: { verified: true, changedFiles: [], overlapDetected: false },
+      productionDataIntegrity: { verified: true, status: 'PASS', changedFiles: [], overlapDetected: false },
       ipcSecurity: {
         trustedControlPassed: true,
         untrustedInvokeRejectedCount: 12,
@@ -440,10 +494,12 @@ describe('ARC-160 process ledger, soak duration, report & artifact invariants', 
         }
       },
       mockSkillsObserved: { detected: false, note: 'none' },
+      cleanupFailed: [],
       unexpectedProcesses: [],
       resourceMetrics: {
         sampleCount: 1,
         peakTotalPrivateMb: 100,
+        peakCpuPercent: 12.5,
         peakHandles: 50,
         peakThreads: 10,
         lastDbSizeBytes: 0,
@@ -468,5 +524,111 @@ describe('ARC-160 process ledger, soak duration, report & artifact invariants', 
     const md = renderArc160MarkdownReport(report);
     expect(md).toContain('Production Identical: `false`');
     expect(md).toContain('supervisor-win32-handle');
+    expect(md).toContain('`UNKNOWN` / `UNKNOWN`');
+    expect(md).toContain('Peak CPU (%): `12.50`');
+  });
+
+  it('keeps ledger record alive when termination fails or exit cannot be verified', async () => {
+    const dir = makeTmp('arc160-term-verify-');
+    const ledger = new ProcessLedger(path.join(dir, 'ledger.json'), 'arc160-term');
+    ledger.registerProcess({
+      role: 'qa-target',
+      pid: 7001,
+      createdAtTicks: '100',
+      imagePath: 'C:\\arc\\A.R.C..exe',
+      startedBy: 'application'
+    });
+
+    const mismatchRes = await terminateAndVerifyLedgerExit({
+      ledger,
+      guard: {
+        terminateVerifiedProcess: async () => ({ ok: false, outcome: 'IDENTITY_MISMATCH', exitCode: null, error: 'TICKS_MISMATCH' }),
+        verifyProcessExited: async () => true
+      },
+      pid: 7001,
+      createdAtTicks: '100',
+      imagePath: 'C:\\arc\\A.R.C..exe',
+      terminatedBy: 'supervisor',
+      terminationMechanism: 'supervisor-win32-handle'
+    });
+    expect(mismatchRes.verifiedExited).toBe(false);
+    expect(ledger.listAliveRecords()).toHaveLength(1);
+
+    const stillAliveRes = await terminateAndVerifyLedgerExit({
+      ledger,
+      guard: {
+        terminateVerifiedProcess: async () => ({ ok: true, outcome: 'TERMINATED', exitCode: 1 }),
+        verifyProcessExited: async () => false
+      },
+      pid: 7001,
+      createdAtTicks: '100',
+      imagePath: 'C:\\arc\\A.R.C..exe',
+      terminatedBy: 'supervisor',
+      terminationMechanism: 'supervisor-win32-handle'
+    });
+    expect(stillAliveRes.verifiedExited).toBe(false);
+    expect(stillAliveRes.outcome).toBe('STILL_ALIVE');
+    expect(ledger.listAliveRecords()).toHaveLength(1);
+
+    const okRes = await terminateAndVerifyLedgerExit({
+      ledger,
+      guard: {
+        terminateVerifiedProcess: async () => ({ ok: true, outcome: 'TERMINATED', exitCode: 1 }),
+        verifyProcessExited: async () => true
+      },
+      pid: 7001,
+      createdAtTicks: '100',
+      imagePath: 'C:\\arc\\A.R.C..exe',
+      terminatedBy: 'supervisor',
+      terminationMechanism: 'supervisor-win32-handle'
+    });
+    expect(okRes.verifiedExited).toBe(true);
+    expect(ledger.listAliveRecords()).toHaveLength(0);
+    expect(ledger.listRecords()[0].terminatedBy).toBe('supervisor');
+  });
+
+  it('verifies production data integrity read-only (PASS, FAIL on diff/overlap, BLOCKED on missing/symlink)', () => {
+    const tmp = makeTmp('arc160-prod-int-');
+    const prodRoot = path.join(tmp, 'prod');
+    const campaignRoot = path.join(tmp, 'campaign');
+    fs.mkdirSync(prodRoot, { recursive: true });
+    fs.mkdirSync(campaignRoot, { recursive: true });
+    const fileA = path.join(prodRoot, 'state.json');
+    fs.writeFileSync(fileA, '{"ok":true}', 'utf8');
+
+    const missing = verifyProductionIntegrity({ baseline: null, campaignRoot });
+    expect(missing.status).toBe('BLOCKED');
+    expect(missing.verified).toBe(false);
+
+    const baseline = captureProductionBaselineManifest([prodRoot]);
+    const clean = verifyProductionIntegrity({ baseline, campaignRoot });
+    expect(clean.status).toBe('PASS');
+    expect(clean.verified).toBe(true);
+
+    const overlap = verifyProductionIntegrity({ baseline, campaignRoot: path.join(prodRoot, 'nested-campaign') });
+    expect(overlap.status).toBe('FAIL');
+    expect(overlap.overlapDetected).toBe(true);
+
+    fs.writeFileSync(fileA, '{"ok":false}', 'utf8');
+    const modified = verifyProductionIntegrity({ baseline, campaignRoot });
+    expect(modified.status).toBe('FAIL');
+    expect(modified.modifiedFiles).toHaveLength(1);
+
+    const fileB = path.join(prodRoot, 'extra.txt');
+    fs.writeFileSync(fileB, 'new', 'utf8');
+    const added = verifyProductionIntegrity({ baseline, campaignRoot });
+    expect(added.addedFiles).toHaveLength(1);
+
+    fs.unlinkSync(fileA);
+    fs.unlinkSync(fileB);
+    const removed = verifyProductionIntegrity({ baseline, campaignRoot });
+    expect(removed.status).toBe('FAIL');
+    expect(removed.removedFiles).toHaveLength(1);
+
+    fs.writeFileSync(fileA, '{"ok":true}', 'utf8');
+    fs.symlinkSync(fileA, path.join(prodRoot, 'link.json'));
+    const symlinkRes = verifyProductionIntegrity({ baseline, campaignRoot });
+    expect(symlinkRes.status).toBe('BLOCKED');
+    expect(symlinkRes.unreadablePaths.length).toBeGreaterThan(0);
   });
 });

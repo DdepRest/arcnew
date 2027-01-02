@@ -211,6 +211,8 @@ export interface Arc160BundleManifest {
   instrumented: boolean;
 }
 
+export type Arc160ComparisonStatus = 'MATCH' | 'MISMATCH' | 'UNKNOWN';
+
 export interface Arc160ArtifactIdentityReport {
   productionBaseline: Arc160BundleManifest;
   qaAcceptance: Arc160BundleManifest;
@@ -218,7 +220,9 @@ export interface Arc160ArtifactIdentityReport {
   preloadMatches: boolean;
   rendererMatches: boolean;
   electronExeMatches: boolean;
+  electronExeComparison: Arc160ComparisonStatus;
   asarMatches: boolean;
+  asarComparison: Arc160ComparisonStatus;
   productionIdentical: boolean;
   instrumented: boolean;
   supervisorOutsideAsar: boolean;
@@ -258,7 +262,12 @@ export interface Arc160Report {
   mainProcessExitVerified: boolean;
   productionDataIntegrity: {
     verified: boolean;
+    status: 'PASS' | 'FAIL' | 'BLOCKED';
     changedFiles: string[];
+    addedFiles?: string[];
+    removedFiles?: string[];
+    modifiedFiles?: string[];
+    unreadablePaths?: string[];
     overlapDetected: boolean;
     details?: string;
   };
@@ -281,10 +290,12 @@ export interface Arc160Report {
   };
   targetApplicationCleanup: boolean;
   targetSupervisorCleanup: boolean;
+  cleanupFailed?: Arc160ProcessRecord[];
   unexpectedProcesses: Arc160ProcessRecord[];
   resourceMetrics: {
     sampleCount: number;
     peakTotalPrivateMb: number;
+    peakCpuPercent: number | null;
     peakHandles: number;
     peakThreads: number;
     lastDbSizeBytes: number | null;

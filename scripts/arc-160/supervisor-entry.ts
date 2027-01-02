@@ -5,6 +5,7 @@ import * as path from 'path';
 import type {
   Arc160ArtifactIdentityReport,
   Arc160HostIdentityRecord,
+  Arc160ProcessRecord,
   Arc160Report,
   Arc160TestResult,
   Arc160TestStatus
@@ -13,12 +14,17 @@ import {
   ARC160_DEFAULT_SOAK_SECONDS,
   ARC160_HARD_MAX_SECONDS
 } from '../../src/shared/qa/qa-acceptance-control';
+import type { QaRunRecord } from '../../src/shared/qa/qa.types';
 import { AcceptanceControlClient } from './control-client';
 import { runAllFaultScenarios } from './fault-scenarios';
 import { Arc160PipeRpcClient, readQaHostMeta } from './pipe-rpc-client';
-import { ProcessLedger, writeJsonAtomicSync } from './process-ledger';
+import { ProcessLedger, terminateAndVerifyLedgerExit, writeJsonAtomicSync } from './process-ledger';
+import {
+  type ProductionDataBaselineManifest,
+  verifyProductionIntegrity
+} from './production-integrity';
 import { aggregateCampaignStatus, writeArc160ReportsAtomic } from './report-builder';
-import { SoakScheduler, validateSoakDuration } from './soak-scheduler';
+import { selectRetainedArtifacts, SoakScheduler, validateSoakDuration } from './soak-scheduler';
 import { buildQaPathsFromRoot } from './supervisor-helpers';
 import { Win32GuardClient } from './win32-guard-client';
 
@@ -37,8 +43,17 @@ interface BootstrapResultFile {
   processGuardPath: string;
   preparationDurationSec: number;
   artifactIdentity: Arc160ArtifactIdentityReport;
-  prodDataBaseline?: Record<string, string>;
+  prodDataBaselinePath?: string;
 }
+
+interface ActiveTargetMarker {
+  runId: string;
+  pid: number;
+  startedAt: string;
+  userDataDir: string;
+}
+
+const MAX_METRICS_FILE_BYTES = 10 * 1024 * 1024;
 
 function readArg(argv: readonly string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
@@ -165,10 +180,13 @@ async function runSupervisor(): Promise<number> {
   const evidencePaths: string[] = [bootstrapPath, ledgerPath, metricsPath];
   let sampleCount = 0;
   let peakTotalPrivateMb = 0;
+  let peakCpuPercent: number | null = null;
   let peakHandles = 0;
   let peakThreads = 0;
   let stopCondition = 'COMPLETED';
   let mockSkillsDetected = false;
+  const prevCpuByProcess = new Map<string, { cpuTimeMs: number; wallMs: number; cpuCount: number }>();
+  const cleanupFailed: Arc160ProcessRecord[] = [];
   let ipcSummary: Arc160Report['ipcSecurity'] = {
     trustedControlPassed: false,
     untrustedInvokeRejectedCount: 0,
@@ -327,29 +345,98 @@ async function runSupervisor(): Promise<number> {
     throw new Error('QA_HOST_START_TIMEOUT');
   };
 
+  const readActiveTargetMarker = (): ActiveTargetMarker | null => {
+    const markerPath = path.join(bootstrap.qaRoot, 'acceptance-active-target.json');
+    try {
+      if (!fs.existsSync(markerPath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as ActiveTargetMarker;
+      if (parsed && typeof parsed.pid === 'number' && parsed.pid > 0) return parsed;
+    } catch {}
+    return null;
+  };
+
+  const registerActiveTargetIfPresent = async (): Promise<Arc160ProcessRecord | null> => {
+    const marker = readActiveTargetMarker();
+    if (!marker) return null;
+    const snap = await guard.inspectProcess(marker.pid);
+    if (!snap.alive) return null;
+    return ledger.registerProcess({
+      role: 'qa-target',
+      pid: marker.pid,
+      createdAtTicks: snap.createdAtTicks,
+      imagePath: snap.imagePath ?? bootstrap.appExePath,
+      commandLineHint: '--arc-qa-target',
+      runId: marker.runId,
+      startedBy: 'application'
+    });
+  };
+
   const sampleResourceMetrics = async () => {
+    await registerActiveTargetIfPresent();
     const alive = ledger.listAliveRecords();
+    const nowWallMs = Date.now();
     let totalPriv = 0;
     let totalHandles = 0;
     let totalThreads = 0;
+    let totalCpuPct = 0;
+    let cpuMeasuredCount = 0;
+    const activeKeys = new Set<string>();
+
     for (const rec of alive) {
       const snap = await guard.inspectProcess(rec.pid);
       if (!snap.alive) continue;
+      if (rec.createdAtTicks && snap.createdAtTicks && rec.createdAtTicks !== snap.createdAtTicks) continue;
       totalPriv += snap.privateMemoryMb ?? 0;
       totalHandles += snap.handleCount ?? 0;
       totalThreads += snap.threadCount ?? 0;
+
+      if (typeof snap.cpuTimeMs === 'number' && Number.isFinite(snap.cpuTimeMs)) {
+        const key = `${rec.pid}:${snap.createdAtTicks ?? rec.createdAtTicks ?? 'unknown'}`;
+        activeKeys.add(key);
+        const cpuCount = typeof snap.cpuCount === 'number' && snap.cpuCount > 0 ? snap.cpuCount : 1;
+        const prev = prevCpuByProcess.get(key);
+        if (prev) {
+          const deltaWallMs = nowWallMs - prev.wallMs;
+          const deltaCpuMs = snap.cpuTimeMs - prev.cpuTimeMs;
+          if (deltaWallMs > 0 && deltaCpuMs >= 0) {
+            const pct = Math.min(100, Math.max(0, (deltaCpuMs / (deltaWallMs * cpuCount)) * 100));
+            totalCpuPct += pct;
+            cpuMeasuredCount++;
+          }
+        }
+        prevCpuByProcess.set(key, { cpuTimeMs: snap.cpuTimeMs, wallMs: nowWallMs, cpuCount });
+      }
     }
+
+    for (const k of prevCpuByProcess.keys()) {
+      if (!activeKeys.has(k)) prevCpuByProcess.delete(k);
+    }
+
+    const roundedCpuPct = cpuMeasuredCount > 0 ? Number(Math.min(100, totalCpuPct).toFixed(2)) : null;
     sampleCount++;
     peakTotalPrivateMb = Math.max(peakTotalPrivateMb, totalPriv);
+    if (roundedCpuPct !== null) {
+      peakCpuPercent = peakCpuPercent === null ? roundedCpuPct : Math.max(peakCpuPercent, roundedCpuPct);
+    }
     peakHandles = Math.max(peakHandles, totalHandles);
     peakThreads = Math.max(peakThreads, totalThreads);
+
     const sample = {
-      ts: new Date().toISOString(),
+      ts: new Date(nowWallMs).toISOString(),
       totalPrivateMb: Number(totalPriv.toFixed(2)),
+      totalCpuPercent: roundedCpuPct,
       totalHandles,
       totalThreads,
       aliveOwnedCount: alive.length
     };
+
+    try {
+      if (fs.existsSync(metricsPath) && fs.statSync(metricsPath).size >= MAX_METRICS_FILE_BYTES) {
+        const prevPath = path.join(path.dirname(metricsPath), 'soak-samples.prev.jsonl');
+        try { if (fs.existsSync(prevPath)) fs.unlinkSync(prevPath); } catch {}
+        fs.renameSync(metricsPath, prevPath);
+      }
+    } catch {}
     fs.appendFileSync(metricsPath, `${JSON.stringify(sample)}\n`, 'utf8');
   };
 
@@ -440,7 +527,13 @@ async function runSupervisor(): Promise<number> {
     const soakDeadline = soakStartMs + durationCheck.effectiveDurationSec * 1000;
     const scheduler = new SoakScheduler(soakStartMs);
     const soakTargetShots: string[] = [];
-    const { selectRetainedArtifacts } = await import('./soak-scheduler');
+    let soakPingOk = 0;
+    let soakPingFail = 0;
+    const soakPingErrors: string[] = [];
+    let soakTargetCycleCount = 0;
+    let soakMainCycleCount = 0;
+    const soakStartForSummary = soakStartMs;
+
     while (Date.now() < soakDeadline) {
       writeHeartbeat('phase-H-soak');
       const due = scheduler.getDueTasks(Date.now());
@@ -449,16 +542,39 @@ async function runSupervisor(): Promise<number> {
       }
       if (due.hostPing) {
         const rpc = new Arc160PipeRpcClient();
-        if ((await rpc.connectAndAuth(qaPaths, { timeoutMs: 4_000 })).ok) {
-          await rpc.call('host.ping', undefined, 4_000);
+        const conn = await rpc.connectAndAuth(qaPaths, { timeoutMs: 4_000 });
+        if (!conn.ok) {
+          soakPingFail++;
+          if (soakPingErrors.length < 10) soakPingErrors.push(`AUTH_FAILED:${'error' in conn ? conn.error : 'UNKNOWN'}`);
+        } else {
+          const ping = await rpc.call('host.ping', undefined, 4_000);
           rpc.disconnect();
+          if (ping.ok) {
+            soakPingOk++;
+          } else {
+            soakPingFail++;
+            if (soakPingErrors.length < 10) soakPingErrors.push(`PING_FAILED:${'error' in ping ? ping.error : 'UNKNOWN'}`);
+          }
         }
       }
       if (due.targetCycle) {
+        soakTargetCycleCount++;
+        const tStart = Date.now();
+        const cycleId = `soak_${soakTargetCycleCount}`;
+        const shotName = `${cycleId}.png`;
         const rpc = new Arc160PipeRpcClient();
-        if ((await rpc.connectAndAuth(qaPaths, { timeoutMs: 4_000 })).ok) {
-          const cycleId = `soak_${soakTargetShots.length + 1}`;
-          const shotName = `${cycleId}.png`;
+        const conn = await rpc.connectAndAuth(qaPaths, { timeoutMs: 4_000 });
+        if (!conn.ok) {
+          tests.push(makeTestResult({
+            id: `H-TARGET-${soakTargetCycleCount}`,
+            phase: 'H-soak',
+            name: `Soak target cycle ${cycleId}`,
+            status: 'FAIL',
+            startedMs: tStart,
+            errorCode: 'HOST_CONNECT_FAILED',
+            errorMessage: 'error' in conn ? String(conn.error) : 'HOST_CONNECT_FAILED'
+          }));
+        } else {
           const runRes = await rpc.call('run.start', {
             plan: {
               schemaVersion: 1,
@@ -489,31 +605,158 @@ async function runSupervisor(): Promise<number> {
             workspaceName: 'arc-160-ws',
             taskDescription: `Soak cycle ${cycleId}`
           });
-          rpc.disconnect();
-          if (runRes.ok && runRes.result) {
-            const runObj = runRes.result as { runId: string };
-            const shotPath = path.join(qaPaths.evidenceRoot, runObj.runId, shotName);
-            soakTargetShots.push(shotPath);
-            const ret = selectRetainedArtifacts(soakTargetShots, 8);
-            for (const p of ret.prune) {
-              if (fs.existsSync(p)) {
-                try { fs.unlinkSync(p); } catch {}
+
+          const startedRun = 'result' in runRes ? (runRes.result as { runId?: string } | undefined) : undefined;
+          if (!runRes.ok || !startedRun?.runId) {
+            rpc.disconnect();
+            tests.push(makeTestResult({
+              id: `H-TARGET-${soakTargetCycleCount}`,
+              phase: 'H-soak',
+              name: `Soak target cycle ${cycleId}`,
+              status: 'FAIL',
+              startedMs: tStart,
+              errorCode: 'RUN_START_FAILED',
+              errorMessage: 'error' in runRes ? String(runRes.error) : 'RUN_START_FAILED'
+            }));
+          } else {
+            const runId = startedRun.runId;
+            let trackedTarget: Arc160ProcessRecord | null = null;
+            let finalRun: QaRunRecord | null = null;
+            const waitDeadline = Date.now() + 120_000;
+            while (Date.now() < waitDeadline) {
+              writeHeartbeat('phase-H-soak', `H-TARGET-${soakTargetCycleCount}`);
+              if (!trackedTarget) {
+                trackedTarget = await registerActiveTargetIfPresent();
+              }
+              const getRes = await rpc.call('run.get', { runId }, 4_000);
+              const fetchedRun = 'result' in getRes ? (getRes.result as QaRunRecord | undefined) : undefined;
+              if (getRes.ok && fetchedRun) {
+                finalRun = fetchedRun;
+                if (fetchedRun.status !== 'RUNNING' && fetchedRun.status !== 'PENDING') break;
+              }
+              await new Promise((r) => setTimeout(r, 1_000));
+            }
+            rpc.disconnect();
+
+            const shotPath = path.join(qaPaths.evidenceRoot, runId, shotName);
+            const shotExists = fs.existsSync(shotPath);
+            const shotSize = shotExists ? fs.statSync(shotPath).size : 0;
+            if (shotExists) {
+              soakTargetShots.push(shotPath);
+              const ret = selectRetainedArtifacts(soakTargetShots, 8);
+              for (const p of ret.prune) {
+                if (fs.existsSync(p)) {
+                  try { fs.unlinkSync(p); } catch {}
+                }
               }
             }
+
+            let targetExited = true;
+            if (trackedTarget) {
+              targetExited = await guard.verifyProcessExited(trackedTarget.pid, trackedTarget.createdAtTicks);
+              if (targetExited) {
+                ledger.markExited({
+                  pid: trackedTarget.pid,
+                  createdAtTicks: trackedTarget.createdAtTicks,
+                  exitCode: 0,
+                  terminatedBy: 'application',
+                  terminationMechanism: 'application-taskkill-tree'
+                });
+              }
+            }
+
+            const cyclePass = finalRun?.status === 'PASS' && shotSize > 0 && targetExited;
+            tests.push(makeTestResult({
+              id: `H-TARGET-${soakTargetCycleCount}`,
+              phase: 'H-soak',
+              name: `Soak target cycle ${cycleId}`,
+              status: cyclePass ? 'PASS' : 'FAIL',
+              startedMs: tStart,
+              ...(cyclePass ? {} : {
+                errorCode: !finalRun || finalRun.status === 'RUNNING' || finalRun.status === 'PENDING'
+                  ? 'SOAK_TARGET_TIMEOUT'
+                  : finalRun.status !== 'PASS'
+                    ? `SOAK_TARGET_STATUS_${finalRun.status}`
+                    : shotSize <= 0
+                      ? 'SOAK_SCREENSHOT_MISSING_OR_EMPTY'
+                      : 'SOAK_TARGET_SURVIVED'
+              }),
+              evidencePaths: shotExists ? [shotPath] : [],
+              details: { runId, finalStatus: finalRun?.status ?? null, shotSize, targetExited, trackedTargetPid: trackedTarget?.pid ?? null }
+            }));
           }
         }
       }
       if (due.mainRestartCycle) {
-        const before = await ensureHostRunning();
-        await gracefulCloseMain();
-        await ensureMainRunning();
-        const after = await ensureHostRunning();
-        hostIdentityBefore = before;
-        hostIdentityAfter = after;
+        soakMainCycleCount++;
+        const mStart = Date.now();
+        try {
+          const before = await ensureHostRunning();
+          const closeRes = await gracefulCloseMain();
+          await ensureMainRunning();
+          const readinessRes = await control.call<{ ready?: boolean }>('readiness', undefined, 5_000);
+          const pathsRes = await control.call<{ matches?: boolean }>('main.paths', undefined, 5_000);
+          const after = await ensureHostRunning();
+          hostIdentityBefore = before;
+          hostIdentityAfter = after;
+
+          const sameHostCycle =
+            Boolean(before.instanceId) &&
+            before.instanceId === after.instanceId &&
+            before.pid === after.pid &&
+            before.processCreatedAt === after.processCreatedAt;
+          const mainOk =
+            closeRes.exited &&
+            readinessRes.ok &&
+            pathsRes.ok &&
+            Boolean(pathsRes.result?.matches) &&
+            sameHostCycle;
+
+          tests.push(makeTestResult({
+            id: `H-MAIN-${soakMainCycleCount}`,
+            phase: 'H-soak',
+            name: `Soak Main restart cycle ${soakMainCycleCount}`,
+            status: mainOk ? 'PASS' : 'FAIL',
+            startedMs: mStart,
+            ...(mainOk ? {} : {
+              errorCode: !closeRes.exited
+                ? 'MAIN_GRACEFUL_CLOSE_FAILED'
+                : !readinessRes.ok || !pathsRes.ok || !pathsRes.result?.matches
+                  ? 'MAIN_RELAUNCH_CHECK_FAILED'
+                  : 'HOST_IDENTITY_CHANGED'
+            }),
+            details: { closeRes, readinessOk: readinessRes.ok, pathsMatch: Boolean(pathsRes.result?.matches), sameHostCycle, before, after }
+          }));
+        } catch (err) {
+          tests.push(makeTestResult({
+            id: `H-MAIN-${soakMainCycleCount}`,
+            phase: 'H-soak',
+            name: `Soak Main restart cycle ${soakMainCycleCount}`,
+            status: 'FAIL',
+            startedMs: mStart,
+            errorCode: 'SOAK_MAIN_RESTART_ERROR',
+            errorMessage: err instanceof Error ? err.message : String(err)
+          }));
+        }
       }
       await new Promise((r) => setTimeout(r, 5_000));
     }
     soakEndMs = Date.now();
+
+    if (soakPingOk + soakPingFail > 0) {
+      tests.push(makeTestResult({
+        id: 'H-PING',
+        phase: 'H-soak',
+        name: 'Soak periodic Host pipe ping checks',
+        status: soakPingFail === 0 ? 'PASS' : 'FAIL',
+        startedMs: soakStartForSummary,
+        ...(soakPingFail > 0 ? {
+          errorCode: 'SOAK_HOST_PING_FAILED',
+          errorMessage: `${soakPingFail}/${soakPingOk + soakPingFail} pings failed: ${soakPingErrors.join('; ')}`
+        } : {}),
+        details: { soakPingOk, soakPingFail, sampleErrors: soakPingErrors }
+      }));
+    }
   } catch (err) {
     stopCondition = `FATAL_ERROR:${err instanceof Error ? err.message : String(err)}`;
   } finally {
@@ -526,7 +769,8 @@ async function runSupervisor(): Promise<number> {
     }
     await new Promise((r) => setTimeout(r, 500));
 
-    // Verify all owned non-supervisor processes exited; clean up any survivors strictly by handle.
+    // Verify all owned non-supervisor processes exited; clean up survivors strictly by verified handle.
+    await registerActiveTargetIfPresent().catch(() => null);
     for (const rec of ledger.listAliveRecords()) {
       if (rec.role === 'supervisor' || rec.role === 'launcher' || rec.role === 'watchdog' || rec.role === 'power-guard') continue;
       if (await guard.verifyProcessExited(rec.pid, rec.createdAtTicks)) {
@@ -538,18 +782,20 @@ async function runSupervisor(): Promise<number> {
           terminationMechanism: rec.role === 'qa-target' ? 'application-taskkill-tree' : 'already-exited'
         });
       } else if (rec.createdAtTicks) {
-        const killRes = await guard.terminateVerifiedProcess({
-          pid: rec.pid,
-          expectedCreatedAtTicks: rec.createdAtTicks,
-          expectedImagePath: rec.imagePath
-        });
-        ledger.markExited({
+        const term = await terminateAndVerifyLedgerExit({
+          ledger,
+          guard,
           pid: rec.pid,
           createdAtTicks: rec.createdAtTicks,
-          exitCode: killRes.exitCode,
+          imagePath: rec.imagePath,
           terminatedBy: 'supervisor',
           terminationMechanism: 'supervisor-win32-handle'
         });
+        if (!term.verifiedExited) {
+          cleanupFailed.push(rec);
+        }
+      } else {
+        cleanupFailed.push(rec);
       }
     }
 
@@ -561,6 +807,20 @@ async function runSupervisor(): Promise<number> {
       terminationMechanism: 'none'
     });
   }
+
+  let prodBaseline: ProductionDataBaselineManifest | null = null;
+  if (bootstrap.prodDataBaselinePath && fs.existsSync(bootstrap.prodDataBaselinePath)) {
+    try {
+      prodBaseline = JSON.parse(fs.readFileSync(bootstrap.prodDataBaselinePath, 'utf8')) as ProductionDataBaselineManifest;
+      evidencePaths.push(bootstrap.prodDataBaselinePath);
+    } catch {
+      prodBaseline = null;
+    }
+  }
+  const prodIntegrity = verifyProductionIntegrity({
+    baseline: prodBaseline,
+    campaignRoot: bootstrap.campaignRoot
+  });
 
   const finishedAt = new Date().toISOString();
   const soakDurationSec = Math.max(0, Math.round((soakEndMs - soakStartMs) / 1000));
@@ -580,7 +840,8 @@ async function runSupervisor(): Promise<number> {
     soakDurationAchieved,
     debugShortSoak: durationCheck.debugShortSoak,
     unexpectedProcessesCount: unexpectedProcesses.length,
-    productionDataVerified: true,
+    cleanupFailedCount: cleanupFailed.length,
+    productionDataStatus: prodIntegrity.status,
     prodOutputClean: bootstrap.artifactIdentity.prodOutputClean
   });
 
@@ -608,12 +869,7 @@ async function runSupervisor(): Promise<number> {
     hostIdentityAfterMainRestart: hostIdentityAfter,
     sameHostInstanceAfterReconnect: sameHost,
     mainProcessExitVerified,
-    productionDataIntegrity: {
-      verified: true,
-      changedFiles: [],
-      overlapDetected: false,
-      details: 'Isolated campaign paths enforced before bootstrapNormalApp().'
-    },
+    productionDataIntegrity: prodIntegrity,
     ipcSecurity: ipcSummary,
     mockSkillsObserved: {
       detected: mockSkillsDetected,
@@ -621,10 +877,12 @@ async function runSupervisor(): Promise<number> {
     },
     targetApplicationCleanup: targetAppCleanup,
     targetSupervisorCleanup: targetSupCleanup,
+    cleanupFailed,
     unexpectedProcesses,
     resourceMetrics: {
       sampleCount,
       peakTotalPrivateMb,
+      peakCpuPercent,
       peakHandles,
       peakThreads,
       lastDbSizeBytes: fs.existsSync(path.join(bootstrap.mainUserData, 'database', 'arc.db'))

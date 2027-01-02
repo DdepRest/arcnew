@@ -93,6 +93,13 @@ public static class Arc160Win32Guard {
     if (!GetProcessTimes(hProcess, out c, out e, out k, out u)) return null;
     return c.ToUInt64().ToString();
   }
+
+  public static long GetCpuTimeMs(IntPtr hProcess) {
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(hProcess, out c, out e, out k, out u)) return -1;
+    ulong total100ns = k.ToUInt64() + u.ToUInt64();
+    return (long)(total100ns / 10000UL);
+  }
 }
 "@
 
@@ -171,6 +178,7 @@ try {
 
   if ($Action -eq "inspect") {
     $counters = if ($alive) { Get-ResourceCounters -ProcessIdValue $TargetPid } else { $null }
+    $cpuMs = if ($alive) { [Arc160Win32Guard]::GetCpuTimeMs($handle) } else { -1 }
     $res = [ordered]@{
       ok = $true
       pid = $TargetPid
@@ -182,6 +190,8 @@ try {
       privateMemoryMb = if ($null -ne $counters) { $counters.privateMemoryMb } else { 0 }
       handleCount = if ($null -ne $counters) { $counters.handleCount } else { 0 }
       threadCount = if ($null -ne $counters) { $counters.threadCount } else { 0 }
+      cpuTimeMs = if ($cpuMs -ge 0) { $cpuMs } else { $null }
+      cpuCount = [Environment]::ProcessorCount
     }
     $res | ConvertTo-Json -Compress
     exit 0

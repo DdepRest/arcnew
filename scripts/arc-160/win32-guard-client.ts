@@ -13,6 +13,8 @@ export interface Win32ProcessSnapshot {
   privateMemoryMb?: number;
   handleCount?: number;
   threadCount?: number;
+  cpuTimeMs?: number | null;
+  cpuCount?: number;
   error?: string;
 }
 

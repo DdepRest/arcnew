@@ -2,11 +2,12 @@
 .SYNOPSIS
   ARC-160 single user-facing unattended Windows 11 QA launcher.
 .DESCRIPTION
-  Executes Phases A (preflight + Power Guard + session record), B (isolated source snapshot,
-  static gates, production baseline build + manifest, acceptance artifact build, standalone
-  Supervisor Vite/Rollup bundle outside app.asar and out/**, copied app), and C (runtime
-  verification preferring copied A.R.C..exe with ELECTRON_RUN_AS_NODE=1, fallback to verified
+  Executes Phases A (preflight + icon check + Power Guard + session record + read-only prod data baseline),
+  B (isolated source snapshot, bounded-timeout static gates, production baseline build + independent manifest,
+  acceptance artifact build, standalone Supervisor Vite/Rollup bundle outside app.asar and out/**, copied app),
+  and C (runtime verification preferring copied A.R.C..exe with ELECTRON_RUN_AS_NODE=1, fallback to verified
   build Node.js, Watchdog launch after Supervisor identity registration, campaign handoff).
+  Emits valid BLOCKED JSON/MD reports if preflight, static, build, or bootstrap fails before Supervisor handoff.
 .EXAMPLE
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\arc-160\run-arc160-acceptance.ps1
 #>
@@ -14,6 +15,7 @@ param(
   [string]$Duration = "6h",
   [string]$HardMaxDuration = "12h",
   [string]$CampaignRoot = "",
+  [int]$CommandTimeoutSec = 900,
   [switch]$DebugShortSoak,
   [switch]$SkipStaticGates
 )
@@ -31,23 +33,7 @@ if (-not (Test-Path -Path $pkgJsonPath -PathType Leaf)) {
   throw "Repository package.json not found at $pkgJsonPath"
 }
 
-# Validate Node.js >= 22.12 and npm availability without installing dependencies
-$nodeCmd = Get-Command node -ErrorAction Stop
-$npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
-if ($null -eq $npmCmd) {
-  $npmCmd = Get-Command npm -ErrorAction Stop
-}
-$nodeExe = $nodeCmd.Source
-$nodeVerRaw = (& $nodeExe -v).Trim().TrimStart("v")
-$nodeParts = $nodeVerRaw.Split(".")
-if ([int]$nodeParts[0] -lt 22 -or ([int]$nodeParts[0] -eq 22 -and [int]$nodeParts[1] -lt 12)) {
-  throw "Node.js >= 22.12 is required, found v$nodeVerRaw"
-}
-if (-not (Test-Path -Path (Join-Path $repoRoot "node_modules") -PathType Container)) {
-  throw "node_modules not found in $repoRoot. Install dependencies before running ARC-160 (launcher never modifies deps)."
-}
-
-# Create isolated campaign directory
+# Create isolated campaign directory early so preflight BLOCKED reports have a deterministic destination
 $campaignId = "arc160-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + ([Guid]::NewGuid().ToString("N").Substring(0, 8))
 if ([string]::IsNullOrWhiteSpace($CampaignRoot)) {
   $baseTemp = Join-Path $env:LOCALAPPDATA "ARC-Acceptance"
@@ -68,157 +54,480 @@ $logsDir = Join-Path $CampaignRoot "logs"
 $controlMetaPath = Join-Path $controlDir "control-endpoint.json"
 $bootstrapResultPath = Join-Path $controlDir "bootstrap-result.json"
 $sessionRecordPath = Join-Path $controlDir "session.json"
+$prodDataBaselinePath = Join-Path $controlDir "prod-data-baseline.json"
 $powerStopFile = Join-Path $controlDir "power-guard.stop"
 $powerStateFile = Join-Path $controlDir "power-guard-state.json"
+$reportJsonPath = Join-Path $reportsDir "arc-160-report.json"
+$reportMdPath = Join-Path $reportsDir "arc-160-report.md"
 
 foreach ($d in @($CampaignRoot, $snapshotDir, $appDir, $supervisorDir, $mainUserData, $mainSessionData, $qaRoot, $controlDir, $gateDir, $reportsDir, $logsDir)) {
   New-Item -ItemType Directory -Path $d -Force | Out-Null
 }
 
-# Start temporary Power Guard across preparation and runtime
+function Write-AtomicUtf8File {
+  param([string]$TargetPath, [string]$Content)
+  $tmp = "$TargetPath.$PID.tmp"
+  [System.IO.File]::WriteAllText($tmp, $Content, (New-Object System.Text.UTF8Encoding($false)))
+  Move-Item -Path $tmp -Destination $TargetPath -Force
+}
+
+function Write-BlockedPreflightReport {
+  param(
+    [string]$StopCondition,
+    [string]$Reason,
+    [string]$StepLabel = "preflight",
+    [string]$LogFile = "",
+    [int]$RequestedSec = 21600,
+    [int]$HardMaxSec = 43200
+  )
+  $nowIso = (Get-Date).ToString("o")
+  $prepSec = [int][math]::Round(((Get-Date) - $prepStart).TotalSeconds)
+  $emptyManifest = [ordered]@{
+    label = "production-baseline"
+    generatedAt = $nowIso
+    mainHashes = @{}
+    preloadHashes = @{}
+    rendererHashes = @{}
+    electronExeSha256 = $null
+    asarSha256 = $null
+    acceptanceSignaturesFound = @()
+    instrumented = $false
+  }
+  $emptyQaManifest = [ordered]@{
+    label = "qa-acceptance"
+    generatedAt = $nowIso
+    mainHashes = @{}
+    preloadHashes = @{}
+    rendererHashes = @{}
+    electronExeSha256 = $null
+    asarSha256 = $null
+    acceptanceSignaturesFound = @()
+    instrumented = $false
+  }
+  $evidence = @()
+  if (-not [string]::IsNullOrWhiteSpace($LogFile)) { $evidence += $LogFile }
+
+  $report = [ordered]@{
+    schemaVersion = 1
+    taskId = "ARC-160"
+    campaignId = $campaignId
+    status = "BLOCKED"
+    stopCondition = $StopCondition
+    startedAt = $prepStart.ToString("o")
+    finishedAt = $nowIso
+    requestedDurationSec = $RequestedSec
+    effectiveDurationSec = $RequestedSec
+    hardMaxDurationSec = $HardMaxSec
+    preparationDurationSec = $prepSec
+    runtimeDurationSec = 0
+    soakDurationSec = 0
+    soakDurationAchieved = $false
+    debugShortSoak = [bool]$DebugShortSoak
+    artifact = [ordered]@{
+      productionBaseline = $emptyManifest
+      qaAcceptance = $emptyQaManifest
+      mainMatches = $false
+      preloadMatches = $false
+      rendererMatches = $false
+      electronExeMatches = $false
+      electronExeComparison = "UNKNOWN"
+      asarMatches = $false
+      asarComparison = "UNKNOWN"
+      productionIdentical = $false
+      instrumented = $false
+      supervisorOutsideAsar = $true
+      supervisorBundleSha256 = $null
+      prodOutputClean = $false
+    }
+    hostIdentityBeforeMainTermination = $null
+    hostIdentityAfterMainRestart = $null
+    sameHostInstanceAfterReconnect = $false
+    mainProcessExitVerified = $false
+    productionDataIntegrity = [ordered]@{
+      verified = $false
+      status = "BLOCKED"
+      changedFiles = @()
+      addedFiles = @()
+      removedFiles = @()
+      modifiedFiles = @()
+      unreadablePaths = @()
+      overlapDetected = $false
+      details = "Campaign did not reach post-runtime production integrity check ($StopCondition)."
+    }
+    ipcSecurity = [ordered]@{
+      trustedControlPassed = $false
+      untrustedInvokeRejectedCount = 0
+      untrustedInvokeTotalCount = 12
+      untrustedInvokeResults = @{}
+      pushChannelTest = [ordered]@{
+        subscribed = $false
+        eventDelivered = $false
+        unsubscribed = $false
+        postUnsubscribeDelivery = $false
+        broadcastBehaviorNote = "Not executed ($StopCondition)"
+      }
+    }
+    mockSkillsObserved = [ordered]@{
+      detected = $false
+      note = "Not executed ($StopCondition)"
+    }
+    targetApplicationCleanup = $false
+    targetSupervisorCleanup = $false
+    cleanupFailed = @()
+    unexpectedProcesses = @()
+    resourceMetrics = [ordered]@{
+      sampleCount = 0
+      peakTotalPrivateMb = 0
+      peakCpuPercent = $null
+      peakHandles = 0
+      peakThreads = 0
+      lastDbSizeBytes = $null
+      lastWalSizeBytes = $null
+      metricsFilePath = $null
+    }
+    optionalLimitations = @()
+    evidencePaths = $evidence
+    processes = @()
+    tests = @(
+      [ordered]@{
+        id = "PREFLIGHT"
+        phase = "A-preflight"
+        name = "Launcher preflight / build step ($StepLabel)"
+        optional = $false
+        status = "BLOCKED"
+        startedAt = $prepStart.ToString("o")
+        finishedAt = $nowIso
+        durationMs = [int]($prepSec * 1000)
+        errorCode = $StopCondition
+        errorMessage = $Reason
+        evidencePaths = $evidence
+        cleanup = [ordered]@{
+          targetCleanupByApplication = $false
+          targetCleanupBySupervisor = $false
+          targetTerminationMechanism = "none"
+          terminatedBy = "none"
+        }
+      }
+    )
+    summary = [ordered]@{
+      mandatoryTotal = 1
+      mandatoryPassed = 0
+      mandatoryFailed = 0
+      mandatoryBlocked = 1
+      mandatoryNotRun = 0
+      mandatoryInterrupted = 0
+    }
+  }
+
+  $jsonText = $report | ConvertTo-Json -Depth 10
+  Write-AtomicUtf8File -TargetPath $reportJsonPath -Content $jsonText
+
+  $md = @(
+    "# ARC-160 Unattended QA Report"
+    ""
+    "- **Campaign ID:** ``$campaignId``"
+    "- **Status:** **BLOCKED**"
+    "- **Stop Condition:** ``$StopCondition``"
+    "- **Step:** ``$StepLabel``"
+    "- **Reason:** $Reason"
+    "- **Started At:** $($prepStart.ToString("o"))"
+    "- **Finished At:** $nowIso"
+    "- **Runtime Started:** NO (Supervisor/Watchdog never reached running state)"
+    ""
+    "## Evidence"
+    $(if ($LogFile) { "- Log: ``$LogFile``" } else { "- No build log generated." })
+  ) -join "`n"
+  Write-AtomicUtf8File -TargetPath $reportMdPath -Content "$md`n"
+  Write-Host "[ARC-160] BLOCKED report written: $reportJsonPath"
+}
+
 $powerGuardScript = Join-Path $PSScriptRoot "power-guard.ps1"
 $processGuardScript = Join-Path $PSScriptRoot "process-guard.ps1"
 $watchdogScript = Join-Path $PSScriptRoot "watchdog.ps1"
-$powerProc = Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList @(
-  "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $powerGuardScript,
-  "-StopFilePath", $powerStopFile, "-StateFilePath", $powerStateFile, "-MaxHours", "14"
-)
-
-# Generate cryptographically random per-campaign token
-$tokenBytes = New-Object byte[] 32
-[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($tokenBytes)
-$campaignToken = ($tokenBytes | ForEach-Object { $_.ToString("x2") }) -join ""
-
-# Write initial session record
-$reportJsonPath = Join-Path $reportsDir "arc-160-report.json"
-$reportMdPath = Join-Path $reportsDir "arc-160-report.md"
-[ordered]@{
-  schemaVersion = 1
-  taskId = "ARC-160"
-  campaignId = $campaignId
-  campaignRoot = $CampaignRoot
-  repoRoot = $repoRoot
-  reportJsonPath = $reportJsonPath
-  reportMdPath = $reportMdPath
-  startedAt = $prepStart.ToString("o")
-  powerGuardPid = $powerProc.Id
-  requestedDuration = $Duration
-  hardMaxDuration = $HardMaxDuration
-  debugShortSoak = [bool]$DebugShortSoak
-} | ConvertTo-Json -Depth 4 | Set-Content -Path $sessionRecordPath -Encoding UTF8
-
+$powerProc = $null
 $watchdogStarted = $false
+$supProc = $null
+$supCreatedAtTicks = $null
+$copiedGuardPath = $null
+$currentStep = "preflight-runtime"
+$lastLogFile = ""
+
 try {
-# Copy isolated source snapshot (preserve tracked/untracked changes; exclude prod data, .env, caches, out, dist, node_modules)
-$excludeDirs = @("node_modules", ".git", "out", "dist", "data", "qa-artifacts", "coverage", ".arc-qa", "logs")
-$excludeFiles = @(".env", ".env.*", "*.pem", "*.key", "*.pfx", "secrets.json")
-$roboArgs = @($repoRoot, $snapshotDir, "/E", "/COPY:DAT", "/R:2", "/W:1", "/NFL", "/NDL", "/NP", "/XD") + $excludeDirs + @("/XF") + $excludeFiles
-& robocopy @roboArgs | Out-Null
-if ($LASTEXITCODE -ge 8) {
-  throw "Source snapshot robocopy failed with exit code $LASTEXITCODE"
-}
+  # Validate Node.js >= 22.12 and npm availability without installing dependencies
+  $nodeCmd = Get-Command node -ErrorAction Stop
+  $npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+  if ($null -eq $npmCmd) {
+    $npmCmd = Get-Command npm -ErrorAction Stop
+  }
+  $nodeExe = $nodeCmd.Source
+  $nodeVerRaw = (& $nodeExe -v).Trim().TrimStart("v")
+  $nodeParts = $nodeVerRaw.Split(".")
+  if ([int]$nodeParts[0] -lt 22 -or ([int]$nodeParts[0] -eq 22 -and [int]$nodeParts[1] -lt 12)) {
+    throw "Node.js >= 22.12 is required, found v$nodeVerRaw"
+  }
+  if (-not (Test-Path -Path (Join-Path $repoRoot "node_modules") -PathType Container)) {
+    throw "node_modules not found in $repoRoot. Install dependencies before running ARC-160 (launcher never modifies deps)."
+  }
 
-# Create verified node_modules junction (never write through it into source data)
-$srcNm = (Resolve-Path (Join-Path $repoRoot "node_modules")).Path
-$dstNm = Join-Path $snapshotDir "node_modules"
-New-Item -ItemType Junction -Path $dstNm -Target $srcNm | Out-Null
-$resolvedTarget = (Get-Item -LiteralPath $dstNm).Target
-if ($resolvedTarget -ne $srcNm) {
-  throw "Verified node_modules junction target mismatch: expected $srcNm, got $resolvedTarget"
-}
+  # Explicit preflight check for required packaging icons (never fabricate icons or suppress check-boundaries)
+  $currentStep = "preflight-icons"
+  $missingIcons = @()
+  foreach ($relIcon in @("build\icon.ico", "build\icon.png")) {
+    $iconFull = Join-Path $repoRoot $relIcon
+    if (-not (Test-Path -Path $iconFull -PathType Leaf)) {
+      $missingIcons += $relIcon
+    }
+  }
+  if ($missingIcons.Count -gt 0) {
+    $msg = "Missing required packaging icon asset(s): $($missingIcons -join ', '). Provide real brand assets before running ARC-160."
+    Write-BlockedPreflightReport -StopCondition "PREFLIGHT_MISSING_BUILD_ICONS" -Reason $msg -StepLabel $currentStep
+    throw $msg
+  }
 
-function Format-WinArg {
-  param([string]$Arg)
-  if ($Arg -eq "") { return '""' }
-  if ($Arg -notmatch '[\s"]') { return $Arg }
-  $escaped = $Arg -replace '(\\*)"', '$1$1\"'
-  $escaped = $escaped -replace '(\\+)$', '$1$1'
-  return '"' + $escaped + '"'
-}
-
-function Join-WinArgs {
-  param([string[]]$Arguments)
-  return (($Arguments | ForEach-Object { Format-WinArg $_ }) -join " ")
-}
-
-function Invoke-BuildStep {
-  param(
-    [string]$Label,
-    [string]$FilePath,
-    [string[]]$Arguments,
-    [string]$WorkDir,
-    [hashtable]$ExtraEnv = @{}
+  # Start temporary Power Guard across preparation and runtime
+  $currentStep = "power-guard"
+  $powerProc = Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList @(
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $powerGuardScript,
+    "-StopFilePath", $powerStopFile, "-StateFilePath", $powerStateFile, "-MaxHours", "14"
   )
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = $FilePath
-  $psi.Arguments = Join-WinArgs $Arguments
-  $psi.WorkingDirectory = $WorkDir
-  $psi.RedirectStandardOutput = $true
-  $psi.RedirectStandardError = $true
-  $psi.UseShellExecute = $false
-  $psi.CreateNoWindow = $true
-  foreach ($kv in $ExtraEnv.GetEnumerator()) {
-    $psi.EnvironmentVariables[$kv.Key] = [string]$kv.Value
+
+  # Generate cryptographically random per-campaign token
+  $tokenBytes = New-Object byte[] 32
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($tokenBytes)
+  $campaignToken = ($tokenBytes | ForEach-Object { $_.ToString("x2") }) -join ""
+
+  # Write initial session record (UTF-8 without BOM for Node compatibility)
+  $sessionJson = [ordered]@{
+    schemaVersion = 1
+    taskId = "ARC-160"
+    campaignId = $campaignId
+    campaignRoot = $CampaignRoot
+    repoRoot = $repoRoot
+    reportJsonPath = $reportJsonPath
+    reportMdPath = $reportMdPath
+    prodDataBaselinePath = $prodDataBaselinePath
+    startedAt = $prepStart.ToString("o")
+    powerGuardPid = $powerProc.Id
+    requestedDuration = $Duration
+    hardMaxDuration = $HardMaxDuration
+    commandTimeoutSec = $CommandTimeoutSec
+    debugShortSoak = [bool]$DebugShortSoak
+  } | ConvertTo-Json -Depth 4
+  Write-AtomicUtf8File -TargetPath $sessionRecordPath -Content $sessionJson
+
+  # Capture read-only SHA-256 baseline manifest of canonical production data directories
+  $currentStep = "prod-data-baseline"
+  $baselineScriptPath = Join-Path $controlDir "capture-prod-baseline.cjs"
+  $baselineScript = @'
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const outFile = process.argv[2];
+const MAX_FILES = 20000;
+const MAX_BYTES = 256 * 1024 * 1024;
+const roots = new Set();
+if (process.env.APPDATA && process.env.APPDATA.trim()) {
+  roots.add(path.resolve(process.env.APPDATA.trim(), 'a.r.c.'));
+  roots.add(path.resolve(process.env.APPDATA.trim(), 'A.R.C.'));
+}
+if (process.env.LOCALAPPDATA && process.env.LOCALAPPDATA.trim()) {
+  roots.add(path.resolve(process.env.LOCALAPPDATA.trim(), 'ARC', 'qa'));
+}
+roots.add(path.resolve(os.homedir(), '.local', 'state', 'arc-qa'));
+function hashRo(fp) {
+  let fd = null;
+  try {
+    const st = fs.lstatSync(fp);
+    if (!st.isFile()) return { error: 'NOT_REGULAR_FILE' };
+    if (st.size > MAX_BYTES) return { error: 'FILE_TOO_LARGE_FOR_HASH' };
+    const h = crypto.createHash('sha256');
+    fd = fs.openSync(fp, 'r');
+    const buf = Buffer.allocUnsafe(65536);
+    let r = 0;
+    while ((r = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      h.update(r === buf.length ? buf : buf.subarray(0, r));
+    }
+    return { sha256: h.digest('hex'), size: st.size };
+  } catch (e) {
+    return { error: e && e.message ? e.message : 'READ_ERROR' };
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch {} }
   }
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $stdout = $p.StandardOutput.ReadToEnd()
-  $stderr = $p.StandardError.ReadToEnd()
-  $p.WaitForExit()
-  $logFile = Join-Path $logsDir ("build-" + ($Label -replace '[^A-Za-z0-9_-]', '_') + ".log")
-  Set-Content -Path $logFile -Value ("EXIT=$($p.ExitCode)`n--- STDOUT ---`n$stdout`n--- STDERR ---`n$stderr") -Encoding UTF8
-  if ($p.ExitCode -ne 0) {
-    throw "Build step '$Label' failed with exit code $($p.ExitCode). See $logFile"
+}
+function snapRoot(rp) {
+  const norm = path.resolve(rp);
+  if (!fs.existsSync(norm)) return { rootPath: norm, exists: false, files: {}, unreadable: [], truncated: false };
+  const files = {};
+  const unreadable = [];
+  let truncated = false;
+  let count = 0;
+  const walk = (curr) => {
+    if (truncated) return;
+    let ents;
+    try { ents = fs.readdirSync(curr, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); }
+    catch { unreadable.push(curr); return; }
+    for (const e of ents) {
+      if (count >= MAX_FILES) { truncated = true; return; }
+      const full = path.join(curr, e.name);
+      const rel = path.relative(norm, full).replace(/\\/g, '/');
+      if (e.isSymbolicLink()) { unreadable.push('symlink:' + full); continue; }
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile()) {
+        count++;
+        const res = hashRo(full);
+        if (res.error) unreadable.push(full + ':' + res.error);
+        else files[rel] = res;
+      }
+    }
+  };
+  walk(norm);
+  return { rootPath: norm, exists: true, files, unreadable, truncated };
+}
+const manifest = { schemaVersion: 1, capturedAt: new Date().toISOString(), roots: [...roots].map(snapRoot) };
+const tmp = outFile + '.' + process.pid + '.tmp';
+fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf8');
+fs.renameSync(tmp, outFile);
+'@
+  Write-AtomicUtf8File -TargetPath $baselineScriptPath -Content $baselineScript
+  & $nodeExe $baselineScriptPath $prodDataBaselinePath
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -Path $prodDataBaselinePath -PathType Leaf)) {
+    throw "Failed to capture read-only production data baseline manifest."
   }
-  return [ordered]@{ label = $Label; exitCode = $p.ExitCode; logFile = $logFile }
-}
 
-$buildSteps = @()
-
-# Phase B1: Static gates inside isolated snapshot
-if (-not $SkipStaticGates) {
-  foreach ($gateScript in @("lint", "lint:strict", "check-boundaries", "check-visual-constitution", "check-sizes", "test")) {
-    $buildSteps += Invoke-BuildStep -Label "gate-$gateScript" -FilePath $npmCmd.Source -Arguments @("run", $gateScript) -WorkDir $snapshotDir
+  # Copy isolated source snapshot (preserve tracked/untracked changes; exclude prod data, .env, caches, out, dist, node_modules)
+  $currentStep = "source-snapshot"
+  $excludeDirs = @("node_modules", ".git", "out", "dist", "data", "qa-artifacts", "coverage", ".arc-qa", "logs")
+  $excludeFiles = @(".env", ".env.*", "*.pem", "*.key", "*.pfx", "secrets.json")
+  $roboArgs = @($repoRoot, $snapshotDir, "/E", "/COPY:DAT", "/R:2", "/W:1", "/NFL", "/NDL", "/NP", "/XD") + $excludeDirs + @("/XF") + $excludeFiles
+  & robocopy @roboArgs | Out-Null
+  if ($LASTEXITCODE -ge 8) {
+    throw "Source snapshot robocopy failed with exit code $LASTEXITCODE"
   }
-}
 
-# Phase B2: Production baseline build (ARC_QA_ACCEPTANCE explicitly unset/0)
-$buildSteps += Invoke-BuildStep -Label "prod-baseline-build" -FilePath $npmCmd.Source -Arguments @("run", "build") -WorkDir $snapshotDir -ExtraEnv @{ ARC_QA_ACCEPTANCE = "0" }
-$prodOutCopy = Join-Path $CampaignRoot "prod-baseline-out"
-Copy-Item -Path (Join-Path $snapshotDir "out") -Destination $prodOutCopy -Recurse -Force
+  # Create verified node_modules junction (never write through it into source data)
+  $srcNm = (Resolve-Path (Join-Path $repoRoot "node_modules")).Path
+  $dstNm = Join-Path $snapshotDir "node_modules"
+  New-Item -ItemType Junction -Path $dstNm -Target $srcNm | Out-Null
+  $resolvedTarget = (Get-Item -LiteralPath $dstNm).Target
+  if ($resolvedTarget -ne $srcNm) {
+    throw "Verified node_modules junction target mismatch: expected $srcNm, got $resolvedTarget"
+  }
 
-# Remove stale out/dist before acceptance build
-foreach ($stale in @((Join-Path $snapshotDir "out"), (Join-Path $snapshotDir "dist"))) {
-  if (Test-Path $stale) { Remove-Item -Path $stale -Recurse -Force }
-}
+  function Format-WinArg {
+    param([string]$Arg)
+    if ($Arg -eq "") { return '""' }
+    if ($Arg -notmatch '[\s"]') { return $Arg }
+    $escaped = $Arg -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+  }
 
-# Phase B3: QA Acceptance build + package win-unpacked
-$buildSteps += Invoke-BuildStep -Label "qa-acceptance-dist-win" -FilePath $npmCmd.Source -Arguments @("run", "dist:win") -WorkDir $snapshotDir -ExtraEnv @{ ARC_QA_ACCEPTANCE = "1" }
+  function Join-WinArgs {
+    param([string[]]$Arguments)
+    return (($Arguments | ForEach-Object { Format-WinArg $_ }) -join " ")
+  }
 
-$unpackedSrc = Join-Path $snapshotDir "dist\win-unpacked"
-if (-not (Test-Path -Path (Join-Path $unpackedSrc "A.R.C..exe") -PathType Leaf)) {
-  throw "Packaged A.R.C..exe not found under $unpackedSrc"
-}
-Copy-Item -Path (Join-Path $unpackedSrc "*") -Destination $appDir -Recurse -Force
-$appExePath = Join-Path $appDir "A.R.C..exe"
+  function Invoke-BuildStep {
+    param(
+      [string]$Label,
+      [string]$FilePath,
+      [string[]]$Arguments,
+      [string]$WorkDir,
+      [hashtable]$ExtraEnv = @{},
+      [int]$TimeoutSec = $CommandTimeoutSec
+    )
+    $script:currentStep = $Label
+    $logFile = Join-Path $logsDir ("build-" + ($Label -replace '[^A-Za-z0-9_-]', '_') + ".log")
+    $script:lastLogFile = $logFile
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = Join-WinArgs $Arguments
+    $psi.WorkingDirectory = $WorkDir
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    foreach ($kv in $ExtraEnv.GetEnumerator()) {
+      $psi.EnvironmentVariables[$kv.Key] = [string]$kv.Value
+    }
+    $p = [System.Diagnostics.Process]::Start($psi)
+    # Start async stream reads BEFORE WaitForExit to prevent stdout/stderr pipe deadlocks
+    $stdoutTask = $p.StandardOutput.ReadToEndAsync()
+    $stderrTask = $p.StandardError.ReadToEndAsync()
+    $timeoutMs = [int]([math]::Max(10, $TimeoutSec) * 1000)
+    $exited = $p.WaitForExit($timeoutMs)
+    if (-not $exited) {
+      try { $p.Kill() } catch {}
+      try { $p.WaitForExit(5000) | Out-Null } catch {}
+      $stdout = ""
+      $stderr = ""
+      try { if ($stdoutTask.Wait(2000)) { $stdout = $stdoutTask.Result } } catch {}
+      try { if ($stderrTask.Wait(2000)) { $stderr = $stderrTask.Result } } catch {}
+      Write-AtomicUtf8File -TargetPath $logFile -Content ("TIMEOUT_AFTER=${TimeoutSec}s`nCMD=$FilePath $($psi.Arguments)`n--- STDOUT ---`n$stdout`n--- STDERR ---`n$stderr")
+      throw "Build step '$Label' timed out after ${TimeoutSec}s. See $logFile"
+    }
+    $p.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+    Write-AtomicUtf8File -TargetPath $logFile -Content ("EXIT=$($p.ExitCode)`nCMD=$FilePath $($psi.Arguments)`n--- STDOUT ---`n$stdout`n--- STDERR ---`n$stderr")
+    if ($p.ExitCode -ne 0) {
+      throw "Build step '$Label' failed with exit code $($p.ExitCode). See $logFile"
+    }
+    return [ordered]@{ label = $Label; exitCode = $p.ExitCode; logFile = $logFile }
+  }
 
-# Phase B4: Type-check and bundle standalone Supervisor CJS outside app.asar and out/**
-$tscCli = Join-Path $snapshotDir "node_modules\typescript\bin\tsc"
-$viteCli = Join-Path $snapshotDir "node_modules\vite\bin\vite.js"
-$buildSteps += Invoke-BuildStep -Label "supervisor-typecheck" -FilePath $nodeExe -Arguments @($tscCli, "-p", "scripts/arc-160/tsconfig.arc160.json", "--noEmit") -WorkDir $snapshotDir
-$buildSteps += Invoke-BuildStep -Label "supervisor-bundle" -FilePath $nodeExe -Arguments @($viteCli, "build", "--config", "scripts/arc-160/vite.supervisor.config.ts") -WorkDir $snapshotDir -ExtraEnv @{ ARC160_SUPERVISOR_OUT_DIR = $supervisorDir }
+  $buildSteps = @()
 
-$supervisorBundle = Join-Path $supervisorDir "arc-160-supervisor.cjs"
-if (-not (Test-Path -Path $supervisorBundle -PathType Leaf)) {
-  throw "Supervisor bundle not generated at $supervisorBundle"
-}
-Copy-Item -Path (Join-Path $PSScriptRoot "untrusted-probe-preload.cjs") -Destination (Join-Path $supervisorDir "untrusted-probe-preload.cjs") -Force
-Copy-Item -Path $processGuardScript -Destination (Join-Path $supervisorDir "process-guard.ps1") -Force
-$probePreloadPath = Join-Path $supervisorDir "untrusted-probe-preload.cjs"
-$copiedGuardPath = Join-Path $supervisorDir "process-guard.ps1"
+  # Phase B1: Static gates inside isolated snapshot
+  if (-not $SkipStaticGates) {
+    foreach ($gateScript in @("lint", "lint:strict", "check-boundaries", "check-visual-constitution", "check-sizes", "test")) {
+      $buildSteps += Invoke-BuildStep -Label "gate-$gateScript" -FilePath $npmCmd.Source -Arguments @("run", $gateScript) -WorkDir $snapshotDir
+    }
+  }
 
-# Compute artifact identity report via standalone .cjs helper (avoids PS quoting/escaping bugs)
-$manifestScriptPath = Join-Path $controlDir "compute-manifest.cjs"
-$manifestScript = @'
+  # Phase B2: Production baseline build (ARC_QA_ACCEPTANCE explicitly 0)
+  $buildSteps += Invoke-BuildStep -Label "prod-baseline-build" -FilePath $npmCmd.Source -Arguments @("run", "build") -WorkDir $snapshotDir -ExtraEnv @{ ARC_QA_ACCEPTANCE = "0" }
+  $prodOutCopy = Join-Path $CampaignRoot "prod-baseline-out"
+  Copy-Item -Path (Join-Path $snapshotDir "out") -Destination $prodOutCopy -Recurse -Force
+
+  # Remove stale out/dist before acceptance build
+  foreach ($stale in @((Join-Path $snapshotDir "out"), (Join-Path $snapshotDir "dist"))) {
+    if (Test-Path $stale) { Remove-Item -Path $stale -Recurse -Force }
+  }
+
+  # Phase B3: QA Acceptance build + package win-unpacked
+  $distTimeout = [math]::Max($CommandTimeoutSec, 1200)
+  $buildSteps += Invoke-BuildStep -Label "qa-acceptance-dist-win" -FilePath $npmCmd.Source -Arguments @("run", "dist:win") -WorkDir $snapshotDir -ExtraEnv @{ ARC_QA_ACCEPTANCE = "1" } -TimeoutSec $distTimeout
+
+  $unpackedSrc = Join-Path $snapshotDir "dist\win-unpacked"
+  if (-not (Test-Path -Path (Join-Path $unpackedSrc "A.R.C..exe") -PathType Leaf)) {
+    throw "Packaged A.R.C..exe not found under $unpackedSrc"
+  }
+  Copy-Item -Path (Join-Path $unpackedSrc "*") -Destination $appDir -Recurse -Force
+  $appExePath = Join-Path $appDir "A.R.C..exe"
+
+  # Phase B4: Type-check and bundle standalone Supervisor CJS outside app.asar and out/**
+  $tscCli = Join-Path $snapshotDir "node_modules\typescript\bin\tsc"
+  $viteCli = Join-Path $snapshotDir "node_modules\vite\bin\vite.js"
+  $buildSteps += Invoke-BuildStep -Label "supervisor-typecheck" -FilePath $nodeExe -Arguments @($tscCli, "-p", "scripts/arc-160/tsconfig.arc160.json", "--noEmit") -WorkDir $snapshotDir
+  $buildSteps += Invoke-BuildStep -Label "supervisor-bundle" -FilePath $nodeExe -Arguments @($viteCli, "build", "--config", "scripts/arc-160/vite.supervisor.config.ts") -WorkDir $snapshotDir -ExtraEnv @{ ARC160_SUPERVISOR_OUT_DIR = $supervisorDir }
+
+  $supervisorBundle = Join-Path $supervisorDir "arc-160-supervisor.cjs"
+  if (-not (Test-Path -Path $supervisorBundle -PathType Leaf)) {
+    throw "Supervisor bundle not generated at $supervisorBundle"
+  }
+  Copy-Item -Path (Join-Path $PSScriptRoot "untrusted-probe-preload.cjs") -Destination (Join-Path $supervisorDir "untrusted-probe-preload.cjs") -Force
+  Copy-Item -Path $processGuardScript -Destination (Join-Path $supervisorDir "process-guard.ps1") -Force
+  Copy-Item -Path $watchdogScript -Destination (Join-Path $supervisorDir "watchdog.ps1") -Force
+  $probePreloadPath = Join-Path $supervisorDir "untrusted-probe-preload.cjs"
+  $copiedGuardPath = Join-Path $supervisorDir "process-guard.ps1"
+  $copiedWatchdogPath = Join-Path $supervisorDir "watchdog.ps1"
+
+  # Compute artifact identity report via standalone .cjs helper without copying QA EXE hash into productionBaseline
+  $currentStep = "artifact-identity"
+  $manifestScriptPath = Join-Path $controlDir "compute-manifest.cjs"
+  $manifestScript = @'
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -227,8 +536,8 @@ const qaOut = process.argv[3];
 const appExe = process.argv[4];
 const asar = process.argv[5];
 const sup = process.argv[6];
-const sigs = ['bootstrapAcceptanceMain','startAcceptanceControlServer','acceptance-config','waitAtAcceptanceGate','runUntrustedIpcProbes','--arc-acceptance-mode','/arc160/control'];
-function sha(p){ if(!fs.existsSync(p)) return null; return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); }
+const sigs = ['bootstrapAcceptanceMain','startAcceptanceControlServer','acceptance-config','waitAtAcceptanceGate','runUntrustedIpcProbes','acceptance-active-target','--arc-acceptance-mode','/arc160/control'];
+function sha(p){ if(!p || !fs.existsSync(p)) return null; return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); }
 function walkHash(d){
   const out = {}; if(!fs.existsSync(d)) return out;
   const w = (c)=>{ for(const e of fs.readdirSync(c,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){ const f=path.join(c,e.name); if(e.isDirectory()) w(f); else if(e.isFile()) out[path.relative(d,f).replace(/\\/g,'/')]=sha(f); } };
@@ -240,108 +549,160 @@ function scan(dirs){
   return [...found].sort();
 }
 function eq(a,b){ const ak=Object.keys(a).sort(), bk=Object.keys(b).sort(); return ak.length>0 && ak.length===bk.length && ak.every((k,i)=>k===bk[i] && a[k]===b[k]); }
-const pb = { label:'production-baseline', generatedAt:new Date().toISOString(), mainHashes:walkHash(path.join(prodOut,'main')), preloadHashes:walkHash(path.join(prodOut,'preload')), rendererHashes:walkHash(path.join(prodOut,'renderer')), electronExeSha256:sha(appExe), asarSha256:null, acceptanceSignaturesFound:scan([path.join(prodOut,'main'),path.join(prodOut,'preload'),path.join(prodOut,'renderer')]), instrumented:false };
+function cmpHash(a,b){ if(!a || !b) return 'UNKNOWN'; return a===b ? 'MATCH' : 'MISMATCH'; }
+const pb = { label:'production-baseline', generatedAt:new Date().toISOString(), mainHashes:walkHash(path.join(prodOut,'main')), preloadHashes:walkHash(path.join(prodOut,'preload')), rendererHashes:walkHash(path.join(prodOut,'renderer')), electronExeSha256:null, asarSha256:null, acceptanceSignaturesFound:scan([path.join(prodOut,'main'),path.join(prodOut,'preload'),path.join(prodOut,'renderer')]), instrumented:false };
 pb.instrumented = pb.acceptanceSignaturesFound.length>0;
 const qa = { label:'qa-acceptance', generatedAt:new Date().toISOString(), mainHashes:walkHash(path.join(qaOut,'main')), preloadHashes:walkHash(path.join(qaOut,'preload')), rendererHashes:walkHash(path.join(qaOut,'renderer')), electronExeSha256:sha(appExe), asarSha256:sha(asar), acceptanceSignaturesFound:scan([path.join(qaOut,'main'),path.join(qaOut,'preload'),path.join(qaOut,'renderer')]), instrumented:false };
 qa.instrumented = qa.acceptanceSignaturesFound.length>0;
 const mm = eq(pb.mainHashes,qa.mainHashes), pm = eq(pb.preloadHashes,qa.preloadHashes), rm = eq(pb.rendererHashes,qa.rendererHashes);
-const report = { productionBaseline:pb, qaAcceptance:qa, mainMatches:mm, preloadMatches:pm, rendererMatches:rm, electronExeMatches:true, asarMatches:false, productionIdentical:(!qa.instrumented && mm && pm && rm), instrumented:qa.instrumented, supervisorOutsideAsar:true, supervisorBundleSha256:sha(sup), prodOutputClean:(pb.acceptanceSignaturesFound.length===0) };
+const exeCmp = cmpHash(pb.electronExeSha256, qa.electronExeSha256);
+const asarCmp = cmpHash(pb.asarSha256, qa.asarSha256);
+const report = {
+  productionBaseline:pb,
+  qaAcceptance:qa,
+  mainMatches:mm,
+  preloadMatches:pm,
+  rendererMatches:rm,
+  electronExeMatches:(exeCmp==='MATCH'),
+  electronExeComparison:exeCmp,
+  asarMatches:(asarCmp==='MATCH'),
+  asarComparison:asarCmp,
+  productionIdentical:(!qa.instrumented && mm && pm && rm && exeCmp==='MATCH' && asarCmp==='MATCH'),
+  instrumented:qa.instrumented,
+  supervisorOutsideAsar:true,
+  supervisorBundleSha256:sha(sup),
+  prodOutputClean:(pb.acceptanceSignaturesFound.length===0)
+};
 process.stdout.write(JSON.stringify(report));
 '@
-Set-Content -Path $manifestScriptPath -Value $manifestScript -Encoding UTF8
-$artifactIdentityRaw = & $nodeExe $manifestScriptPath $prodOutCopy (Join-Path $snapshotDir "out") $appExePath (Join-Path $appDir "resources\app.asar") $supervisorBundle
-$artifactIdentity = $artifactIdentityRaw | ConvertFrom-Json
+  Write-AtomicUtf8File -TargetPath $manifestScriptPath -Content $manifestScript
+  $artifactIdentityRaw = & $nodeExe $manifestScriptPath $prodOutCopy (Join-Path $snapshotDir "out") $appExePath (Join-Path $appDir "resources\app.asar") $supervisorBundle
+  $artifactIdentity = $artifactIdentityRaw | ConvertFrom-Json
 
-$prepDurationSec = [int][math]::Round(((Get-Date) - $prepStart).TotalSeconds)
+  $prepDurationSec = [int][math]::Round(((Get-Date) - $prepStart).TotalSeconds)
 
-# Persist bootstrap-result.json
-[ordered]@{
-  campaignId = $campaignId
-  campaignRoot = $CampaignRoot
-  campaignToken = $campaignToken
-  appExePath = $appExePath
-  workspaceDir = $snapshotDir
-  qaRoot = $qaRoot
-  mainUserData = $mainUserData
-  mainSessionData = $mainSessionData
-  controlMetaPath = $controlMetaPath
-  gateDir = $gateDir
-  probePreloadPath = $probePreloadPath
-  processGuardPath = $copiedGuardPath
-  preparationDurationSec = $prepDurationSec
-  artifactIdentity = $artifactIdentity
-  buildSteps = $buildSteps
-} | ConvertTo-Json -Depth 8 | Set-Content -Path $bootstrapResultPath -Encoding UTF8
+  # Persist bootstrap-result.json (UTF-8 without BOM for Node JSON.parse)
+  $bootstrapJson = [ordered]@{
+    campaignId = $campaignId
+    campaignRoot = $CampaignRoot
+    campaignToken = $campaignToken
+    appExePath = $appExePath
+    workspaceDir = $snapshotDir
+    qaRoot = $qaRoot
+    mainUserData = $mainUserData
+    mainSessionData = $mainSessionData
+    controlMetaPath = $controlMetaPath
+    gateDir = $gateDir
+    probePreloadPath = $probePreloadPath
+    processGuardPath = $copiedGuardPath
+    prodDataBaselinePath = $prodDataBaselinePath
+    preparationDurationSec = $prepDurationSec
+    artifactIdentity = $artifactIdentity
+    buildSteps = $buildSteps
+  } | ConvertTo-Json -Depth 8
+  Write-AtomicUtf8File -TargetPath $bootstrapResultPath -Content $bootstrapJson
 
-# Phase C: Select and verify Supervisor runtime (prefer copied A.R.C..exe with ELECTRON_RUN_AS_NODE=1)
-$supRuntime = $null
-$supRuntimeUseRunAsNode = $false
-try {
-  $psiCheck = New-Object System.Diagnostics.ProcessStartInfo
-  $psiCheck.FileName = $appExePath
-  $psiCheck.RedirectStandardOutput = $true
-  $psiCheck.RedirectStandardError = $true
-  $psiCheck.UseShellExecute = $false
-  $psiCheck.CreateNoWindow = $true
-  $psiCheck.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
-  $psiCheck.Arguments = Join-WinArgs @($supervisorBundle, "--self-check")
-  $chk = [System.Diagnostics.Process]::Start($psiCheck)
-  $chkOut = $chk.StandardOutput.ReadToEnd()
-  $chk.WaitForExit(10000) | Out-Null
-  if ($chk.ExitCode -eq 0 -and $chkOut.Contains('"ok":true')) {
-    $supRuntime = $appExePath
-    $supRuntimeUseRunAsNode = $true
-  }
-} catch {}
-
-if (-not $supRuntime) {
-  # Fallback to already verified build Node.js (never install another runtime)
-  $supRuntime = $nodeExe
+  # Phase C: Select and verify Supervisor runtime (prefer copied A.R.C..exe with ELECTRON_RUN_AS_NODE=1)
+  $currentStep = "supervisor-self-check"
+  $supRuntime = $null
   $supRuntimeUseRunAsNode = $false
-}
+  try {
+    $psiCheck = New-Object System.Diagnostics.ProcessStartInfo
+    $psiCheck.FileName = $appExePath
+    $psiCheck.RedirectStandardOutput = $true
+    $psiCheck.RedirectStandardError = $true
+    $psiCheck.UseShellExecute = $false
+    $psiCheck.CreateNoWindow = $true
+    $psiCheck.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
+    $psiCheck.Arguments = Join-WinArgs @($supervisorBundle, "--self-check")
+    $chk = [System.Diagnostics.Process]::Start($psiCheck)
+    $chkOutTask = $chk.StandardOutput.ReadToEndAsync()
+    $chkErrTask = $chk.StandardError.ReadToEndAsync()
+    if ($chk.WaitForExit(10000)) {
+      $chkOut = $chkOutTask.GetAwaiter().GetResult()
+      if ($chk.ExitCode -eq 0 -and $chkOut.Contains('"ok":true')) {
+        $supRuntime = $appExePath
+        $supRuntimeUseRunAsNode = $true
+      }
+    } else {
+      try { $chk.Kill() } catch {}
+    }
+  } catch {}
 
-# Launch Supervisor independently
-$supArgs = @($supervisorBundle, "--bootstrap", $bootstrapResultPath, "--duration", $Duration, "--hard-max-duration", $HardMaxDuration)
-if ($DebugShortSoak) { $supArgs += "--debug-short-soak" }
+  if (-not $supRuntime) {
+    $supRuntime = $nodeExe
+    $supRuntimeUseRunAsNode = $false
+  }
 
-$supPsi = New-Object System.Diagnostics.ProcessStartInfo
-$supPsi.FileName = $supRuntime
-$supPsi.WorkingDirectory = $supervisorDir
-$supPsi.UseShellExecute = $false
-$supPsi.CreateNoWindow = $true
-if ($supRuntimeUseRunAsNode) {
-  $supPsi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
-}
-$supPsi.Arguments = Join-WinArgs $supArgs
-$supProc = [System.Diagnostics.Process]::Start($supPsi)
+  # Launch Supervisor independently
+  $currentStep = "supervisor-launch"
+  $supArgs = @($supervisorBundle, "--bootstrap", $bootstrapResultPath, "--duration", $Duration, "--hard-max-duration", $HardMaxDuration)
+  if ($DebugShortSoak) { $supArgs += "--debug-short-soak" }
 
-Start-Sleep -Seconds 2
-$supSnapRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $copiedGuardPath -Action inspect -TargetPid $supProc.Id
-$supSnap = $supSnapRaw | ConvertFrom-Json
-if (-not $supSnap.alive -or [string]::IsNullOrWhiteSpace($supSnap.createdAtTicks)) {
-  throw "Supervisor process failed to remain alive or could not verify creation timestamp (PID=$($supProc.Id))."
-}
+  $supPsi = New-Object System.Diagnostics.ProcessStartInfo
+  $supPsi.FileName = $supRuntime
+  $supPsi.WorkingDirectory = $supervisorDir
+  $supPsi.UseShellExecute = $false
+  $supPsi.CreateNoWindow = $true
+  if ($supRuntimeUseRunAsNode) {
+    $supPsi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
+  }
+  $supPsi.Arguments = Join-WinArgs $supArgs
+  $supProc = [System.Diagnostics.Process]::Start($supPsi)
 
-# Start independent Watchdog AFTER Supervisor identity is registered
-$watchdogProc = Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList @(
-  "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $watchdogScript,
-  "-CampaignRoot", $CampaignRoot,
-  "-CampaignId", $campaignId,
-  "-SupervisorPid", $supProc.Id,
-  "-SupervisorCreatedAtTicks", $supSnap.createdAtTicks,
-  "-ProcessGuardPath", $copiedGuardPath,
-  "-PowerGuardStopFile", $powerStopFile
-)
-$watchdogStarted = $true
+  Start-Sleep -Seconds 2
+  $supSnapRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $copiedGuardPath -Action inspect -TargetPid $supProc.Id
+  $supSnap = $supSnapRaw | ConvertFrom-Json
+  if (-not $supSnap.alive -or [string]::IsNullOrWhiteSpace($supSnap.createdAtTicks)) {
+    throw "Supervisor process failed to remain alive or could not verify creation timestamp (PID=$($supProc.Id))."
+  }
+  $supCreatedAtTicks = $supSnap.createdAtTicks
 
-Write-Host "[ARC-160] Campaign started: $campaignId"
-Write-Host "[ARC-160] Supervisor PID: $($supProc.Id) | Runtime: $supRuntime (RunAsNode=$supRuntimeUseRunAsNode)"
-Write-Host "[ARC-160] Watchdog PID: $($watchdogProc.Id) | Power Guard PID: $($powerProc.Id)"
-Write-Host "[ARC-160] Expected Morning Report (JSON): $reportJsonPath"
-Write-Host "[ARC-160] Expected Morning Report (MD)  : $reportMdPath"
+  # Start independent Watchdog AFTER Supervisor identity is registered
+  $currentStep = "watchdog-launch"
+  $watchdogProc = Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList @(
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $copiedWatchdogPath,
+    "-CampaignRoot", $CampaignRoot,
+    "-CampaignId", $campaignId,
+    "-SupervisorPid", $supProc.Id,
+    "-SupervisorCreatedAtTicks", $supCreatedAtTicks,
+    "-ProcessGuardPath", $copiedGuardPath,
+    "-PowerGuardStopFile", $powerStopFile
+  )
+  Start-Sleep -Milliseconds 500
+  if ($null -eq $watchdogProc -or $watchdogProc.HasExited) {
+    throw "Watchdog failed to remain alive after launch."
+  }
+  $watchdogStarted = $true
+
+  Write-Host "[ARC-160] Campaign started: $campaignId"
+  Write-Host "[ARC-160] Supervisor PID: $($supProc.Id) | Runtime: $supRuntime (RunAsNode=$supRuntimeUseRunAsNode)"
+  Write-Host "[ARC-160] Watchdog PID: $($watchdogProc.Id) | Power Guard PID: $($powerProc.Id)"
+  Write-Host "[ARC-160] Expected Morning Report (JSON): $reportJsonPath"
+  Write-Host "[ARC-160] Expected Morning Report (MD)  : $reportMdPath"
 } catch {
+  $errMsg = $_.Exception.Message
   if (-not $watchdogStarted) {
+    # Never leave an unmonitored Supervisor running if Watchdog registration failed
+    if ($null -ne $supProc -and -not $supProc.HasExited) {
+      try {
+        if (-not [string]::IsNullOrWhiteSpace($supCreatedAtTicks) -and $copiedGuardPath -and (Test-Path $copiedGuardPath)) {
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $copiedGuardPath -Action terminate -TargetPid $supProc.Id -ExpectedCreatedAtTicks $supCreatedAtTicks -ExpectedImagePath $supProc.StartInfo.FileName | Out-Null
+        }
+        $supProc.Refresh()
+        if (-not $supProc.HasExited) {
+          $supProc.Kill()
+          $supProc.WaitForExit(5000) | Out-Null
+        }
+      } catch {}
+    }
     try { Set-Content -Path $powerStopFile -Value (Get-Date).ToString("o") -Encoding UTF8 } catch {}
+    if (-not (Test-Path -Path $reportJsonPath -PathType Leaf)) {
+      $stopCode = if ($currentStep -eq "preflight-icons") { "PREFLIGHT_MISSING_BUILD_ICONS" } else { "LAUNCHER_ABORTED:$currentStep" }
+      try {
+        Write-BlockedPreflightReport -StopCondition $stopCode -Reason $errMsg -StepLabel $currentStep -LogFile $lastLogFile
+      } catch {}
+    }
   }
   throw
 }

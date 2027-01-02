@@ -162,3 +162,76 @@ export function isMatchingProcessIdentity(
   if (!actual.imagePath) return false;
   return path.normalize(ledgerRecord.imagePath).toLowerCase() === path.normalize(actual.imagePath).toLowerCase();
 }
+
+export interface TerminateAndVerifyResult {
+  verifiedExited: boolean;
+  outcome: 'TERMINATED' | 'ALREADY_EXITED' | 'IDENTITY_MISMATCH' | 'ACCESS_DENIED' | 'ERROR' | 'STILL_ALIVE';
+  exitCode: number | null;
+  error?: string;
+}
+
+/**
+ * Terminates a campaign-owned process strictly via verified Win32 handle and
+ * marks it exited in the ProcessLedger ONLY after independent exit confirmation.
+ * If termination fails, mismatches identity, or exit cannot be verified, the
+ * ledger record remains alive so unexpectedProcesses blocks PASS.
+ */
+export async function terminateAndVerifyLedgerExit(params: {
+  ledger: ProcessLedger;
+  guard: {
+    terminateVerifiedProcess: (opts: {
+      pid: number;
+      expectedCreatedAtTicks: string;
+      expectedImagePath: string;
+      expectedCmdSubstring?: string;
+      exitCode?: number;
+      waitMs?: number;
+    }) => Promise<{ ok: boolean; outcome: 'TERMINATED' | 'ALREADY_EXITED' | 'IDENTITY_MISMATCH' | 'ACCESS_DENIED' | 'ERROR'; exitCode: number | null; error?: string }>;
+    verifyProcessExited: (pid: number, expectedCreatedAtTicks?: string | null) => Promise<boolean>;
+  };
+  pid: number;
+  createdAtTicks: string;
+  imagePath: string;
+  expectedCmdSubstring?: string;
+  terminatedBy: Arc160Terminator;
+  terminationMechanism: Arc160TerminationMechanism;
+}): Promise<TerminateAndVerifyResult> {
+  const killRes = await params.guard.terminateVerifiedProcess({
+    pid: params.pid,
+    expectedCreatedAtTicks: params.createdAtTicks,
+    expectedImagePath: params.imagePath,
+    ...(params.expectedCmdSubstring ? { expectedCmdSubstring: params.expectedCmdSubstring } : {})
+  });
+  const acceptedOutcome = killRes.ok && (killRes.outcome === 'TERMINATED' || killRes.outcome === 'ALREADY_EXITED');
+  if (!acceptedOutcome) {
+    return {
+      verifiedExited: false,
+      outcome: killRes.outcome,
+      exitCode: killRes.exitCode,
+      error: killRes.error ?? `TERMINATION_${killRes.outcome}`
+    };
+  }
+
+  const exited = await params.guard.verifyProcessExited(params.pid, params.createdAtTicks);
+  if (!exited) {
+    return {
+      verifiedExited: false,
+      outcome: 'STILL_ALIVE',
+      exitCode: killRes.exitCode,
+      error: 'PROCESS_STILL_ALIVE_AFTER_TERMINATE'
+    };
+  }
+
+  params.ledger.markExited({
+    pid: params.pid,
+    createdAtTicks: params.createdAtTicks,
+    exitCode: killRes.exitCode,
+    terminatedBy: params.terminatedBy,
+    terminationMechanism: killRes.outcome === 'ALREADY_EXITED' ? 'already-exited' : params.terminationMechanism
+  });
+  return {
+    verifiedExited: true,
+    outcome: killRes.outcome,
+    exitCode: killRes.exitCode
+  };
+}

@@ -12,7 +12,9 @@ export function aggregateCampaignStatus(params: {
   soakDurationAchieved: boolean;
   debugShortSoak: boolean;
   unexpectedProcessesCount: number;
-  productionDataVerified: boolean;
+  cleanupFailedCount?: number;
+  productionDataVerified?: boolean;
+  productionDataStatus?: 'PASS' | 'FAIL' | 'BLOCKED';
   prodOutputClean: boolean;
 }): {
   status: Arc160CampaignStatus;
@@ -44,13 +46,17 @@ export function aggregateCampaignStatus(params: {
       reason: t.errorMessage || t.errorCode || `Optional scenario status: ${t.status}`
     }));
 
+  const prodStatus = params.productionDataStatus ?? (params.productionDataVerified ? 'PASS' : 'FAIL');
+  const cleanupFailedCount = params.cleanupFailedCount ?? 0;
+
   let status: Arc160CampaignStatus;
   if (mandatory.length === 0 || (passed === 0 && failed === 0 && blocked === 0 && interrupted === 0)) {
     status = 'NOT_RUN';
   } else if (
     failed > 0 ||
     params.unexpectedProcessesCount > 0 ||
-    !params.productionDataVerified ||
+    cleanupFailedCount > 0 ||
+    prodStatus === 'FAIL' ||
     !params.prodOutputClean
   ) {
     status = 'FAIL';
@@ -58,6 +64,7 @@ export function aggregateCampaignStatus(params: {
     blocked > 0 ||
     interrupted > 0 ||
     notRun > 0 ||
+    prodStatus === 'BLOCKED' ||
     !params.soakDurationAchieved ||
     params.debugShortSoak
   ) {
@@ -99,6 +106,7 @@ export function renderArc160MarkdownReport(report: Arc160Report): string {
   lines.push(`- Production Identical: \`${report.artifact.productionIdentical}\``);
   lines.push(`- Prod Output Clean: \`${report.artifact.prodOutputClean}\``);
   lines.push(`- Main / Preload / Renderer Match: \`${report.artifact.mainMatches}\` / \`${report.artifact.preloadMatches}\` / \`${report.artifact.rendererMatches}\``);
+  lines.push(`- Electron EXE / ASAR Comparison: \`${report.artifact.electronExeComparison}\` / \`${report.artifact.asarComparison}\``);
   lines.push(`- Supervisor Outside ASAR: \`${report.artifact.supervisorOutsideAsar}\``);
   lines.push('');
   lines.push(`## Lifecycle & Cleanup Attribution`);
@@ -108,8 +116,12 @@ export function renderArc160MarkdownReport(report: Arc160Report): string {
   lines.push(`- Host After: \`${JSON.stringify(report.hostIdentityAfterMainRestart)}\``);
   lines.push(`- Target Application Cleanup: \`${report.targetApplicationCleanup}\``);
   lines.push(`- Target Supervisor Cleanup: \`${report.targetSupervisorCleanup}\``);
+  lines.push(`- Cleanup Failed Count: \`${report.cleanupFailed?.length ?? 0}\``);
   lines.push(`- Unexpected Surviving Processes: \`${report.unexpectedProcesses.length}\``);
-  lines.push(`- Production Data Integrity Verified: \`${report.productionDataIntegrity.verified}\``);
+  lines.push(`- Production Data Integrity: \`${report.productionDataIntegrity.status}\` (verified=\`${report.productionDataIntegrity.verified}\`, changed=\`${report.productionDataIntegrity.changedFiles.length}\`)`);
+  if (report.productionDataIntegrity.details) {
+    lines.push(`- Production Data Details: ${report.productionDataIntegrity.details}`);
+  }
   lines.push('');
   lines.push(`## IPC Security`);
   lines.push(`- Trusted Main Control Passed: \`${report.ipcSecurity.trustedControlPassed}\``);
@@ -121,6 +133,7 @@ export function renderArc160MarkdownReport(report: Arc160Report): string {
   lines.push(`## Resource Metrics`);
   lines.push(`- Samples: \`${report.resourceMetrics.sampleCount}\``);
   lines.push(`- Peak Total Private Memory (MB): \`${report.resourceMetrics.peakTotalPrivateMb.toFixed(2)}\``);
+  lines.push(`- Peak CPU (%): \`${report.resourceMetrics.peakCpuPercent !== null ? report.resourceMetrics.peakCpuPercent.toFixed(2) : 'N/A'}\``);
   lines.push(`- Peak Handles / Threads: \`${report.resourceMetrics.peakHandles}\` / \`${report.resourceMetrics.peakThreads}\``);
   lines.push('');
   lines.push(`## Test Results`);

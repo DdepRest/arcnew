@@ -21,6 +21,38 @@ export class QaTargetManager {
 
   constructor(private readonly paths: QaPaths) {}
 
+  private writeAcceptanceTargetMarker(target: QaActiveTarget): void {
+    if (typeof __ARC_QA_ACCEPTANCE__ === 'undefined' || !__ARC_QA_ACCEPTANCE__) return;
+    try {
+      const marker = path.join(this.paths.qaRoot, 'acceptance-active-target.json');
+      const tmp = `${marker}.${process.pid}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        JSON.stringify({
+          runId: target.runId,
+          pid: target.pid,
+          startedAt: target.startedAt,
+          userDataDir: target.userDataDir
+        }),
+        'utf8'
+      );
+      fs.renameSync(tmp, marker);
+    } catch {}
+  }
+
+  private clearAcceptanceTargetMarker(expectedPid?: number): void {
+    if (typeof __ARC_QA_ACCEPTANCE__ === 'undefined' || !__ARC_QA_ACCEPTANCE__) return;
+    try {
+      const marker = path.join(this.paths.qaRoot, 'acceptance-active-target.json');
+      if (!fs.existsSync(marker)) return;
+      if (expectedPid !== undefined) {
+        const cur = JSON.parse(fs.readFileSync(marker, 'utf8')) as { pid?: number };
+        if (cur?.pid !== expectedPid) return;
+      }
+      fs.unlinkSync(marker);
+    } catch {}
+  }
+
   public getActiveTarget(): QaActiveTarget | null {
     return this.active;
   }
@@ -75,12 +107,15 @@ export class QaTargetManager {
       userDataDir: profilePaths.userDataDir,
       adapter
     };
+    this.writeAcceptanceTargetMarker(this.active);
 
+    const targetPid = child.pid;
     child.once('exit', () => {
       if (this.child === child) {
         this.child = null;
         this.active = null;
       }
+      this.clearAcceptanceTargetMarker(targetPid);
     });
 
     return { ok: true, target: this.active };
@@ -100,8 +135,10 @@ export class QaTargetManager {
     if (active) {
       await active.adapter.disconnect();
       await killPidTree(active.pid);
+      this.clearAcceptanceTargetMarker(active.pid);
     } else if (child?.pid) {
       await killPidTree(child.pid);
+      this.clearAcceptanceTargetMarker(child.pid);
     }
   }
 }

@@ -195,6 +195,19 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'onWake',
   'openDataFolder',
   'pauseVoiceSetup',
+  'qaAnalyzeRun',
+  'qaBindWorkspace',
+  'qaCancelRun',
+  'qaGeneratePlan',
+  'qaGetHostStatus',
+  'qaGetRun',
+  'qaListRuns',
+  'qaListScenarios',
+  'qaPromoteScenario',
+  'qaStartHost',
+  'qaStartRun',
+  'qaStopHost',
+  'qaSubscribeToEvents',
   'quitApp',
   'rejectLlmFallback',
   'reloadStt',
@@ -282,9 +295,9 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     expect(mockExposeInMainWorld).toHaveBeenCalledWith('api', expect.any(Object));
   });
 
-  it('exposes the exact 235-property public API surface (192 regular, 42 on*, 1 nested clipboard)', () => {
+  it('exposes the exact 248-property public API surface (205 regular incl. 13 qa*, 42 on*, 1 nested clipboard)', () => {
     const actualKeys = Object.keys(exposedApi).sort();
-    expect(actualKeys).toHaveLength(235);
+    expect(actualKeys).toHaveLength(248);
     expect(actualKeys).toEqual([...EXPECTED_API_KEYS]);
 
     expect(typeof exposedApi.clipboard).toBe('object');
@@ -292,7 +305,7 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     expect(typeof exposedApi.clipboard.writeText).toBe('function');
 
     const nonClipboardKeys = actualKeys.filter((k) => k !== 'clipboard');
-    expect(nonClipboardKeys).toHaveLength(234);
+    expect(nonClipboardKeys).toHaveLength(247);
     for (const key of nonClipboardKeys) {
       expect(typeof (exposedApi as unknown as Record<string, unknown>)[key]).toBe('function');
     }

@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type {
   Arc160ArtifactIdentityReport,
-  Arc160BundleManifest
+  Arc160BundleManifest,
+  Arc160ComparisonStatus
 } from '../../src/shared/qa/qa-acceptance-control';
 
 export const ACCEPTANCE_MODE_SIGNATURES = [
@@ -12,6 +13,7 @@ export const ACCEPTANCE_MODE_SIGNATURES = [
   'acceptance-config',
   'waitAtAcceptanceGate',
   'runUntrustedIpcProbes',
+  'acceptance-active-target',
   '--arc-acceptance-mode',
   '/arc160/control'
 ] as const;
@@ -114,28 +116,32 @@ export function compareBundleManifests(params: {
   const mainMatches = mapsEqual(params.productionBaseline.mainHashes, params.qaAcceptance.mainHashes);
   const preloadMatches = mapsEqual(params.productionBaseline.preloadHashes, params.qaAcceptance.preloadHashes);
   const rendererMatches = mapsEqual(params.productionBaseline.rendererHashes, params.qaAcceptance.rendererHashes);
-  const electronExeMatches = Boolean(
-    params.productionBaseline.electronExeSha256 &&
-    params.qaAcceptance.electronExeSha256 &&
-    params.productionBaseline.electronExeSha256 === params.qaAcceptance.electronExeSha256
+  const compareHash = (a: string | null, b: string | null): Arc160ComparisonStatus => {
+    if (!a || !b) return 'UNKNOWN';
+    return a === b ? 'MATCH' : 'MISMATCH';
+  };
+  const electronExeComparison = compareHash(
+    params.productionBaseline.electronExeSha256,
+    params.qaAcceptance.electronExeSha256
   );
-  const asarMatches = Boolean(
-    params.productionBaseline.asarSha256 &&
-    params.qaAcceptance.asarSha256 &&
-    params.productionBaseline.asarSha256 === params.qaAcceptance.asarSha256
+  const asarComparison = compareHash(
+    params.productionBaseline.asarSha256,
+    params.qaAcceptance.asarSha256
   );
+  const electronExeMatches = electronExeComparison === 'MATCH';
+  const asarMatches = asarComparison === 'MATCH';
 
   const instrumented = params.qaAcceptance.instrumented;
   const prodOutputClean = params.productionBaseline.acceptanceSignaturesFound.length === 0;
 
-  // Matching preload/renderer hashes NEVER override an instrumented or mismatched Main bundle.
+  // Matching preload/renderer hashes NEVER override an instrumented or mismatched Main bundle or missing baseline.
   const productionIdentical =
     !instrumented &&
     mainMatches &&
     preloadMatches &&
     rendererMatches &&
-    (params.productionBaseline.electronExeSha256 === null || electronExeMatches) &&
-    (params.productionBaseline.asarSha256 === null || asarMatches);
+    electronExeComparison === 'MATCH' &&
+    asarComparison === 'MATCH';
 
   return {
     productionBaseline: params.productionBaseline,
@@ -144,7 +150,9 @@ export function compareBundleManifests(params: {
     preloadMatches,
     rendererMatches,
     electronExeMatches,
+    electronExeComparison,
     asarMatches,
+    asarComparison,
     productionIdentical,
     instrumented,
     supervisorOutsideAsar: params.supervisorOutsideAsar,

@@ -16,8 +16,8 @@ import type { QaTestPlanV1 } from '../../src/shared/qa/qa-plan.schema';
 import type { QaRunRecord } from '../../src/shared/qa/qa.types';
 import { buildQaPathsFromRoot } from './supervisor-helpers';
 import { AcceptanceControlClient } from './control-client';
-import { Arc160PipeRpcClient, readQaHostMeta, readQaHostSecret } from './pipe-rpc-client';
-import { ProcessLedger, writeJsonAtomicSync } from './process-ledger';
+import { Arc160PipeRpcClient, readQaHostMeta } from './pipe-rpc-client';
+import { ProcessLedger, terminateAndVerifyLedgerExit, writeJsonAtomicSync } from './process-ledger';
 import { Win32GuardClient } from './win32-guard-client';
 
 export interface FaultScenarioContext {
@@ -49,6 +49,67 @@ function getErr(res: { ok: boolean }): string {
   return 'error' in res && typeof (res as { error?: unknown }).error === 'string'
     ? ((res as { error: string }).error)
     : 'UNKNOWN_ERROR';
+}
+
+function makeActiveTargetPlan(planId: string, stepId: string): QaTestPlanV1 {
+  return {
+    schemaVersion: 1,
+    planId,
+    taskId: 'ARC-160',
+    mode: 'AUTO_QA',
+    summary: `ARC-160 active target fault scenario ${planId}`,
+    cases: [
+      {
+        id: `case_${planId}`,
+        title: `ARC-160 ${planId}`,
+        module: 'qa-lifecycle',
+        severity: 'critical',
+        preconditions: [],
+        timeoutMs: 180_000,
+        retryPolicy: 'none',
+        steps: [
+          { id: stepId, action: 'target.start', timeoutMs: 30_000, critical: true },
+          // Multi-second allowlisted command keeps the run RUNNING with a live Target PID deterministically.
+          { id: `${stepId}_hold`, action: 'cmd.lint_standard', timeoutMs: 90_000 },
+          { id: `${stepId}_ready`, action: 'ui.wait_ready', timeoutMs: 20_000, critical: true },
+          { id: `${stepId}_stop`, action: 'target.stop', timeoutMs: 15_000 }
+        ],
+        assertions: [
+          { id: `assert_${stepId}`, stepId, type: 'tool.resultCode', expected: 'TARGET_STARTED', required: true }
+        ]
+      }
+    ]
+  };
+}
+
+interface ActiveTargetMarker {
+  runId: string;
+  pid: number;
+  startedAt: string;
+  userDataDir: string;
+}
+
+async function waitForActiveTargetMarker(
+  qaRoot: string,
+  expectedRunId: string,
+  timeoutMs = 25_000
+): Promise<ActiveTargetMarker | null> {
+  const markerPath = path.join(qaRoot, 'acceptance-active-target.json');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(markerPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as ActiveTargetMarker;
+        if (parsed && parsed.runId === expectedRunId && typeof parsed.pid === 'number' && parsed.pid > 0) {
+          return parsed;
+        }
+      } catch {
+        // Wait for complete atomic write
+      }
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
 }
 
 function makeTargetPlan(planId: string, stepId: string, includeScreenshot = false): QaTestPlanV1 {
@@ -164,42 +225,126 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         const auth = await rpc.connectAndAuth(paths);
         if (!auth.ok) return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(auth) });
         const startRes = await rpc.call('run.start', {
-          plan: makeTargetPlan('g01_graceful_host', 's_g01'),
+          plan: makeActiveTargetPlan('g01_graceful_host', 's_g01'),
           workspaceDir: ctx.workspaceDir,
           workspaceName: 'arc-160-ws',
-          taskDescription: 'G-01 graceful host shutdown'
+          taskDescription: 'G-01 graceful host shutdown during active run'
         });
         if (!startRes.ok) {
           rpc.disconnect();
           return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(startRes) });
         }
-        const run = startRes.result as QaRunRecord;
+        const run = ('result' in startRes ? startRes.result : undefined) as QaRunRecord;
+        const marker = await waitForActiveTargetMarker(ctx.qaRoot, run.runId, 25_000);
+        if (!marker) {
+          await rpc.call('run.cancel', { runId: run.runId }, 4_000).catch(() => {});
+          rpc.disconnect();
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G01_ACTIVE_TARGET_NOT_OBSERVED', details: { runId: run.runId } });
+        }
+        const targetSnap = await ctx.guard.inspectProcess(marker.pid);
+        if (!targetSnap.alive || !targetSnap.createdAtTicks) {
+          rpc.disconnect();
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G01_TARGET_IDENTITY_UNAVAILABLE', details: { runId: run.runId, targetPid: marker.pid } });
+        }
+        ctx.ledger.registerProcess({
+          role: 'qa-target',
+          pid: targetSnap.pid,
+          createdAtTicks: targetSnap.createdAtTicks,
+          imagePath: targetSnap.imagePath || ctx.appExePath,
+          runId: run.runId,
+          parentPid: auth.meta.pid,
+          startedBy: 'application'
+        });
+        const beforeCheck = await rpc.call('run.get', { runId: run.runId }, 4_000);
+        const beforeRun = 'result' in beforeCheck ? (beforeCheck.result as QaRunRecord | undefined) : undefined;
+        const wasRunning = beforeCheck.ok && beforeRun?.status === 'RUNNING';
+        if (!wasRunning) {
+          rpc.disconnect();
+          return makeResult({ id, status: 'FAIL', startedMs, errorCode: 'G01_RUN_NOT_RUNNING_BEFORE_SHUTDOWN', details: { runId: run.runId, status: beforeRun?.status ?? null } });
+        }
+
         const shutRes = await rpc.call('host.shutdown', undefined, 5_000);
         rpc.disconnect();
-        const exited = await ctx.guard.verifyProcessExited(auth.meta.pid, auth.meta.processCreatedAt);
-        await new Promise((r) => setTimeout(r, 500));
-        const hostExited = exited || (await ctx.guard.verifyProcessExited(auth.meta.pid, auth.meta.processCreatedAt));
+
+        const hostDeadline = Date.now() + 10_000;
+        let hostExited = false;
+        while (Date.now() < hostDeadline) {
+          if (await ctx.guard.verifyProcessExited(auth.meta.pid, auth.meta.processCreatedAt)) {
+            hostExited = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 250));
+        }
         if (hostExited) {
           ctx.ledger.markExited({
             pid: auth.meta.pid,
             createdAtTicks: auth.meta.processCreatedAt,
             exitCode: 0,
             terminatedBy: 'application',
-            terminationMechanism: 'application-taskkill-tree'
+            terminationMechanism: 'none'
           });
         }
+
+        const lockReleased = !fs.existsSync(paths.hostLockFile);
+        let targetExited = false;
+        const tgtDeadline = Date.now() + 8_000;
+        while (Date.now() < tgtDeadline) {
+          if (await ctx.guard.verifyProcessExited(targetSnap.pid, targetSnap.createdAtTicks)) {
+            targetExited = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        let appCleaned = targetExited;
+        let supCleaned = false;
+        if (targetExited) {
+          ctx.ledger.markExited({
+            pid: targetSnap.pid,
+            createdAtTicks: targetSnap.createdAtTicks,
+            exitCode: 0,
+            terminatedBy: 'application',
+            terminationMechanism: 'application-taskkill-tree'
+          });
+        } else {
+          const term = await terminateAndVerifyLedgerExit({
+            ledger: ctx.ledger,
+            guard: ctx.guard,
+            pid: targetSnap.pid,
+            createdAtTicks: targetSnap.createdAtTicks,
+            imagePath: targetSnap.imagePath || ctx.appExePath,
+            expectedCmdSubstring: '--arc-qa-target',
+            terminatedBy: 'supervisor',
+            terminationMechanism: 'supervisor-win32-handle'
+          });
+          supCleaned = term.verifiedExited;
+          appCleaned = false;
+        }
+
+        await ctx.ensureHostRunning();
+        const postRpc = new Arc160PipeRpcClient();
+        let postStatus: string | null = null;
+        if ((await postRpc.connectAndAuth(paths)).ok) {
+          const postRes = await postRpc.call('run.get', { runId: run.runId }, 4_000);
+          if (postRes.ok && 'result' in postRes && postRes.result) {
+            postStatus = (postRes.result as QaRunRecord).status;
+          }
+          postRpc.disconnect();
+        }
+
+        const incompleteNotPass = postStatus !== null && postStatus !== 'PASS';
+        const pass = shutRes.ok && hostExited && lockReleased && targetExited && incompleteNotPass;
         return makeResult({
           id,
-          status: shutRes.ok && hostExited ? 'PASS' : 'FAIL',
+          status: pass ? 'PASS' : 'FAIL',
           startedMs,
-          errorCode: shutRes.ok && hostExited ? undefined : 'HOST_GRACEFUL_SHUTDOWN_FAILED',
+          errorCode: pass ? undefined : 'G01_GRACEFUL_SHUTDOWN_ASSERTION_FAILED',
           cleanup: {
-            targetCleanupByApplication: hostExited,
-            targetCleanupBySupervisor: false,
-            targetTerminationMechanism: hostExited ? 'application-taskkill-tree' : 'unknown',
-            terminatedBy: hostExited ? 'application' : 'unknown'
+            targetCleanupByApplication: appCleaned,
+            targetCleanupBySupervisor: supCleaned,
+            targetTerminationMechanism: appCleaned ? 'application-taskkill-tree' : supCleaned ? 'supervisor-win32-handle' : 'unknown',
+            terminatedBy: appCleaned ? 'application' : supCleaned ? 'supervisor' : 'unknown'
           },
-          details: { runId: run.runId, hostPid: auth.meta.pid, hostExited }
+          details: { runId: run.runId, hostPid: auth.meta.pid, targetPid: targetSnap.pid, wasRunning, hostExited, lockReleased, targetExited, postStatus }
         });
       }
 
@@ -288,17 +433,14 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         const wasRunning = persistedBefore.ok && (persistedBefore.result as QaRunRecord)?.status === 'RUNNING';
         rpc.disconnect();
 
-        // Force-terminate Host strictly by validated Win32 handle.
-        const killHostRes = await ctx.guard.terminateVerifiedProcess({
-          pid: hostSnap.pid,
-          expectedCreatedAtTicks: hostSnap.createdAtTicks,
-          expectedImagePath: hostSnap.imagePath || ctx.appExePath,
-          expectedCmdSubstring: '--arc-qa-host'
-        });
-        ctx.ledger.markExited({
+        // Force-terminate Host strictly by validated Win32 handle and verify exit before updating ledger.
+        const killHostRes = await terminateAndVerifyLedgerExit({
+          ledger: ctx.ledger,
+          guard: ctx.guard,
           pid: hostSnap.pid,
           createdAtTicks: hostSnap.createdAtTicks,
-          exitCode: killHostRes.exitCode,
+          imagePath: hostSnap.imagePath || ctx.appExePath,
+          expectedCmdSubstring: '--arc-qa-host',
           terminatedBy: 'supervisor',
           terminationMechanism: 'supervisor-win32-handle'
         });
@@ -317,27 +459,24 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         let recoveredRun: QaRunRecord | null = null;
         if (recAuth.ok) {
           const recRes = await recRpc.call('run.get', { runId: run.runId }, 5_000);
-          if (recRes.ok) recoveredRun = recRes.result as QaRunRecord;
+          if (recRes.ok && 'result' in recRes) recoveredRun = recRes.result as QaRunRecord;
           recRpc.disconnect();
         }
 
-        // Clean up orphan Target through Supervisor Win32 Process Guard.
+        // Clean up orphan Target through Supervisor Win32 Process Guard with independent exit verification.
         let supCleaned = false;
         if (targetSurvived) {
-          const killTargetRes = await ctx.guard.terminateVerifiedProcess({
-            pid: targetSnap.pid,
-            expectedCreatedAtTicks: targetSnap.createdAtTicks,
-            expectedImagePath: targetSnap.imagePath || ctx.appExePath,
-            expectedCmdSubstring: '--arc-qa-target'
-          });
-          supCleaned = killTargetRes.ok && (killTargetRes.outcome === 'TERMINATED' || killTargetRes.outcome === 'ALREADY_EXITED');
-          ctx.ledger.markExited({
+          const killTargetRes = await terminateAndVerifyLedgerExit({
+            ledger: ctx.ledger,
+            guard: ctx.guard,
             pid: targetSnap.pid,
             createdAtTicks: targetSnap.createdAtTicks,
-            exitCode: killTargetRes.exitCode,
+            imagePath: targetSnap.imagePath || ctx.appExePath,
+            expectedCmdSubstring: '--arc-qa-target',
             terminatedBy: 'supervisor',
             terminationMechanism: 'supervisor-win32-handle'
           });
+          supCleaned = killTargetRes.verifiedExited;
         }
 
         const recoveredOk =
@@ -345,8 +484,8 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
           recoveredRun?.error === 'HOST_RESTARTED_BEFORE_COMPLETION' &&
           recoveredRun.cases.every((c) => c.status !== 'PASS');
 
-        // Application did NOT clean up the orphan Target; Supervisor did.
-        const pass = wasRunning && killHostRes.ok && recoveredOk && (!targetSurvived || supCleaned);
+        // Strictly require orphan Target survived Host kill AND Supervisor cleaned and verified exit.
+        const pass = wasRunning && killHostRes.verifiedExited && recoveredOk && targetSurvived && supCleaned;
         return makeResult({
           id,
           status: pass ? 'PASS' : 'FAIL',
@@ -362,9 +501,11 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
             runId: run.runId,
             wasRunningBeforeKill: wasRunning,
             killedHostPid: hostSnap.pid,
+            hostExitVerified: killHostRes.verifiedExited,
             recoveredHostPid: recoveredHost.pid,
             orphanTargetPid: targetSnap.pid,
             targetSurvivedHostKill: targetSurvived,
+            targetCleanedBySupervisor: supCleaned,
             recoveredStatus: recoveredRun?.status ?? null,
             recoveredError: recoveredRun?.error ?? null
           }
@@ -399,15 +540,12 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         if (!snap.alive || !snap.createdAtTicks) {
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'MAIN_IDENTITY_UNAVAILABLE' });
         }
-        const killRes = await ctx.guard.terminateVerifiedProcess({
-          pid: snap.pid,
-          expectedCreatedAtTicks: snap.createdAtTicks,
-          expectedImagePath: snap.imagePath || ctx.appExePath
-        });
-        ctx.ledger.markExited({
+        const killRes = await terminateAndVerifyLedgerExit({
+          ledger: ctx.ledger,
+          guard: ctx.guard,
           pid: snap.pid,
           createdAtTicks: snap.createdAtTicks,
-          exitCode: killRes.exitCode,
+          imagePath: snap.imagePath || ctx.appExePath,
           terminatedBy: 'supervisor',
           terminationMechanism: 'supervisor-win32-handle'
         });
@@ -420,10 +558,10 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
           before.processCreatedAt === after.processCreatedAt;
         return makeResult({
           id,
-          status: killRes.ok && sameHost ? 'PASS' : 'FAIL',
+          status: killRes.verifiedExited && sameHost ? 'PASS' : 'FAIL',
           startedMs,
-          errorCode: killRes.ok && sameHost ? undefined : 'HOST_DIED_ON_MAIN_FORCE_KILL',
-          details: { mainKilledPid: snap.pid, before, after, sameHost }
+          errorCode: killRes.verifiedExited && sameHost ? undefined : 'HOST_DIED_ON_MAIN_FORCE_KILL',
+          details: { mainKilledPid: snap.pid, mainExitVerified: killRes.verifiedExited, before, after, sameHost }
         });
       }
 
@@ -490,17 +628,58 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
 
       case 'G-08': {
         await ctx.ensureHostRunning();
+        const profileDir = path.join(ctx.qaRoot, 'profiles', 'g08_idle_target');
+        fs.mkdirSync(profileDir, { recursive: true });
+        const child = spawn(
+          ctx.appExePath,
+          ['--arc-qa-target', '--arc-qa-run-id=g08_idle', `--arc-qa-profile=${profileDir}`, `--arc-qa-root=${ctx.qaRoot}`],
+          { detached: true, windowsHide: true, stdio: 'ignore', shell: false }
+        );
+        child.unref();
+        const targetPid = child.pid ?? 0;
+        if (targetPid <= 0) {
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G08_TARGET_SPAWN_FAILED' });
+        }
+        await new Promise((r) => setTimeout(r, 1_500));
+        const snap = await ctx.guard.inspectProcess(targetPid);
+        if (!snap.alive || !snap.createdAtTicks) {
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G08_TARGET_IDENTITY_UNAVAILABLE', details: { targetPid } });
+        }
+        ctx.ledger.registerProcess({
+          role: 'qa-target',
+          pid: snap.pid,
+          createdAtTicks: snap.createdAtTicks,
+          imagePath: snap.imagePath || ctx.appExePath,
+          commandLineHint: '--arc-qa-target',
+          startedBy: 'supervisor'
+        });
+        const killRes = await terminateAndVerifyLedgerExit({
+          ledger: ctx.ledger,
+          guard: ctx.guard,
+          pid: snap.pid,
+          createdAtTicks: snap.createdAtTicks,
+          imagePath: snap.imagePath || ctx.appExePath,
+          expectedCmdSubstring: '--arc-qa-target',
+          terminatedBy: 'supervisor',
+          terminationMechanism: 'supervisor-win32-handle'
+        });
         const rpc = new Arc160PipeRpcClient();
         const auth = await rpc.connectAndAuth(paths);
-        if (!auth.ok) return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(auth) });
-        const ping = await rpc.call('host.ping', undefined, 4_000);
-        rpc.disconnect();
+        const ping = auth.ok ? await rpc.call('host.ping', undefined, 4_000) : { ok: false, error: 'AUTH_FAILED' };
+        if (auth.ok) rpc.disconnect();
+        const pass = killRes.verifiedExited && ping.ok;
         return makeResult({
           id,
-          status: ping.ok ? 'PASS' : 'FAIL',
+          status: pass ? 'PASS' : 'FAIL',
           startedMs,
-          errorCode: ping.ok ? undefined : 'IDLE_HOST_UNRESPONSIVE',
-          details: { note: 'No idle standalone Target exists when Host is idle; verified Host remains responsive and healthy.' }
+          errorCode: pass ? undefined : 'G08_FORCED_TARGET_IDLE_FAILED',
+          cleanup: {
+            targetCleanupByApplication: false,
+            targetCleanupBySupervisor: killRes.verifiedExited,
+            targetTerminationMechanism: killRes.verifiedExited ? 'supervisor-win32-handle' : 'unknown',
+            terminatedBy: killRes.verifiedExited ? 'supervisor' : 'unknown'
+          },
+          details: { targetPid: snap.pid, targetExitVerified: killRes.verifiedExited, hostHealthy: ping.ok }
         });
       }
 
@@ -550,33 +729,73 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         const auth = await rpc.connectAndAuth(paths);
         if (!auth.ok) return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(auth) });
         const startRes = await rpc.call('run.start', {
-          plan: makeTargetPlan('g10_cancel', 's_g10'),
+          plan: makeActiveTargetPlan('g10_cancel', 's_g10'),
           workspaceDir: ctx.workspaceDir,
           workspaceName: 'arc-160-ws',
-          taskDescription: 'G-10 cancel run'
+          taskDescription: 'G-10 cancel active run'
         });
         if (!startRes.ok) {
           rpc.disconnect();
           return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(startRes) });
         }
         const runId = (startRes.result as QaRunRecord).runId;
-        await rpc.call('run.cancel', { runId }, 5_000);
-        const finalRun = await waitForRunTerminal(rpc, runId, 30_000);
+        const marker = await waitForActiveTargetMarker(ctx.qaRoot, runId, 25_000);
+        if (!marker) {
+          await rpc.call('run.cancel', { runId }, 5_000).catch(() => {});
+          rpc.disconnect();
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G10_ACTIVE_TARGET_NOT_OBSERVED', details: { runId } });
+        }
+        const targetSnap = await ctx.guard.inspectProcess(marker.pid);
+        if (targetSnap.alive && targetSnap.createdAtTicks) {
+          ctx.ledger.registerProcess({
+            role: 'qa-target',
+            pid: targetSnap.pid,
+            createdAtTicks: targetSnap.createdAtTicks,
+            imagePath: targetSnap.imagePath || ctx.appExePath,
+            runId,
+            parentPid: auth.meta.pid,
+            startedBy: 'application'
+          });
+        }
+        const beforeCheck = await rpc.call('run.get', { runId }, 4_000);
+        const beforeStatus = beforeCheck.ok && 'result' in beforeCheck && beforeCheck.result
+          ? (beforeCheck.result as QaRunRecord).status
+          : null;
+        if (beforeStatus !== 'RUNNING') {
+          rpc.disconnect();
+          return makeResult({ id, status: 'FAIL', startedMs, errorCode: 'G10_RUN_NOT_RUNNING_BEFORE_CANCEL', details: { runId, beforeStatus } });
+        }
+        const cancelRes = await rpc.call('run.cancel', { runId }, 5_000);
+        const finalRun = await waitForRunTerminal(rpc, runId, 45_000);
         const hostPing = await rpc.call('host.ping', undefined, 4_000);
         rpc.disconnect();
-        const ok = hostPing.ok && (finalRun?.status === 'INTERRUPTED' || finalRun?.status === 'PASS');
+
+        let targetExited = true;
+        if (targetSnap.alive && targetSnap.createdAtTicks) {
+          targetExited = await ctx.guard.verifyProcessExited(targetSnap.pid, targetSnap.createdAtTicks);
+          if (targetExited) {
+            ctx.ledger.markExited({
+              pid: targetSnap.pid,
+              createdAtTicks: targetSnap.createdAtTicks,
+              exitCode: 0,
+              terminatedBy: 'application',
+              terminationMechanism: 'application-taskkill-tree'
+            });
+          }
+        }
+        const ok = cancelRes.ok && hostPing.ok && finalRun?.status === 'INTERRUPTED' && targetExited;
         return makeResult({
           id,
           status: ok ? 'PASS' : 'FAIL',
           startedMs,
-          errorCode: ok ? undefined : 'CANCEL_RUN_FAILED',
+          errorCode: ok ? undefined : 'G10_CANCEL_RUN_ASSERTION_FAILED',
           cleanup: {
-            targetCleanupByApplication: ok,
+            targetCleanupByApplication: targetExited,
             targetCleanupBySupervisor: false,
-            targetTerminationMechanism: ok ? 'application-taskkill-tree' : 'unknown',
-            terminatedBy: ok ? 'application' : 'unknown'
+            targetTerminationMechanism: targetExited ? 'application-taskkill-tree' : 'unknown',
+            terminatedBy: targetExited ? 'application' : 'unknown'
           },
-          details: { runId, finalStatus: finalRun?.status ?? null, hostAlive: hostPing.ok }
+          details: { runId, beforeStatus, cancelOk: cancelRes.ok, finalStatus: finalRun?.status ?? null, hostAlive: hostPing.ok, targetExited }
         });
       }
 
@@ -605,37 +824,68 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
       }
 
       case 'G-12': {
-        // Confirm a Target run reaches a terminal status cleanly and Host remains responsive.
+        // Kill live Target OS process during an active run before critical ui.wait_ready step.
         await ctx.ensureHostRunning();
         const rpc = new Arc160PipeRpcClient();
         const auth = await rpc.connectAndAuth(paths);
         if (!auth.ok) return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(auth) });
-        const badPlan: QaTestPlanV1 = makeTargetPlan('g12_target_exit', 's_g12');
         const startRes = await rpc.call('run.start', {
-          plan: badPlan,
+          plan: makeActiveTargetPlan('g12_target_exit', 's_g12'),
           workspaceDir: ctx.workspaceDir,
           workspaceName: 'arc-160-ws',
-          taskDescription: 'G-12 unexpected target exit'
+          taskDescription: 'G-12 unexpected mid-run target exit'
         });
         if (!startRes.ok) {
           rpc.disconnect();
           return makeResult({ id, status: 'FAIL', startedMs, errorCode: getErr(startRes) });
         }
         const runId = (startRes.result as QaRunRecord).runId;
-        const done = await waitForRunTerminal(rpc, runId, 45_000);
+        const marker = await waitForActiveTargetMarker(ctx.qaRoot, runId, 25_000);
+        if (!marker) {
+          await rpc.call('run.cancel', { runId }, 5_000).catch(() => {});
+          rpc.disconnect();
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G12_ACTIVE_TARGET_NOT_OBSERVED', details: { runId } });
+        }
+        const snap = await ctx.guard.inspectProcess(marker.pid);
+        if (!snap.alive || !snap.createdAtTicks) {
+          rpc.disconnect();
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G12_TARGET_IDENTITY_UNAVAILABLE', details: { runId, targetPid: marker.pid } });
+        }
+        ctx.ledger.registerProcess({
+          role: 'qa-target',
+          pid: snap.pid,
+          createdAtTicks: snap.createdAtTicks,
+          imagePath: snap.imagePath || ctx.appExePath,
+          runId,
+          parentPid: auth.meta.pid,
+          startedBy: 'application'
+        });
+        const killTarget = await terminateAndVerifyLedgerExit({
+          ledger: ctx.ledger,
+          guard: ctx.guard,
+          pid: snap.pid,
+          createdAtTicks: snap.createdAtTicks,
+          imagePath: snap.imagePath || ctx.appExePath,
+          expectedCmdSubstring: '--arc-qa-target',
+          terminatedBy: 'supervisor',
+          terminationMechanism: 'supervisor-win32-handle'
+        });
+        const done = await waitForRunTerminal(rpc, runId, 90_000);
         const ping = await rpc.call('host.ping', undefined, 4_000);
         rpc.disconnect();
+        const pass = killTarget.verifiedExited && done !== null && done.status !== 'PASS' && ping.ok;
         return makeResult({
           id,
-          status: ping.ok && done !== null ? 'PASS' : 'FAIL',
+          status: pass ? 'PASS' : 'FAIL',
           startedMs,
-          errorCode: ping.ok && done !== null ? undefined : 'TARGET_EXIT_RECOVERY_FAILED',
-          details: {
-            runId,
-            finalStatus: done?.status ?? null,
-            hostAlive: ping.ok,
-            note: 'Runs lifecycle plan to terminal status and verifies Host liveness; mid-run Target OS kill is exercised in G-02 gate flow.'
-          }
+          errorCode: pass ? undefined : 'G12_MID_RUN_TARGET_KILL_FAILED',
+          cleanup: {
+            targetCleanupByApplication: false,
+            targetCleanupBySupervisor: killTarget.verifiedExited,
+            targetTerminationMechanism: killTarget.verifiedExited ? 'supervisor-win32-handle' : 'unknown',
+            terminatedBy: killTarget.verifiedExited ? 'supervisor' : 'unknown'
+          },
+          details: { runId, targetPid: snap.pid, targetExitVerified: killTarget.verifiedExited, finalStatus: done?.status ?? null, hostAlive: ping.ok }
         });
       }
 
@@ -665,38 +915,159 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
       }
 
       case 'G-14': {
-        // Deterministic stalled operation deadline timeout check.
-        const httpMod = await import('http');
-        const stalledServer = httpMod.createServer((_req, _res) => {
-          // Intentionally stall to verify bounded client timeout
-        });
-        await new Promise<void>((resolve) => stalledServer.listen(0, '127.0.0.1', () => resolve()));
-        const addr = stalledServer.address();
-        const stalledPort = addr && typeof addr !== 'string' ? addr.port : 0;
-        const stalledMetaPath = path.join(ctx.campaignRoot, 'control', 'g14-stalled-meta.json');
-        writeJsonAtomicSync(stalledMetaPath, {
-          host: '127.0.0.1',
-          port: stalledPort,
-          pid: process.pid,
-          startedAt: new Date().toISOString(),
-          campaignId: ctx.campaignId
-        });
-        let timedOutCleanly = false;
-        try {
-          const stalledClient = new AcceptanceControlClient(stalledMetaPath, ctx.campaignToken);
-          const timeoutRes = await stalledClient.call('health', undefined, 300);
-          timedOutCleanly = !timeoutRes.ok && timeoutRes.error === 'CONTROL_TIMEOUT';
-        } finally {
-          stalledServer.close();
-          try { fs.unlinkSync(stalledMetaPath); } catch {}
+        // Test the actual scripts/arc-160/watchdog.ps1 in an isolated stale-heartbeat fixture
+        // using dummy ELECTRON_RUN_AS_NODE=1 processes so the primary campaign Supervisor is never touched.
+        if (process.platform !== 'win32') {
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'WIN32_REQUIRED_FOR_WATCHDOG_FIXTURE' });
         }
-        const secret = readQaHostSecret(paths);
+        const watchdogPath = path.join(ctx.campaignRoot, 'supervisor', 'watchdog.ps1');
+        const guardPath = path.join(ctx.campaignRoot, 'supervisor', 'process-guard.ps1');
+        if (!fs.existsSync(watchdogPath) || !fs.existsSync(guardPath)) {
+          return makeResult({
+            id,
+            status: 'BLOCKED',
+            startedMs,
+            errorCode: 'G14_WATCHDOG_SCRIPT_MISSING',
+            details: { watchdogPath, guardPath }
+          });
+        }
+        const fixtureRoot = path.join(ctx.campaignRoot, 'g14-watchdog-fixture');
+        const fixtureCtrl = path.join(fixtureRoot, 'control');
+        const fixtureReports = path.join(fixtureRoot, 'reports');
+        fs.mkdirSync(fixtureCtrl, { recursive: true });
+        fs.mkdirSync(fixtureReports, { recursive: true });
+        const powerStop = path.join(fixtureCtrl, 'power-guard.stop');
+        const fixtureLedgerPath = path.join(fixtureCtrl, 'process-ledger.json');
+        const fixtureLedger = new ProcessLedger(fixtureLedgerPath, `${ctx.campaignId}-g14`);
+
+        const dummyEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+        const dummySup = spawn(ctx.appExePath, ['-e', 'setInterval(() => {}, 1000)'], {
+          env: dummyEnv, shell: false, windowsHide: true, stdio: 'ignore'
+        });
+        const dummyTarget = spawn(ctx.appExePath, ['-e', 'setInterval(() => {}, 1000)'], {
+          env: dummyEnv, shell: false, windowsHide: true, stdio: 'ignore'
+        });
+        await new Promise((r) => setTimeout(r, 800));
+        const supPid = dummySup.pid ?? 0;
+        const tgtPid = dummyTarget.pid ?? 0;
+        const supSnap = supPid > 0 ? await ctx.guard.inspectProcess(supPid) : null;
+        const tgtSnap = tgtPid > 0 ? await ctx.guard.inspectProcess(tgtPid) : null;
+        if (!supSnap?.alive || !supSnap.createdAtTicks || !tgtSnap?.alive || !tgtSnap.createdAtTicks) {
+          try { dummySup.kill(); } catch {}
+          try { dummyTarget.kill(); } catch {}
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G14_FIXTURE_SPAWN_FAILED' });
+        }
+
+        fixtureLedger.registerProcess({
+          role: 'supervisor',
+          pid: supSnap.pid,
+          createdAtTicks: supSnap.createdAtTicks,
+          imagePath: supSnap.imagePath || ctx.appExePath,
+          startedBy: 'launcher'
+        });
+        fixtureLedger.registerProcess({
+          role: 'qa-target',
+          pid: tgtSnap.pid,
+          createdAtTicks: tgtSnap.createdAtTicks,
+          imagePath: tgtSnap.imagePath || ctx.appExePath,
+          startedBy: 'application'
+        });
+
+        writeJsonAtomicSync(path.join(fixtureCtrl, 'watchdog-heartbeat.json'), {
+          schemaVersion: 1,
+          campaignId: `${ctx.campaignId}-g14`,
+          supervisorPid: supSnap.pid,
+          supervisorCreatedAtTicks: supSnap.createdAtTicks,
+          phase: 'phase-H-soak',
+          activeTestId: 'G-14-STALL',
+          updatedAt: new Date(Date.now() - 120_000).toISOString(),
+          epochMs: Date.now() - 120_000
+        });
+
+        const wdProc = spawn(
+          'powershell.exe',
+          [
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', watchdogPath,
+            '-CampaignRoot', fixtureRoot,
+            '-CampaignId', `${ctx.campaignId}-g14`,
+            '-SupervisorPid', String(supSnap.pid),
+            '-SupervisorCreatedAtTicks', supSnap.createdAtTicks,
+            '-ProcessGuardPath', guardPath,
+            '-PowerGuardStopFile', powerStop,
+            '-HeartbeatStaleSeconds', '1',
+            '-PollSeconds', '1'
+          ],
+          { shell: false, windowsHide: true, stdio: 'ignore' }
+        );
+
+        const emergencyJsonPath = path.join(fixtureReports, 'arc-160-report.json');
+        const wdDeadline = Date.now() + 25_000;
+        let wdExited = false;
+        wdProc.once('exit', () => { wdExited = true; });
+        while (Date.now() < wdDeadline && (!fs.existsSync(emergencyJsonPath) || !wdExited)) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+
+        let emergencyStopCond: string | null = null;
+        let survivorsCount = 0;
+        if (fs.existsSync(emergencyJsonPath)) {
+          try {
+            const em = JSON.parse(fs.readFileSync(emergencyJsonPath, 'utf8')) as {
+              stopCondition?: string;
+              survivingOwnedBeforeCleanup?: unknown[];
+            };
+            emergencyStopCond = em.stopCondition ?? null;
+            survivorsCount = Array.isArray(em.survivingOwnedBeforeCleanup) ? em.survivingOwnedBeforeCleanup.length : 0;
+          } catch {}
+        }
+
+        const tgtExited = await ctx.guard.verifyProcessExited(tgtSnap.pid, tgtSnap.createdAtTicks);
+        const powerStopped = fs.existsSync(powerStop);
+
+        // Safety cleanup for any surviving fixture process
+        if (!(await ctx.guard.verifyProcessExited(supSnap.pid, supSnap.createdAtTicks))) {
+          await terminateAndVerifyLedgerExit({
+            ledger: fixtureLedger,
+            guard: ctx.guard,
+            pid: supSnap.pid,
+            createdAtTicks: supSnap.createdAtTicks,
+            imagePath: supSnap.imagePath || ctx.appExePath,
+            terminatedBy: 'supervisor',
+            terminationMechanism: 'supervisor-win32-handle'
+          }).catch(() => {});
+        }
+        if (!tgtExited) {
+          await terminateAndVerifyLedgerExit({
+            ledger: fixtureLedger,
+            guard: ctx.guard,
+            pid: tgtSnap.pid,
+            createdAtTicks: tgtSnap.createdAtTicks,
+            imagePath: tgtSnap.imagePath || ctx.appExePath,
+            terminatedBy: 'supervisor',
+            terminationMechanism: 'supervisor-win32-handle'
+          }).catch(() => {});
+        }
+        if (!wdExited) {
+          try { wdProc.kill(); } catch {}
+        }
+
+        const pass =
+          emergencyStopCond === 'WATCHDOG_EMERGENCY:SUPERVISOR_HEARTBEAT_STALE' &&
+          survivorsCount >= 1 &&
+          tgtExited &&
+          powerStopped;
         return makeResult({
           id,
-          status: timedOutCleanly && secret !== null ? 'PASS' : 'FAIL',
+          status: pass ? 'PASS' : 'FAIL',
           startedMs,
-          errorCode: timedOutCleanly ? undefined : 'DEADLINE_TIMEOUT_FAILED',
-          details: { timedOutCleanly, hostSecretPresent: secret !== null }
+          errorCode: pass ? undefined : 'G14_WATCHDOG_FIXTURE_FAILED',
+          cleanup: {
+            targetCleanupByApplication: false,
+            targetCleanupBySupervisor: false,
+            targetTerminationMechanism: tgtExited ? 'watchdog-win32-handle' : 'unknown',
+            terminatedBy: tgtExited ? 'watchdog' : 'unknown'
+          },
+          details: { emergencyStopCond, survivorsCount, tgtExited, powerStopped, wdExited }
         });
       }
 

@@ -64,7 +64,8 @@ function Invoke-GuardTerminate {
 function Write-EmergencyArtifacts {
   param(
     [string]$Reason,
-    [array]$Survivors
+    [array]$Survivors,
+    [array]$CleanupFailed = @()
   )
   New-Item -ItemType Directory -Path $reportsDir -Force | Out-Null
   $emergency = [ordered]@{
@@ -76,6 +77,8 @@ function Write-EmergencyArtifacts {
     finishedAt = (Get-Date).ToString("o")
     emergencyGeneratedBy = "watchdog"
     survivingOwnedBeforeCleanup = $Survivors
+    survivingOwnedAfterCleanup = $CleanupFailed
+    cleanupFailed = $CleanupFailed
     tests = @(
       [ordered]@{
         id = "WATCHDOG-SUPERVISOR"
@@ -95,7 +98,7 @@ function Write-EmergencyArtifacts {
     unstartedStatus = "NOT_RUN"
   }
   $tmp = "$reportJsonPath.$PID.tmp"
-  $emergency | ConvertTo-Json -Depth 8 | Set-Content -Path $tmp -Encoding UTF8
+  [System.IO.File]::WriteAllText($tmp, ($emergency | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
   Move-Item -Path $tmp -Destination $reportJsonPath -Force
 
   $md = @(
@@ -105,14 +108,17 @@ function Write-EmergencyArtifacts {
     "- **Status:** **FAIL**",
     "- **Stop Condition:** ``WATCHDOG_EMERGENCY:$Reason``",
     "- **Generated At:** $((Get-Date).ToString('o'))",
-    "- **Surviving Processes Before Cleanup:** $($Survivors.Count)"
+    "- **Surviving Processes Before Cleanup:** $($Survivors.Count)",
+    "- **Surviving Processes After Cleanup (cleanupFailed):** $($CleanupFailed.Count)"
   ) -join "`n"
-  Set-Content -Path $reportMdPath -Value "$md`n" -Encoding UTF8
+  [System.IO.File]::WriteAllText($reportMdPath, "$md`n", (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Invoke-WatchdogCleanup {
   param([string]$Reason)
   $survivors = @()
+  $cleanupFailed = @()
+  $ledgerModified = $false
   if (Test-Path -Path $ledgerPath) {
     try {
       $ledger = Get-Content -Path $ledgerPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -121,14 +127,41 @@ function Invoke-WatchdogCleanup {
         if (-not $rec.stillAliveAtEnd) { continue }
         $snap = Invoke-GuardInspect -TargetPid ([int]$rec.pid)
         if ($null -ne $snap -and $snap.alive -and $snap.createdAtTicks -eq $rec.createdAtTicks) {
-          $survivors += [ordered]@{ role = $rec.role; pid = $rec.pid; createdAtTicks = $rec.createdAtTicks; imagePath = $rec.imagePath }
-          [void](Invoke-GuardTerminate -TargetPid ([int]$rec.pid) -ExpectedCreatedAtTicks $rec.createdAtTicks -ExpectedImagePath $rec.imagePath)
+          $entry = [ordered]@{ role = $rec.role; pid = $rec.pid; createdAtTicks = $rec.createdAtTicks; imagePath = $rec.imagePath }
+          $survivors += $entry
+          $termRes = Invoke-GuardTerminate -TargetPid ([int]$rec.pid) -ExpectedCreatedAtTicks $rec.createdAtTicks -ExpectedImagePath $rec.imagePath
+          $termOk = ($null -ne $termRes) -and $termRes.ok -and ($termRes.outcome -eq "TERMINATED" -or $termRes.outcome -eq "ALREADY_EXITED")
+          $postSnap = Invoke-GuardInspect -TargetPid ([int]$rec.pid)
+          $verifiedGone = ($null -eq $postSnap) -or (-not $postSnap.alive) -or ($postSnap.createdAtTicks -ne $rec.createdAtTicks)
+          if ($termOk -and $verifiedGone) {
+            $rec.stillAliveAtEnd = $false
+            $rec.exitedAt = (Get-Date).ToString("o")
+            $rec.exitCode = if ($null -ne $termRes.exitCode) { [int]$termRes.exitCode } else { 1 }
+            $rec.terminatedBy = "watchdog"
+            $rec.terminationMechanism = if ($termRes.outcome -eq "ALREADY_EXITED") { "already-exited" } else { "watchdog-win32-handle" }
+            $ledgerModified = $true
+          } else {
+            $cleanupFailed += [ordered]@{
+              role = $rec.role
+              pid = $rec.pid
+              createdAtTicks = $rec.createdAtTicks
+              imagePath = $rec.imagePath
+              outcome = if ($null -ne $termRes) { [string]$termRes.outcome } else { "ERROR" }
+              verifiedGone = $verifiedGone
+            }
+          }
         }
+      }
+      if ($ledgerModified) {
+        $ledger.updatedAt = (Get-Date).ToString("o")
+        $tmpLedger = "$ledgerPath.$PID.tmp"
+        [System.IO.File]::WriteAllText($tmpLedger, ($ledger | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -Path $tmpLedger -Destination $ledgerPath -Force
       }
     } catch {}
   }
   if (-not (Test-Path -Path $reportJsonPath)) {
-    Write-EmergencyArtifacts -Reason $Reason -Survivors $survivors
+    Write-EmergencyArtifacts -Reason $Reason -Survivors $survivors -CleanupFailed $cleanupFailed
   }
 }
 
