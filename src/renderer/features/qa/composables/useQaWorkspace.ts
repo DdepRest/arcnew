@@ -197,7 +197,14 @@ export function useQaWorkspace() {
       if (res.ok && res.value) {
         activeRun.value = res.value;
         pushLog(`Запуск ${res.value.runId} передан в QA Host`);
-        await refreshLists();
+        try {
+          await refreshLists();
+        } catch (refreshErr) {
+          const detail = refreshErr instanceof Error ? refreshErr.message : String(refreshErr);
+          errorMessage.value = detail
+            ? `Проверка ${res.value.runId} запущена, но не удалось обновить списки: ${detail}`
+            : `Проверка ${res.value.runId} запущена, но не удалось обновить списки.`;
+        }
       } else {
         errorMessage.value = res.message ?? String(res.error);
       }
