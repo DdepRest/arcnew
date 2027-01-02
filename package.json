@@ -49,6 +49,7 @@
     "appId": "com.arc.cognitive",
     "productName": "A.R.C.",
     "copyright": "Copyright © 2026 DdepRest. A.R.C. (Autonomous Reactor Core)",
+    "afterPack": "./scripts/after-pack-manifest.cjs",
     "directories": {
       "output": "dist",
       "buildResources": "build"
