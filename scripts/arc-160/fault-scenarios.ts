@@ -14,6 +14,7 @@ import type {
 import { ARC160_FAULT_SCENARIOS } from '../../src/shared/qa/qa-acceptance-control';
 import type { QaTestPlanV1 } from '../../src/shared/qa/qa-plan.schema';
 import type { QaRunRecord } from '../../src/shared/qa/qa.types';
+import { getQaTargetProfilePaths } from '../../src/main/services/qa/qa-paths.util';
 import { buildQaPathsFromRoot } from './supervisor-helpers';
 import { AcceptanceControlClient } from './control-client';
 import { Arc160PipeRpcClient, readQaHostMeta } from './pipe-rpc-client';
@@ -242,7 +243,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G01_ACTIVE_TARGET_NOT_OBSERVED', details: { runId: run.runId } });
         }
         const targetSnap = await ctx.guard.inspectProcess(marker.pid);
-        if (!targetSnap.alive || !targetSnap.createdAtTicks) {
+        if (!targetSnap.ok || targetSnap.indeterminate || !targetSnap.alive || !targetSnap.createdAtTicks) {
           rpc.disconnect();
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G01_TARGET_IDENTITY_UNAVAILABLE', details: { runId: run.runId, targetPid: marker.pid } });
         }
@@ -402,7 +403,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         // Verify Host and Target OS identities BEFORE hard-killing Host.
         const hostSnap = await ctx.guard.inspectProcess(gateReady.hostPid);
         const targetSnap = await ctx.guard.inspectProcess(gateReady.targetPid);
-        if (!hostSnap.alive || !targetSnap.alive || !hostSnap.createdAtTicks || !targetSnap.createdAtTicks) {
+        if (!hostSnap.ok || hostSnap.indeterminate || !targetSnap.ok || targetSnap.indeterminate || !hostSnap.alive || !targetSnap.alive || !hostSnap.createdAtTicks || !targetSnap.createdAtTicks) {
           const releaseAbort: Arc160GateReleaseRecord = {
             schemaVersion: 1,
             campaignToken: ctx.campaignToken,
@@ -447,7 +448,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
 
         // Confirm orphan Target survives Host termination.
         const targetAfter = await ctx.guard.inspectProcess(targetSnap.pid);
-        const targetSurvived = targetAfter.alive && targetAfter.createdAtTicks === targetSnap.createdAtTicks;
+        const targetSurvived = targetAfter.ok && !targetAfter.indeterminate && targetAfter.alive && targetAfter.createdAtTicks === targetSnap.createdAtTicks;
         if (targetSurvived) {
           ctx.ledger.markOrphan(targetSnap.pid, targetSnap.createdAtTicks);
         }
@@ -537,7 +538,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         const before = await ctx.ensureHostRunning();
         const mainInfo = await ctx.ensureMainRunning();
         const snap = await ctx.guard.inspectProcess(mainInfo.pid);
-        if (!snap.alive || !snap.createdAtTicks) {
+        if (!snap.ok || snap.indeterminate || !snap.alive || !snap.createdAtTicks) {
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'MAIN_IDENTITY_UNAVAILABLE' });
         }
         const killRes = await terminateAndVerifyLedgerExit({
@@ -628,8 +629,10 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
 
       case 'G-08': {
         await ctx.ensureHostRunning();
-        const profileDir = path.join(ctx.qaRoot, 'profiles', 'g08_idle_target');
+        const targetPaths = getQaTargetProfilePaths('g08_idle', ctx.qaRoot);
+        const profileDir = targetPaths.userDataDir;
         fs.mkdirSync(profileDir, { recursive: true });
+        fs.mkdirSync(targetPaths.sessionDataDir, { recursive: true });
         const child = spawn(
           ctx.appExePath,
           ['--arc-qa-target', '--arc-qa-run-id=g08_idle', `--arc-qa-profile=${profileDir}`, `--arc-qa-root=${ctx.qaRoot}`],
@@ -642,8 +645,8 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         }
         await new Promise((r) => setTimeout(r, 1_500));
         const snap = await ctx.guard.inspectProcess(targetPid);
-        if (!snap.alive || !snap.createdAtTicks) {
-          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G08_TARGET_IDENTITY_UNAVAILABLE', details: { targetPid } });
+        if (!snap.ok || snap.indeterminate || !snap.alive || !snap.createdAtTicks) {
+          return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G08_TARGET_IDENTITY_UNAVAILABLE', details: { targetPid, profileDir, inspectError: snap.error ?? null } });
         }
         ctx.ledger.registerProcess({
           role: 'qa-target',
@@ -679,7 +682,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
             targetTerminationMechanism: killRes.verifiedExited ? 'supervisor-win32-handle' : 'unknown',
             terminatedBy: killRes.verifiedExited ? 'supervisor' : 'unknown'
           },
-          details: { targetPid: snap.pid, targetExitVerified: killRes.verifiedExited, hostHealthy: ping.ok }
+          details: { targetPid: snap.pid, profileDir, targetExitVerified: killRes.verifiedExited, hostHealthy: ping.ok }
         });
       }
 
@@ -746,7 +749,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G10_ACTIVE_TARGET_NOT_OBSERVED', details: { runId } });
         }
         const targetSnap = await ctx.guard.inspectProcess(marker.pid);
-        if (targetSnap.alive && targetSnap.createdAtTicks) {
+        if (targetSnap.ok && !targetSnap.indeterminate && targetSnap.alive && targetSnap.createdAtTicks) {
           ctx.ledger.registerProcess({
             role: 'qa-target',
             pid: targetSnap.pid,
@@ -771,7 +774,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         rpc.disconnect();
 
         let targetExited = true;
-        if (targetSnap.alive && targetSnap.createdAtTicks) {
+        if (targetSnap.ok && !targetSnap.indeterminate && targetSnap.alive && targetSnap.createdAtTicks) {
           targetExited = await ctx.guard.verifyProcessExited(targetSnap.pid, targetSnap.createdAtTicks);
           if (targetExited) {
             ctx.ledger.markExited({
@@ -847,7 +850,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G12_ACTIVE_TARGET_NOT_OBSERVED', details: { runId } });
         }
         const snap = await ctx.guard.inspectProcess(marker.pid);
-        if (!snap.alive || !snap.createdAtTicks) {
+        if (!snap.ok || snap.indeterminate || !snap.alive || !snap.createdAtTicks) {
           rpc.disconnect();
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G12_TARGET_IDENTITY_UNAVAILABLE', details: { runId, targetPid: marker.pid } });
         }
@@ -952,7 +955,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
         const tgtPid = dummyTarget.pid ?? 0;
         const supSnap = supPid > 0 ? await ctx.guard.inspectProcess(supPid) : null;
         const tgtSnap = tgtPid > 0 ? await ctx.guard.inspectProcess(tgtPid) : null;
-        if (!supSnap?.alive || !supSnap.createdAtTicks || !tgtSnap?.alive || !tgtSnap.createdAtTicks) {
+        if (!supSnap?.ok || supSnap.indeterminate || !supSnap.alive || !supSnap.createdAtTicks || !tgtSnap?.ok || tgtSnap.indeterminate || !tgtSnap.alive || !tgtSnap.createdAtTicks) {
           try { dummySup.kill(); } catch {}
           try { dummyTarget.kill(); } catch {}
           return makeResult({ id, status: 'BLOCKED', startedMs, errorCode: 'G14_FIXTURE_SPAWN_FAILED' });
@@ -992,6 +995,7 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
             '-CampaignId', `${ctx.campaignId}-g14`,
             '-SupervisorPid', String(supSnap.pid),
             '-SupervisorCreatedAtTicks', supSnap.createdAtTicks,
+            '-SupervisorImagePath', supSnap.imagePath || ctx.appExePath,
             '-ProcessGuardPath', guardPath,
             '-PowerGuardStopFile', powerStop,
             '-HeartbeatStaleSeconds', '1',
@@ -1010,24 +1014,47 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
 
         let emergencyStopCond: string | null = null;
         let survivorsCount = 0;
+        let survivorRoles: string[] = [];
+        let emCleanupFailedCount = -1;
+        let emSupVerifiedExited = false;
+        let emSupTerminatedBy: string | null = null;
         if (fs.existsSync(emergencyJsonPath)) {
           try {
             const em = JSON.parse(fs.readFileSync(emergencyJsonPath, 'utf8')) as {
               stopCondition?: string;
-              survivingOwnedBeforeCleanup?: unknown[];
+              survivingOwnedBeforeCleanup?: Array<{ role?: string }>;
+              cleanupFailed?: unknown[];
+              supervisorTermination?: { verifiedExited?: boolean; terminatedBy?: string };
             };
             emergencyStopCond = em.stopCondition ?? null;
-            survivorsCount = Array.isArray(em.survivingOwnedBeforeCleanup) ? em.survivingOwnedBeforeCleanup.length : 0;
+            const survivorsArr = Array.isArray(em.survivingOwnedBeforeCleanup) ? em.survivingOwnedBeforeCleanup : [];
+            survivorsCount = survivorsArr.length;
+            survivorRoles = survivorsArr.map((s) => String(s?.role ?? 'unknown'));
+            emCleanupFailedCount = Array.isArray(em.cleanupFailed) ? em.cleanupFailed.length : -1;
+            emSupVerifiedExited = em.supervisorTermination?.verifiedExited === true;
+            emSupTerminatedBy = em.supervisorTermination?.terminatedBy ?? null;
           } catch {}
         }
 
-        const tgtExited = await ctx.guard.verifyProcessExited(tgtSnap.pid, tgtSnap.createdAtTicks);
+        // Verify BOTH target and hung Supervisor were terminated by Watchdog BEFORE G-14 fallback cleanup runs.
+        const tgtExitedByWatchdog = await ctx.guard.verifyProcessExited(tgtSnap.pid, tgtSnap.createdAtTicks);
+        const supExitedByWatchdog = await ctx.guard.verifyProcessExited(supSnap.pid, supSnap.createdAtTicks);
         const powerStopped = fs.existsSync(powerStop);
 
-        // Safety cleanup for any surviving fixture process
-        if (!(await ctx.guard.verifyProcessExited(supSnap.pid, supSnap.createdAtTicks))) {
+        let ledgerSupTerminatedByWatchdog = false;
+        try {
+          const postLedger = new ProcessLedger(fixtureLedgerPath, `${ctx.campaignId}-g14`);
+          const supRec = postLedger.findLatest(supSnap.pid, supSnap.createdAtTicks);
+          ledgerSupTerminatedByWatchdog = Boolean(
+            supRec && !supRec.stillAliveAtEnd && supRec.terminatedBy === 'watchdog' && supRec.terminationMechanism === 'watchdog-win32-handle'
+          );
+        } catch {}
+
+        // Fallback safety cleanup for any fixture process that survived Watchdog
+        const cleanupLedger = new ProcessLedger(fixtureLedgerPath, `${ctx.campaignId}-g14`);
+        if (!supExitedByWatchdog) {
           await terminateAndVerifyLedgerExit({
-            ledger: fixtureLedger,
+            ledger: cleanupLedger,
             guard: ctx.guard,
             pid: supSnap.pid,
             createdAtTicks: supSnap.createdAtTicks,
@@ -1036,9 +1063,9 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
             terminationMechanism: 'supervisor-win32-handle'
           }).catch(() => {});
         }
-        if (!tgtExited) {
+        if (!tgtExitedByWatchdog) {
           await terminateAndVerifyLedgerExit({
-            ledger: fixtureLedger,
+            ledger: cleanupLedger,
             guard: ctx.guard,
             pid: tgtSnap.pid,
             createdAtTicks: tgtSnap.createdAtTicks,
@@ -1053,8 +1080,15 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
 
         const pass =
           emergencyStopCond === 'WATCHDOG_EMERGENCY:SUPERVISOR_HEARTBEAT_STALE' &&
-          survivorsCount >= 1 &&
-          tgtExited &&
+          survivorsCount >= 2 &&
+          survivorRoles.includes('supervisor') &&
+          survivorRoles.includes('qa-target') &&
+          tgtExitedByWatchdog &&
+          supExitedByWatchdog &&
+          emSupVerifiedExited &&
+          emSupTerminatedBy === 'watchdog' &&
+          emCleanupFailedCount === 0 &&
+          ledgerSupTerminatedByWatchdog &&
           powerStopped;
         return makeResult({
           id,
@@ -1064,10 +1098,22 @@ async function runSingleScenario(id: Arc160FaultScenarioId, ctx: FaultScenarioCo
           cleanup: {
             targetCleanupByApplication: false,
             targetCleanupBySupervisor: false,
-            targetTerminationMechanism: tgtExited ? 'watchdog-win32-handle' : 'unknown',
-            terminatedBy: tgtExited ? 'watchdog' : 'unknown'
+            targetTerminationMechanism: tgtExitedByWatchdog ? 'watchdog-win32-handle' : 'unknown',
+            terminatedBy: tgtExitedByWatchdog ? 'watchdog' : 'unknown'
           },
-          details: { emergencyStopCond, survivorsCount, tgtExited, powerStopped, wdExited }
+          details: {
+            emergencyStopCond,
+            survivorsCount,
+            survivorRoles,
+            tgtExitedByWatchdog,
+            supExitedByWatchdog,
+            emSupVerifiedExited,
+            emSupTerminatedBy,
+            emCleanupFailedCount,
+            ledgerSupTerminatedByWatchdog,
+            powerStopped,
+            wdExited
+          }
         });
       }
 

@@ -16,6 +16,8 @@ param(
   [string]$HardMaxDuration = "12h",
   [string]$CampaignRoot = "",
   [int]$CommandTimeoutSec = 900,
+  [string]$ProductionDataDir = "",
+  [string]$ProductionExePath = "",
   [switch]$DebugShortSoak,
   [switch]$SkipStaticGates
 )
@@ -315,8 +317,114 @@ try {
   } | ConvertTo-Json -Depth 4
   Write-AtomicUtf8File -TargetPath $sessionRecordPath -Content $sessionJson
 
-  # Capture read-only SHA-256 baseline manifest of canonical production data directories
+  # Capture read-only SHA-256 baseline manifest including actual portable production data directory
   $currentStep = "prod-data-baseline"
+  $portableRoots = New-Object System.Collections.Generic.List[string]
+  $discoveryErrors = New-Object System.Collections.Generic.List[string]
+  $reparseRoots = New-Object System.Collections.Generic.List[string]
+
+  if (-not [string]::IsNullOrWhiteSpace($ProductionDataDir)) {
+    $resolvedExplicit = [System.IO.Path]::GetFullPath($ProductionDataDir)
+    if (Test-Path -Path $resolvedExplicit -PathType Container) {
+      $portableRoots.Add($resolvedExplicit)
+    } else {
+      $discoveryErrors.Add("EXPLICIT_PRODUCTION_DATA_DIR_NOT_FOUND:$resolvedExplicit")
+    }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ProductionExePath)) {
+    $resolvedExe = [System.IO.Path]::GetFullPath($ProductionExePath)
+    $exeData = Join-Path (Split-Path -Parent $resolvedExe) "data"
+    if (Test-Path -Path $exeData -PathType Container) {
+      $portableRoots.Add($exeData)
+    } else {
+      $discoveryErrors.Add("EXPLICIT_PRODUCTION_EXE_DATA_DIR_NOT_FOUND:$exeData")
+    }
+  }
+
+  # Inspect running non-campaign A.R.C. executables (StorageManagerService uses <dirname(execPath)>/data)
+  try {
+    $normCampaignLower = $CampaignRoot.ToLowerInvariant().TrimEnd('\') + '\'
+    $runningArc = Get-CimInstance Win32_Process -Filter "Name = 'A.R.C..exe'" -ErrorAction SilentlyContinue
+    foreach ($proc in @($runningArc)) {
+      if ($null -ne $proc.ExecutablePath -and -not [string]::IsNullOrWhiteSpace($proc.ExecutablePath)) {
+        $exePathLower = $proc.ExecutablePath.ToLowerInvariant()
+        if (-not $exePathLower.StartsWith($normCampaignLower)) {
+          $candidateData = Join-Path (Split-Path -Parent $proc.ExecutablePath) "data"
+          if (Test-Path -Path $candidateData -PathType Container) {
+            $portableRoots.Add([System.IO.Path]::GetFullPath($candidateData))
+          }
+        }
+      }
+    }
+  } catch {
+    $discoveryErrors.Add("RUNNING_PROCESS_DISCOVERY_ERROR:$($_.Exception.Message)")
+  }
+
+  # Inspect Windows Uninstall registry entries for installed A.R.C. (read-only)
+  foreach ($regPath in @(
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+  )) {
+    try {
+      $items = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'A\.R\.C\.' }
+      foreach ($item in @($items)) {
+        if (-not [string]::IsNullOrWhiteSpace($item.InstallLocation)) {
+          $regData = Join-Path $item.InstallLocation "data"
+          if (Test-Path -Path $regData -PathType Container) {
+            $portableRoots.Add([System.IO.Path]::GetFullPath($regData))
+          }
+        }
+      }
+    } catch {
+      $discoveryErrors.Add("REGISTRY_DISCOVERY_ERROR:$regPath")
+    }
+  }
+
+  # Standard dev and electron-builder packaged portable data directories
+  $standardPortableCandidates = @(
+    (Join-Path $repoRoot "data"),
+    (Join-Path $repoRoot "dist\win-unpacked\data")
+  )
+  if ($env:LOCALAPPDATA) {
+    $standardPortableCandidates += (Join-Path $env:LOCALAPPDATA "Programs\a.r.c.\data")
+    $standardPortableCandidates += (Join-Path $env:LOCALAPPDATA "Programs\A.R.C.\data")
+  }
+  if ($env:ProgramFiles) {
+    $standardPortableCandidates += (Join-Path $env:ProgramFiles "a.r.c.\data")
+    $standardPortableCandidates += (Join-Path $env:ProgramFiles "A.R.C.\data")
+  }
+  foreach ($cand in $standardPortableCandidates) {
+    if (Test-Path -Path $cand -PathType Container) {
+      $portableRoots.Add([System.IO.Path]::GetFullPath($cand))
+    }
+  }
+
+  # Deduplicate case-insensitively and flag any Windows ReparsePoint/Junction root explicitly
+  $seenRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  $uniquePortableRoots = New-Object System.Collections.Generic.List[string]
+  foreach ($r in $portableRoots) {
+    if ($seenRoots.Add($r)) {
+      $uniquePortableRoots.Add($r)
+      try {
+        $attrs = [System.IO.File]::GetAttributes($r)
+        if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+          $reparseRoots.Add("reparse_root:$r")
+        }
+      } catch {
+        $discoveryErrors.Add("ROOT_ATTR_CHECK_FAILED:$r")
+      }
+    }
+  }
+
+  $discoveryMetaPath = Join-Path $controlDir "prod-data-discovery.json"
+  $discoveryMetaJson = [ordered]@{
+    portableDataDirDetected = ($uniquePortableRoots.Count -gt 0)
+    portableDataRoots = @($uniquePortableRoots)
+    discoveryErrors = @($discoveryErrors + $reparseRoots)
+  } | ConvertTo-Json -Depth 4
+  Write-AtomicUtf8File -TargetPath $discoveryMetaPath -Content $discoveryMetaJson
+
   $baselineScriptPath = Join-Path $controlDir "capture-prod-baseline.cjs"
   $baselineScript = @'
 const crypto = require('crypto');
@@ -324,8 +432,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const outFile = process.argv[2];
+const metaFile = process.argv[3];
 const MAX_FILES = 20000;
 const MAX_BYTES = 256 * 1024 * 1024;
+let meta = { portableDataDirDetected: false, portableDataRoots: [], discoveryErrors: [] };
+try {
+  if (metaFile && fs.existsSync(metaFile)) {
+    meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  }
+} catch (e) {
+  meta.discoveryErrors.push('DISCOVERY_META_PARSE_ERROR:' + (e && e.message ? e.message : 'ERROR'));
+}
 const roots = new Set();
 if (process.env.APPDATA && process.env.APPDATA.trim()) {
   roots.add(path.resolve(process.env.APPDATA.trim(), 'a.r.c.'));
@@ -333,8 +450,42 @@ if (process.env.APPDATA && process.env.APPDATA.trim()) {
 }
 if (process.env.LOCALAPPDATA && process.env.LOCALAPPDATA.trim()) {
   roots.add(path.resolve(process.env.LOCALAPPDATA.trim(), 'ARC', 'qa'));
+  roots.add(path.resolve(process.env.LOCALAPPDATA.trim(), 'Programs', 'a.r.c.', 'data'));
+  roots.add(path.resolve(process.env.LOCALAPPDATA.trim(), 'Programs', 'A.R.C.', 'data'));
+}
+if (process.env.ProgramFiles && process.env.ProgramFiles.trim()) {
+  roots.add(path.resolve(process.env.ProgramFiles.trim(), 'a.r.c.', 'data'));
+  roots.add(path.resolve(process.env.ProgramFiles.trim(), 'A.R.C.', 'data'));
+}
+for (const pr of Array.isArray(meta.portableDataRoots) ? meta.portableDataRoots : []) {
+  if (pr && String(pr).trim()) roots.add(path.resolve(String(pr).trim()));
 }
 roots.add(path.resolve(os.homedir(), '.local', 'state', 'arc-qa'));
+function normCmp(p) {
+  const r = path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
+function checkReparse(entryPath, parentReal, entryName) {
+  let lst;
+  try { lst = fs.lstatSync(entryPath); }
+  catch (e) { return 'lstat_failed:' + entryPath + ':' + (e && e.message ? e.message : 'ERROR'); }
+  if (lst.isSymbolicLink()) return 'symlink_or_reparse:' + entryPath;
+  try {
+    const real = fs.realpathSync(entryPath);
+    if (parentReal !== null && entryName !== null) {
+      if (normCmp(real) !== normCmp(path.join(parentReal, entryName))) {
+        return 'junction_or_reparse:' + entryPath + '->' + real;
+      }
+    } else if (process.platform === 'win32') {
+      if (normCmp(real) !== normCmp(entryPath)) {
+        return 'junction_or_reparse:' + entryPath + '->' + real;
+      }
+    }
+  } catch (e) {
+    return 'realpath_failed:' + entryPath + ':' + (e && e.message ? e.message : 'ERROR');
+  }
+  return null;
+}
 function hashRo(fp) {
   let fd = null;
   try {
@@ -357,21 +508,33 @@ function hashRo(fp) {
 }
 function snapRoot(rp) {
   const norm = path.resolve(rp);
-  if (!fs.existsSync(norm)) return { rootPath: norm, exists: false, files: {}, unreadable: [], truncated: false };
+  let exists = false;
+  try { fs.lstatSync(norm); exists = true; } catch { exists = false; }
+  if (!exists) return { rootPath: norm, exists: false, files: {}, unreadable: [], truncated: false };
   const files = {};
   const unreadable = [];
   let truncated = false;
   let count = 0;
+  const rootReparse = checkReparse(norm, null, null);
+  if (rootReparse) {
+    unreadable.push(rootReparse);
+    return { rootPath: norm, exists: true, files, unreadable, truncated };
+  }
   const walk = (curr) => {
     if (truncated) return;
+    let realCurr;
     let ents;
-    try { ents = fs.readdirSync(curr, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); }
-    catch { unreadable.push(curr); return; }
+    try {
+      realCurr = fs.realpathSync(curr);
+      ents = fs.readdirSync(curr, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch { unreadable.push(curr); return; }
     for (const e of ents) {
       if (count >= MAX_FILES) { truncated = true; return; }
       const full = path.join(curr, e.name);
       const rel = path.relative(norm, full).replace(/\\/g, '/');
-      if (e.isSymbolicLink()) { unreadable.push('symlink:' + full); continue; }
+      if (e.isSymbolicLink()) { unreadable.push('symlink_or_reparse:' + full); continue; }
+      const reparseIssue = checkReparse(full, realCurr, e.name);
+      if (reparseIssue) { unreadable.push(reparseIssue); continue; }
       if (e.isDirectory()) walk(full);
       else if (e.isFile()) {
         count++;
@@ -384,13 +547,20 @@ function snapRoot(rp) {
   walk(norm);
   return { rootPath: norm, exists: true, files, unreadable, truncated };
 }
-const manifest = { schemaVersion: 1, capturedAt: new Date().toISOString(), roots: [...roots].map(snapRoot) };
+const manifest = {
+  schemaVersion: 1,
+  capturedAt: new Date().toISOString(),
+  portableDataDirDetected: Boolean(meta.portableDataDirDetected),
+  portableDataRoots: Array.isArray(meta.portableDataRoots) ? meta.portableDataRoots : [],
+  discoveryErrors: Array.isArray(meta.discoveryErrors) ? meta.discoveryErrors : [],
+  roots: [...roots].map(snapRoot)
+};
 const tmp = outFile + '.' + process.pid + '.tmp';
 fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf8');
 fs.renameSync(tmp, outFile);
 '@
   Write-AtomicUtf8File -TargetPath $baselineScriptPath -Content $baselineScript
-  & $nodeExe $baselineScriptPath $prodDataBaselinePath
+  & $nodeExe $baselineScriptPath $prodDataBaselinePath $discoveryMetaPath
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -Path $prodDataBaselinePath -PathType Leaf)) {
     throw "Failed to capture read-only production data baseline manifest."
   }
@@ -653,10 +823,11 @@ process.stdout.write(JSON.stringify(report));
   Start-Sleep -Seconds 2
   $supSnapRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $copiedGuardPath -Action inspect -TargetPid $supProc.Id
   $supSnap = $supSnapRaw | ConvertFrom-Json
-  if (-not $supSnap.alive -or [string]::IsNullOrWhiteSpace($supSnap.createdAtTicks)) {
-    throw "Supervisor process failed to remain alive or could not verify creation timestamp (PID=$($supProc.Id))."
+  if (-not [bool]$supSnap.ok -or [bool]$supSnap.indeterminate -or -not [bool]$supSnap.alive -or [string]::IsNullOrWhiteSpace($supSnap.createdAtTicks)) {
+    throw "Supervisor process failed to remain alive or could not verify creation timestamp (PID=$($supProc.Id), ok=$($supSnap.ok), error=$($supSnap.error))."
   }
   $supCreatedAtTicks = $supSnap.createdAtTicks
+  $supImagePath = if (-not [string]::IsNullOrWhiteSpace($supSnap.imagePath)) { [string]$supSnap.imagePath } else { $supRuntime }
 
   # Start independent Watchdog AFTER Supervisor identity is registered
   $currentStep = "watchdog-launch"
@@ -666,6 +837,7 @@ process.stdout.write(JSON.stringify(report));
     "-CampaignId", $campaignId,
     "-SupervisorPid", $supProc.Id,
     "-SupervisorCreatedAtTicks", $supCreatedAtTicks,
+    "-SupervisorImagePath", $supImagePath,
     "-ProcessGuardPath", $copiedGuardPath,
     "-PowerGuardStopFile", $powerStopFile
   )

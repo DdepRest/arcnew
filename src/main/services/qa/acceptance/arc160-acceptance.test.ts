@@ -17,8 +17,11 @@ import {
 } from '../../../../../scripts/arc-160/process-ledger';
 import {
   captureProductionBaselineManifest,
+  getCanonicalProductionRoots,
   verifyProductionIntegrity
 } from '../../../../../scripts/arc-160/production-integrity';
+import { Win32GuardClient } from '../../../../../scripts/arc-160/win32-guard-client';
+import { getQaTargetProfilePaths, validateStrictTargetIsolation } from '../qa-paths.util';
 import {
   aggregateCampaignStatus,
   renderArc160MarkdownReport
@@ -630,5 +633,88 @@ describe('ARC-160 process ledger, soak duration, report & artifact invariants', 
     const symlinkRes = verifyProductionIntegrity({ baseline, campaignRoot });
     expect(symlinkRes.status).toBe('BLOCKED');
     expect(symlinkRes.unreadablePaths.length).toBeGreaterThan(0);
+  });
+
+  it('covers portable production data roots and fails closed on missing/unreadable discovery', () => {
+    const tmp = makeTmp('arc160-portable-');
+    const repoDir = path.join(tmp, 'repo');
+    const installedExe = path.join(tmp, 'installed', 'A.R.C..exe');
+    const explicitData = path.join(tmp, 'custom-data');
+    const roots = getCanonicalProductionRoots(
+      { APPDATA: path.join(tmp, 'AppData'), LOCALAPPDATA: path.join(tmp, 'Local'), ProgramFiles: path.join(tmp, 'PF') },
+      tmp,
+      { repoRoot: repoDir, appExePath: installedExe, explicitProductionDataDirs: [explicitData] }
+    );
+    expect(roots).toContain(path.resolve(repoDir, 'data'));
+    expect(roots).toContain(path.resolve(path.dirname(installedExe), 'data'));
+    expect(roots).toContain(path.resolve(explicitData));
+    expect(roots).toContain(path.resolve(tmp, 'Local', 'Programs', 'A.R.C.', 'data'));
+
+    const prodDataDir = path.join(tmp, 'prod-data');
+    fs.mkdirSync(prodDataDir, { recursive: true });
+    fs.writeFileSync(path.join(prodDataDir, 'settings.json'), '{"v":1}', 'utf8');
+
+    const undetected = captureProductionBaselineManifest([prodDataDir], { portableDataDirDetected: false });
+    expect(verifyProductionIntegrity({ baseline: undetected, campaignRoot: path.join(tmp, 'camp') }).status).toBe('BLOCKED');
+
+    const withDiscErr = captureProductionBaselineManifest([prodDataDir], {
+      portableDataDirDetected: true,
+      discoveryErrors: ['reparse_root:' + prodDataDir]
+    });
+    expect(verifyProductionIntegrity({ baseline: withDiscErr, campaignRoot: path.join(tmp, 'camp') }).status).toBe('BLOCKED');
+
+    const rootLink = path.join(tmp, 'prod-data-link');
+    fs.symlinkSync(prodDataDir, rootLink);
+    const rootLinkBaseline = captureProductionBaselineManifest([rootLink], { portableDataDirDetected: true });
+    expect(verifyProductionIntegrity({ baseline: rootLinkBaseline, campaignRoot: path.join(tmp, 'camp') }).status).toBe('BLOCKED');
+  });
+
+  it('never treats failed or indeterminate Process Guard inspection as exited and validates G-08 target profile path', async () => {
+    const client = new Win32GuardClient('/unused/process-guard.ps1');
+    const spy = vi.spyOn(client, 'inspectProcess');
+
+    spy.mockResolvedValueOnce({
+      ok: false, pid: 999, alive: false, indeterminate: true,
+      imagePath: null, createdAtTicks: null, commandLine: null, parentPid: null, error: 'WIN32_ERROR_5'
+    });
+    expect(await client.verifyProcessExited(999, '100')).toBe(false);
+
+    spy.mockResolvedValueOnce({
+      ok: false, pid: 999, alive: false,
+      imagePath: null, createdAtTicks: null, commandLine: null, parentPid: null, error: 'INSPECT_FAILED'
+    });
+    expect(await client.verifyProcessExited(999, '100')).toBe(false);
+
+    spy.mockResolvedValueOnce({
+      ok: true, pid: 999, alive: true, indeterminate: false,
+      imagePath: 'C:\\arc\\A.R.C..exe', createdAtTicks: '100', commandLine: null, parentPid: null
+    });
+    expect(await client.verifyProcessExited(999, '100')).toBe(false);
+
+    spy.mockResolvedValueOnce({
+      ok: true, pid: 999, alive: true, indeterminate: false,
+      imagePath: 'C:\\other.exe', createdAtTicks: '200', commandLine: null, parentPid: null
+    });
+    expect(await client.verifyProcessExited(999, '100')).toBe(true);
+
+    spy.mockResolvedValueOnce({
+      ok: true, pid: 999, alive: false, indeterminate: false,
+      imagePath: null, createdAtTicks: null, commandLine: null, parentPid: null
+    });
+    expect(await client.verifyProcessExited(999, '100')).toBe(true);
+
+    const qaRoot = makeTmp('arc160-g08-');
+    const g08Paths = getQaTargetProfilePaths('g08_idle', qaRoot);
+    fs.mkdirSync(g08Paths.userDataDir, { recursive: true });
+    expect(validateStrictTargetIsolation({
+      runId: 'g08_idle',
+      profileDir: g08Paths.userDataDir,
+      qaRoot
+    }).ok).toBe(true);
+    expect(validateStrictTargetIsolation({
+      runId: 'g08_idle',
+      profileDir: path.join(qaRoot, 'profiles', 'g08_idle_target'),
+      qaRoot
+    }).ok).toBe(false);
   });
 });

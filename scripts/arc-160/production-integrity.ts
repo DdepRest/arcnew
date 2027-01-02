@@ -20,6 +20,9 @@ export interface ProductionDataBaselineManifest {
   schemaVersion: 1;
   capturedAt: string;
   roots: ProductionRootSnapshot[];
+  portableDataDirDetected?: boolean;
+  portableDataRoots?: string[];
+  discoveryErrors?: string[];
 }
 
 export interface ProductionDataIntegrityResult {
@@ -34,12 +37,19 @@ export interface ProductionDataIntegrityResult {
   details: string;
 }
 
+export interface CanonicalProductionRootOptions {
+  repoRoot?: string;
+  appExePath?: string;
+  explicitProductionDataDirs?: readonly string[];
+}
+
 const MAX_FILES_PER_ROOT = 20_000;
 const MAX_SINGLE_FILE_BYTES = 256 * 1024 * 1024;
 
 export function getCanonicalProductionRoots(
   env: NodeJS.ProcessEnv = process.env,
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  options: CanonicalProductionRootOptions = {}
 ): string[] {
   const roots = new Set<string>();
   if (env.APPDATA?.trim()) {
@@ -48,6 +58,23 @@ export function getCanonicalProductionRoots(
   }
   if (env.LOCALAPPDATA?.trim()) {
     roots.add(path.resolve(env.LOCALAPPDATA.trim(), 'ARC', 'qa'));
+    roots.add(path.resolve(env.LOCALAPPDATA.trim(), 'Programs', 'a.r.c.', 'data'));
+    roots.add(path.resolve(env.LOCALAPPDATA.trim(), 'Programs', 'A.R.C.', 'data'));
+  }
+  if (env.ProgramFiles?.trim()) {
+    roots.add(path.resolve(env.ProgramFiles.trim(), 'a.r.c.', 'data'));
+    roots.add(path.resolve(env.ProgramFiles.trim(), 'A.R.C.', 'data'));
+  }
+  if (options.repoRoot?.trim()) {
+    roots.add(path.resolve(options.repoRoot.trim(), 'data'));
+  }
+  if (options.appExePath?.trim()) {
+    roots.add(path.resolve(path.dirname(options.appExePath.trim()), 'data'));
+  }
+  for (const dir of options.explicitProductionDataDirs ?? []) {
+    if (dir?.trim()) {
+      roots.add(path.resolve(dir.trim()));
+    }
   }
   roots.add(path.resolve(homeDir, '.local', 'state', 'arc-qa'));
   return [...roots];
@@ -76,20 +103,69 @@ function hashFileReadOnly(filePath: string): ProductionFileEntry | { error: stri
   }
 }
 
+function normalizePathForCompare(p: string): string {
+  const resolved = path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function checkReparseOrJunction(entryPath: string, expectedParentReal: string | null, entryName: string | null): string | null {
+  let lst: fs.Stats;
+  try {
+    lst = fs.lstatSync(entryPath);
+  } catch (err) {
+    return `lstat_failed:${entryPath}:${err instanceof Error ? err.message : 'ERROR'}`;
+  }
+  if (lst.isSymbolicLink()) {
+    return `symlink_or_reparse:${entryPath}`;
+  }
+  try {
+    const real = fs.realpathSync(entryPath);
+    if (expectedParentReal !== null && entryName !== null) {
+      const expected = path.join(expectedParentReal, entryName);
+      if (normalizePathForCompare(real) !== normalizePathForCompare(expected)) {
+        return `junction_or_reparse:${entryPath}->${real}`;
+      }
+    } else if (process.platform === 'win32') {
+      if (normalizePathForCompare(real) !== normalizePathForCompare(entryPath)) {
+        return `junction_or_reparse:${entryPath}->${real}`;
+      }
+    }
+  } catch (err) {
+    return `realpath_failed:${entryPath}:${err instanceof Error ? err.message : 'ERROR'}`;
+  }
+  return null;
+}
+
 function snapshotRootReadOnly(rootPath: string): ProductionRootSnapshot {
   const normalized = path.resolve(rootPath);
-  if (!fs.existsSync(normalized)) {
+  let rootExists = false;
+  try {
+    fs.lstatSync(normalized);
+    rootExists = true;
+  } catch {
+    rootExists = false;
+  }
+  if (!rootExists) {
     return { rootPath: normalized, exists: false, files: {}, unreadable: [], truncated: false };
   }
+
   const files: Record<string, ProductionFileEntry> = {};
   const unreadable: string[] = [];
   let truncated = false;
   let count = 0;
 
+  const rootReparse = checkReparseOrJunction(normalized, null, null);
+  if (rootReparse) {
+    unreadable.push(rootReparse);
+    return { rootPath: normalized, exists: true, files, unreadable, truncated };
+  }
+
   const walk = (curr: string) => {
     if (truncated) return;
+    let realCurr: string;
     let entries: fs.Dirent[];
     try {
+      realCurr = fs.realpathSync(curr);
       entries = fs.readdirSync(curr, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     } catch {
       unreadable.push(curr);
@@ -103,7 +179,12 @@ function snapshotRootReadOnly(rootPath: string): ProductionRootSnapshot {
       const full = path.join(curr, entry.name);
       const rel = path.relative(normalized, full).replace(/\\/g, '/');
       if (entry.isSymbolicLink()) {
-        unreadable.push(`symlink:${full}`);
+        unreadable.push(`symlink_or_reparse:${full}`);
+        continue;
+      }
+      const reparseIssue = checkReparseOrJunction(full, realCurr, entry.name);
+      if (reparseIssue) {
+        unreadable.push(reparseIssue);
         continue;
       }
       if (entry.isDirectory()) {
@@ -124,11 +205,17 @@ function snapshotRootReadOnly(rootPath: string): ProductionRootSnapshot {
   return { rootPath: normalized, exists: true, files, unreadable, truncated };
 }
 
-export function captureProductionBaselineManifest(roots: readonly string[] = getCanonicalProductionRoots()): ProductionDataBaselineManifest {
+export function captureProductionBaselineManifest(
+  roots: readonly string[] = getCanonicalProductionRoots(),
+  meta?: { portableDataDirDetected?: boolean; portableDataRoots?: string[]; discoveryErrors?: string[] }
+): ProductionDataBaselineManifest {
   return {
     schemaVersion: 1,
     capturedAt: new Date().toISOString(),
-    roots: roots.map((r) => snapshotRootReadOnly(r))
+    roots: roots.map((r) => snapshotRootReadOnly(r)),
+    ...(meta?.portableDataDirDetected !== undefined ? { portableDataDirDetected: meta.portableDataDirDetected } : {}),
+    ...(meta?.portableDataRoots ? { portableDataRoots: [...meta.portableDataRoots] } : {}),
+    ...(meta?.discoveryErrors ? { discoveryErrors: [...meta.discoveryErrors] } : {})
   };
 }
 
@@ -154,6 +241,32 @@ export function verifyProductionIntegrity(params: {
       unreadablePaths: [],
       overlapDetected: false,
       details: 'Production data baseline manifest is missing or empty; integrity cannot be verified.'
+    };
+  }
+  if (params.baseline.portableDataDirDetected === false) {
+    return {
+      verified: false,
+      status: 'BLOCKED',
+      changedFiles: [],
+      addedFiles: [],
+      removedFiles: [],
+      modifiedFiles: [],
+      unreadablePaths: params.baseline.discoveryErrors ? [...params.baseline.discoveryErrors] : [],
+      overlapDetected: false,
+      details: 'Production portable data directory (<dirname(exe)>/data or <repo>/data) could not be detected; integrity cannot be verified.'
+    };
+  }
+  if (Array.isArray(params.baseline.discoveryErrors) && params.baseline.discoveryErrors.length > 0) {
+    return {
+      verified: false,
+      status: 'BLOCKED',
+      changedFiles: [],
+      addedFiles: [],
+      removedFiles: [],
+      modifiedFiles: [],
+      unreadablePaths: [...params.baseline.discoveryErrors],
+      overlapDetected: false,
+      details: `Production data discovery encountered ${params.baseline.discoveryErrors.length} error(s).`
     };
   }
 

@@ -145,24 +145,28 @@ $handle = [Arc160Win32Guard]::OpenProcess($desiredAccess, $false, [uint32]$Targe
 if ($handle -eq [IntPtr]::Zero) {
   $lastErr = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
   if ($Action -eq "inspect") {
+    # Only ERROR_INVALID_PARAMETER (87) proves the PID does not exist.
+    # ERROR_ACCESS_DENIED (5) and all other failures MUST return ok=$false (indeterminate).
+    $confirmedNotFound = ($lastErr -eq 87)
     $res = [ordered]@{
-      ok = $true
+      ok = $confirmedNotFound
       pid = $TargetPid
       alive = $false
+      indeterminate = (-not $confirmedNotFound)
       imagePath = $null
       createdAtTicks = $null
       commandLine = $null
       parentPid = $null
-      error = if ($lastErr -eq 87) { $null } else { "WIN32_ERROR_$lastErr" }
+      error = if ($confirmedNotFound) { $null } else { "WIN32_ERROR_$lastErr" }
     }
   } else {
-    $outcome = if ($lastErr -eq 5) { "ACCESS_DENIED" } else { "ALREADY_EXITED" }
+    $outcome = if ($lastErr -eq 5) { "ACCESS_DENIED" } elseif ($lastErr -eq 87) { "ALREADY_EXITED" } else { "ERROR" }
     $res = [ordered]@{
       ok = ($outcome -eq "ALREADY_EXITED")
       pid = $TargetPid
       outcome = $outcome
       exitCode = $null
-      error = "WIN32_ERROR_$lastErr"
+      error = if ($lastErr -eq 87) { $null } else { "WIN32_ERROR_$lastErr" }
     }
   }
   $res | ConvertTo-Json -Compress
@@ -173,16 +177,49 @@ try {
   $imagePath = [Arc160Win32Guard]::GetImagePath($handle)
   $createdTicks = [Arc160Win32Guard]::GetCreationTicks($handle)
   $waitNow = [Arc160Win32Guard]::WaitForSingleObject($handle, 0)
+  $waitFailedVal = [uint32]0xFFFFFFFF
+  if ($waitNow -eq $waitFailedVal) {
+    $waitErr = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    $res = [ordered]@{
+      ok = $false
+      pid = $TargetPid
+      alive = $false
+      indeterminate = $true
+      imagePath = $imagePath
+      createdAtTicks = $createdTicks
+      commandLine = $null
+      parentPid = $null
+      error = "WAIT_FAILED_$waitErr"
+    }
+    $res | ConvertTo-Json -Compress
+    exit 0
+  }
   $alive = ($waitNow -eq [Arc160Win32Guard]::WAIT_TIMEOUT)
   $corrob = Get-CorroboratingCim -ProcessIdValue $TargetPid
 
   if ($Action -eq "inspect") {
+    if ($alive -and [string]::IsNullOrWhiteSpace($createdTicks)) {
+      $res = [ordered]@{
+        ok = $false
+        pid = $TargetPid
+        alive = $true
+        indeterminate = $true
+        imagePath = $imagePath
+        createdAtTicks = $null
+        commandLine = if ($null -ne $corrob) { $corrob.commandLine } else { $null }
+        parentPid = if ($null -ne $corrob) { $corrob.parentPid } else { $null }
+        error = "GET_PROCESS_TIMES_FAILED"
+      }
+      $res | ConvertTo-Json -Compress
+      exit 0
+    }
     $counters = if ($alive) { Get-ResourceCounters -ProcessIdValue $TargetPid } else { $null }
     $cpuMs = if ($alive) { [Arc160Win32Guard]::GetCpuTimeMs($handle) } else { -1 }
     $res = [ordered]@{
       ok = $true
       pid = $TargetPid
       alive = $alive
+      indeterminate = $false
       imagePath = $imagePath
       createdAtTicks = $createdTicks
       commandLine = if ($null -ne $corrob) { $corrob.commandLine } else { $null }

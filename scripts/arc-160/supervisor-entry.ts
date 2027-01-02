@@ -359,7 +359,7 @@ async function runSupervisor(): Promise<number> {
     const marker = readActiveTargetMarker();
     if (!marker) return null;
     const snap = await guard.inspectProcess(marker.pid);
-    if (!snap.alive) return null;
+    if (!snap.ok || snap.indeterminate || !snap.alive) return null;
     return ledger.registerProcess({
       role: 'qa-target',
       pid: marker.pid,
@@ -384,7 +384,7 @@ async function runSupervisor(): Promise<number> {
 
     for (const rec of alive) {
       const snap = await guard.inspectProcess(rec.pid);
-      if (!snap.alive) continue;
+      if (!snap.ok || snap.indeterminate || !snap.alive) continue;
       if (rec.createdAtTicks && snap.createdAtTicks && rec.createdAtTicks !== snap.createdAtTicks) continue;
       totalPriv += snap.privateMemoryMb ?? 0;
       totalHandles += snap.handleCount ?? 0;
