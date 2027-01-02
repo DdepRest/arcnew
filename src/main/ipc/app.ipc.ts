@@ -1,5 +1,4 @@
 import { ipcMain, app, BrowserWindow } from 'electron';
-import axios from 'axios';
 import { StorageManagerService } from '../services/storage-manager.service';
 import { DatabaseService } from '../services/database';
 import { secretVault } from '../services/security/secret-vault.service';
@@ -9,23 +8,11 @@ import {
   normalizeResetOptions
 } from '../../shared/config/reset-policy';
 
-export const GITHUB_RELEASES_URL =
-  'https://api.github.com/repos/DdepRest/ARC/releases/latest';
+import { ARC_GITHUB_RELEASES_API_URL, semverGt } from '../../shared/config/updater';
+import { autoUpdaterService } from '../services/auto-updater.service';
 
-export function semverGt(latest: string, current: string): boolean {
-  const cleanA = String(latest || '').trim().replace(/^v/i, '').split('-')[0];
-  const cleanB = String(current || '').trim().replace(/^v/i, '').split('-')[0];
-  const partsA = cleanA.split('.').map((n) => parseInt(n, 10) || 0);
-  const partsB = cleanB.split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(partsA.length, partsB.length, 3);
-  for (let i = 0; i < len; i++) {
-    const numA = partsA[i] ?? 0;
-    const numB = partsB[i] ?? 0;
-    if (numA > numB) return true;
-    if (numA < numB) return false;
-  }
-  return false;
-}
+export const GITHUB_RELEASES_URL = ARC_GITHUB_RELEASES_API_URL;
+export { semverGt };
 
 export function registerAppIpc() {
   ipcMain.handle('window:minimize', () => {
@@ -89,33 +76,23 @@ export function registerAppIpc() {
   });
 
   ipcMain.handle('app:check-updates', async () => {
-    try {
-      const response = await axios.get(GITHUB_RELEASES_URL, {
-        headers: { 'User-Agent': 'ARC-Desktop-App' },
-        timeout: 5000
-      });
+    return await autoUpdaterService.checkForUpdates({ autoDownload: true });
+  });
 
-      const rawTag = typeof response?.data?.tag_name === 'string' ? response.data.tag_name : '';
-      const latestVersion = rawTag.replace(/^v/i, '');
-      const currentVersion = app.getVersion();
-      const hasUpdate = latestVersion ? semverGt(latestVersion, currentVersion) : false;
-      const changelog = typeof response?.data?.body === 'string' ? response.data.body : '';
-      const downloadUrl = typeof response?.data?.html_url === 'string' ? response.data.html_url : '';
+  ipcMain.handle('app:get-update-state', () => {
+    return autoUpdaterService.getState();
+  });
 
-      return {
-        success: true,
-        hasUpdate,
-        currentVersion,
-        latestVersion,
-        changelog,
-        downloadUrl
-      };
-    } catch (_error) {
-      return {
-        success: false,
-        error: 'Network error or rate limit exceeded'
-      };
-    }
+  ipcMain.handle('app:download-update', async () => {
+    return await autoUpdaterService.downloadUpdate();
+  });
+
+  ipcMain.handle('app:cancel-update', () => {
+    return autoUpdaterService.cancelDownload();
+  });
+
+  ipcMain.handle('app:install-update', async () => {
+    return await autoUpdaterService.installUpdateNow();
   });
 
   ipcMain.handle('window:is-focused', () => {

@@ -39,6 +39,7 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'cancelBuiltinDownload',
   'cancelBuiltinModelDownload',
   'cancelSttDownload',
+  'cancelUpdateDownload',
   'cancelVoiceSetup',
   'checkBuiltinModel',
   'checkForUpdates',
@@ -75,6 +76,7 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'dialogUpdateSession',
   'downloadBuiltinModel',
   'downloadSttModel',
+  'downloadUpdate',
   'duckSystemAudio',
   'exportDataArchive',
   'exportDiagnostics',
@@ -104,9 +106,11 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'getTtsPresets',
   'getTtsServerStatus',
   'getTtsTier',
+  'getUpdateState',
   'getVkConnectionStatus',
   'getVoiceSetupStatus',
   'initializeBuiltinModel',
+  'installUpdateNow',
   'isWindowFocused',
   'launcherAddFolder',
   'launcherGetFolders',
@@ -191,6 +195,7 @@ const EXPECTED_API_KEYS: readonly (keyof ArcPreloadApi)[] = [
   'onUiNavigate',
   'onUiStopAudio',
   'onUiTimerAction',
+  'onUpdateStatus',
   'onVoiceSetupProgress',
   'onWake',
   'openDataFolder',
@@ -295,9 +300,9 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     expect(mockExposeInMainWorld).toHaveBeenCalledWith('api', expect.any(Object));
   });
 
-  it('exposes the exact 248-property public API surface (205 regular incl. 13 qa*, 42 on*, 1 nested clipboard)', () => {
+  it('exposes the exact 253-property public API surface (209 regular incl. 13 qa*, 43 on*, 1 nested clipboard)', () => {
     const actualKeys = Object.keys(exposedApi).sort();
-    expect(actualKeys).toHaveLength(248);
+    expect(actualKeys).toHaveLength(253);
     expect(actualKeys).toEqual([...EXPECTED_API_KEYS]);
 
     expect(typeof exposedApi.clipboard).toBe('object');
@@ -305,13 +310,13 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     expect(typeof exposedApi.clipboard.writeText).toBe('function');
 
     const nonClipboardKeys = actualKeys.filter((k) => k !== 'clipboard');
-    expect(nonClipboardKeys).toHaveLength(247);
+    expect(nonClipboardKeys).toHaveLength(252);
     for (const key of nonClipboardKeys) {
       expect(typeof (exposedApi as unknown as Record<string, unknown>)[key]).toBe('function');
     }
 
     const onMethods = actualKeys.filter((k) => /^on[A-Z]/.test(k));
-    expect(onMethods).toHaveLength(42);
+    expect(onMethods).toHaveLength(43);
 
     // Ensure the 3 stale declarations are absent from runtime
     expect('onAiModelTelemetry' in exposedApi).toBe(false);
@@ -334,11 +339,11 @@ describe('Preload Bridge Public Contract & Modular Composition (ARC-077.3)', () 
     }
   });
 
-  it('ensures all 42 on* methods strip the raw Electron event, forward payloads, and remove the exact listener on unsubscribe', () => {
+  it('ensures all 43 on* methods strip the raw Electron event, forward payloads, and remove the exact listener on unsubscribe', () => {
     const onMethods = Object.keys(exposedApi)
       .filter((k) => /^on[A-Z]/.test(k))
       .sort();
-    expect(onMethods).toHaveLength(42);
+    expect(onMethods).toHaveLength(43);
 
     const zeroArgMethods = new Set([
       'onAppModulesLoaded',

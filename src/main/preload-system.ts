@@ -100,6 +100,18 @@ export function createSystemPreloadApi(
       ),
     exportDataArchive: () => ipcRenderer.invoke('system:export-archive'),
     getAppVersion: () => ipcRenderer.invoke('app:version'),
-    checkForUpdates: () => ipcRenderer.invoke('app:check-updates')
+    checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
+    getUpdateState: () => ipcRenderer.invoke('app:get-update-state'),
+    downloadUpdate: () => ipcRenderer.invoke('app:download-update'),
+    cancelUpdateDownload: () => ipcRenderer.invoke('app:cancel-update'),
+    installUpdateNow: () => ipcRenderer.invoke('app:install-update'),
+    onUpdateStatus: (callback) => {
+      const subscription = (
+        _event: unknown,
+        state: import('../shared/config/updater').AutoUpdateState
+      ) => callback(state);
+      ipcRenderer.on('app:update-status', subscription);
+      return () => ipcRenderer.removeListener('app:update-status', subscription);
+    }
   };
 }

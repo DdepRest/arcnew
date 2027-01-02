@@ -251,6 +251,13 @@ export interface PreloadSystemApi {
     downloadUrl?: string;
     error?: string;
   }>;
+  getUpdateState: () => Promise<import('../../config/updater').AutoUpdateState>;
+  downloadUpdate: () => Promise<import('../../config/updater').UpdateActionResponse>;
+  cancelUpdateDownload: () => Promise<import('../../config/updater').UpdateActionResponse>;
+  installUpdateNow: () => Promise<import('../../config/updater').UpdateActionResponse>;
+  onUpdateStatus: (
+    callback: (state: import('../../config/updater').AutoUpdateState) => void
+  ) => PreloadUnsubscribe;
 }
 
 export interface PreloadTasksFilesApi {

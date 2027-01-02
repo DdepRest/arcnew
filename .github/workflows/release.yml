@@ -181,6 +181,7 @@ jobs:
             dist/ARC-Setup-${{ steps.meta.outputs.version }}-x64.exe.blockmap
             dist/ARC-Portable-${{ steps.meta.outputs.version }}-x64.exe
             dist/SHA256SUMS.txt
+            dist/latest.yml
             dist/ARTIFACT_VERIFICATION.json
             dist/sbom-cyclonedx.json
             THIRD_PARTY_NOTICES.md
@@ -222,6 +223,7 @@ jobs:
             "dist/ARC-Setup-$env:VERSION-x64.exe.blockmap" `
             "dist/ARC-Portable-$env:VERSION-x64.exe" `
             "dist/SHA256SUMS.txt" `
+            "dist/latest.yml" `
             "dist/ARTIFACT_VERIFICATION.json" `
             "dist/sbom-cyclonedx.json" `
             "THIRD_PARTY_NOTICES.md" `
@@ -375,6 +377,7 @@ jobs:
             "ARTIFACT_VERIFICATION.json" \
             "SHA256SUMS.txt" \
             "THIRD_PARTY_NOTICES.md" \
+            "latest.yml" \
             "sbom-cyclonedx.json" | sort | paste -sd, -)"
 
           if [ "$REMAINING_ASSETS" != "$EXPECTED_ASSETS" ]; then

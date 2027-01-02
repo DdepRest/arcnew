@@ -779,7 +779,8 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
         import('./components/sections/system/diagnostic-center.config'),
       './components/sections/system/storage-db-presentation': () =>
         import('./components/sections/system/storage-db-presentation'),
-      '../../../shared/config/build-metadata': () => import('../../../shared/config/build-metadata')
+      '../../../shared/config/build-metadata': () => import('../../../shared/config/build-metadata'),
+      '../../../shared/config/updater': () => import('../../../shared/config/updater')
     };
 
     const tsModulesByAbsPath = new Map<string, unknown>();

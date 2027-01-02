@@ -36,8 +36,10 @@
     "gate": "npm run lint && npm run lint:strict && npm run check-boundaries && npm run check-visual-constitution && npm run test && npm run build && npm run check-sizes",
     "rebuild:electron": "node scripts/postinstall-check.js --force-electron",
     "postinstall": "node scripts/postinstall-check.js",
+    "generate:installer-assets": "node scripts/generate-installer-assets.cjs build",
     "dist:win": "npm run build && npx electron-builder --win --dir --publish never",
-    "pack:win": "npm run build && npx electron-builder --win --publish never"
+    "pack:win": "node scripts/generate-installer-assets.cjs build && npm run build && npx electron-builder --win --publish never",
+    "build:setup": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-setup.ps1"
   },
   "packageManager": "npm@10.8.2",
   "engines": {
@@ -51,6 +53,14 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "DdepRest",
+        "repo": "arcnew",
+        "releaseType": "release"
+      }
+    ],
     "files": [
       "out/**/*",
       "package.json",
@@ -172,6 +182,15 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "include": "build/installer.nsh",
+      "installerLanguages": [
+        "ru_RU",
+        "en_US"
+      ],
+      "language": "1049",
       "shortcutName": "A.R.C.",
       "uninstallDisplayName": "A.R.C. ${version}",
       "oneClick": false,

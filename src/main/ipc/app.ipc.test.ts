@@ -87,13 +87,13 @@ describe('app.ipc Channels', () => {
     expect(ver).toBe('1.0.0');
   });
 
-  it('app:check-updates queries DdepRest/ARC and returns hasUpdate: true when latest tag is newer than current', async () => {
-    expect(GITHUB_RELEASES_URL).toBe('https://api.github.com/repos/DdepRest/ARC/releases/latest');
+  it('app:check-updates queries DdepRest/arcnew and returns hasUpdate: true when latest tag is newer than current', async () => {
+    expect(GITHUB_RELEASES_URL).toBe('https://api.github.com/repos/DdepRest/arcnew/releases/latest');
     const mockResponse = {
       data: {
         tag_name: 'v1.1.0',
         body: 'Release notes for 1.1.0',
-        html_url: 'https://github.com/DdepRest/ARC/releases/tag/v1.1.0'
+        html_url: 'https://github.com/DdepRest/arcnew/releases/tag/v1.1.0'
       }
     };
     (axios.get as any).mockResolvedValueOnce(mockResponse);
@@ -109,7 +109,7 @@ describe('app.ipc Channels', () => {
       currentVersion: '1.0.0',
       latestVersion: '1.1.0',
       changelog: 'Release notes for 1.1.0',
-      downloadUrl: 'https://github.com/DdepRest/ARC/releases/tag/v1.1.0'
+      downloadUrl: 'https://github.com/DdepRest/arcnew/releases/tag/v1.1.0'
     });
   });
 
@@ -118,7 +118,7 @@ describe('app.ipc Channels', () => {
       data: {
         tag_name: 'v1.0.0',
         body: 'Initial release',
-        html_url: 'https://github.com/DdepRest/ARC/releases/tag/v1.0.0'
+        html_url: 'https://github.com/DdepRest/arcnew/releases/tag/v1.0.0'
       }
     };
     (axios.get as any).mockResolvedValueOnce(mockResponse);
@@ -132,7 +132,7 @@ describe('app.ipc Channels', () => {
       currentVersion: '1.0.0',
       latestVersion: '1.0.0',
       changelog: 'Initial release',
-      downloadUrl: 'https://github.com/DdepRest/ARC/releases/tag/v1.0.0'
+      downloadUrl: 'https://github.com/DdepRest/arcnew/releases/tag/v1.0.0'
     });
   });
 
@@ -146,6 +146,13 @@ describe('app.ipc Channels', () => {
       success: false,
       error: 'Network error or rate limit exceeded'
     });
+  });
+
+  it('registers auto-updater state, download, cancel, and install IPC channels', () => {
+    expect(handlers.get('app:get-update-state')).toBeDefined();
+    expect(handlers.get('app:download-update')).toBeDefined();
+    expect(handlers.get('app:cancel-update')).toBeDefined();
+    expect(handlers.get('app:install-update')).toBeDefined();
   });
 
   it('system:export-archive delegates to StorageManagerService.exportDataArchive with sender window', async () => {

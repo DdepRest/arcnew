@@ -31,6 +31,7 @@ import { logger } from '../utils/logger';
 import { resolveAppWindowIconPath } from '../utils/app-icon.util';
 import { approvalService } from '../services/approval.service';
 import { qaCoordinator } from '../services/qa/qa-coordinator';
+import { autoUpdaterService } from '../services/auto-updater.service';
 
 export interface NormalAppBootstrapOptions {
   isQaTarget?: boolean;
@@ -290,6 +291,7 @@ export function bootstrapNormalApp(options?: NormalAppBootstrapOptions): void {
     powerMonitor.on('resume', () => macroScheduler.checkNow());
     powerMonitor.on('unlock-screen', () => macroScheduler.checkNow());
     vkWebSocketServer.start();
+    autoUpdaterService.startScheduler();
 
     setTimeout(() => {
       (async () => {
@@ -338,6 +340,7 @@ export function bootstrapNormalApp(options?: NormalAppBootstrapOptions): void {
     if (!isQaTarget) {
       macroScheduler.stop();
       dialogTrashScheduler.stop();
+      autoUpdaterService.stopScheduler();
     }
     if (isQuitting) return;
     e.preventDefault();

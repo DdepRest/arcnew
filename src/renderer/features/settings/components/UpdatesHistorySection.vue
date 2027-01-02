@@ -227,7 +227,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useSettingsStore } from '../stores/settings.store';
 import { useSettingsNav, resolveTabAndSection } from '../composables/useSettingsNav';
 import SettingsSectionHeader from './SettingsSectionHeader.vue';
@@ -242,9 +242,11 @@ import {
   CHANGE_TYPE_META,
   getUpdatesPresentation,
   filterReleaseEntries,
+  mapAutoUpdatePhaseToCheckState,
   type UpdatesFilterId,
   type UpdateCheckState
 } from '../logic/updates-status';
+import type { AutoUpdateState } from '../../../../shared/config/updater';
 import { Copy, Check, Search, X, ChevronDown, ClipboardList, Sparkles } from 'lucide-vue-next';
 
 const VALID_SECTIONS = ['section-updates-latest', 'section-updates-timeline'] as const;
@@ -284,12 +286,7 @@ watch(currentSectionId, async (newSec) => {
   }
 });
 
-onMounted(() => {
-  if (scrollContainer.value && !store.pendingHighlightId && !store.pendingHighlightQuery) {
-    scrollContainer.value.scrollTop = getSectionScroll(currentSectionId.value);
-  }
-});
-
+let unsubscribeUpdateStatus: (() => void) | null = null;
 const activeFilter = ref<UpdatesFilterId>('all');
 const filterQuery = ref('');
 const isChecking = ref(false);
@@ -298,6 +295,7 @@ const lastCheckedTime = ref('');
 const checkState = ref<UpdateCheckState>('idle');
 const latestVersion = ref('');
 const updateError = ref('');
+const downloadPercent = ref(0);
 const expandedVersions = ref<Record<string, boolean>>({ [CURRENT_ARC_VERSION]: true, '1.0.11': true });
 
 const totalChangesCount = computed(() => ARC_RELEASES.reduce((acc, r) => acc + r.changes.length, 0));
@@ -312,12 +310,44 @@ const presentation = computed(() => getUpdatesPresentation({
   currentVersion: CURRENT_ARC_VERSION,
   currentBuild: CURRENT_ARC_BUILD,
   releasesCount: ARC_RELEASES.length,
-  totalChangesCount: totalChangesCount.value
+  totalChangesCount: totalChangesCount.value,
+  downloadPercent: downloadPercent.value
 }));
 
 const headerStatus = computed(() => presentation.value.headerStatus);
 const summaryItems = computed(() => presentation.value.summaryItems);
 const filteredReleases = computed(() => filterReleaseEntries(ARC_RELEASES, activeFilter.value, filterQuery.value));
+
+function applyLiveUpdateState(next?: AutoUpdateState | null) {
+  if (!next || typeof next !== 'object') return;
+  checkState.value = mapAutoUpdatePhaseToCheckState(next.phase);
+  isChecking.value = next.phase === 'checking';
+  latestVersion.value = next.latestVersion || '';
+  updateError.value = next.error || '';
+  downloadPercent.value = next.percent || 0;
+  if (next.lastCheckedAt) {
+    const dt = new Date(next.lastCheckedAt);
+    lastCheckedTime.value = Number.isNaN(dt.getTime()) ? '' : dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  }
+}
+
+onMounted(async () => {
+  if (scrollContainer.value && !store.pendingHighlightId && !store.pendingHighlightQuery) {
+    scrollContainer.value.scrollTop = getSectionScroll(currentSectionId.value);
+  }
+  const api = typeof window !== 'undefined' ? (window as any).api : null;
+  if (!api) { checkState.value = 'no-ipc'; return; }
+  if (typeof api.onUpdateStatus === 'function') {
+    unsubscribeUpdateStatus = api.onUpdateStatus((next: AutoUpdateState) => applyLiveUpdateState(next));
+  }
+  if (typeof api.getUpdateState === 'function') {
+    try { applyLiveUpdateState(await api.getUpdateState()); } catch {}
+  }
+});
+
+onUnmounted(() => {
+  if (unsubscribeUpdateStatus) { unsubscribeUpdateStatus(); unsubscribeUpdateStatus = null; }
+});
 
 function toggleExpand(version: string) {
   expandedVersions.value[version] = !expandedVersions.value[version];
@@ -326,30 +356,19 @@ function toggleExpand(version: string) {
 async function checkForUpdates() {
   if (isChecking.value) return;
   const api = typeof window !== 'undefined' ? (window as any).api : null;
-  if (!api || typeof api.checkForUpdates !== 'function') {
-    checkState.value = 'no-ipc';
-    return;
-  }
-
+  if (!api || typeof api.checkForUpdates !== 'function') { checkState.value = 'no-ipc'; return; }
   isChecking.value = true;
   updateError.value = '';
   try {
     const res = await api.checkForUpdates();
+    if (typeof api.getUpdateState === 'function') { applyLiveUpdateState(await api.getUpdateState()); return; }
     lastCheckedTime.value = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    if (res?.success) {
-      if (res.hasUpdate) {
-        checkState.value = 'update-available';
-        latestVersion.value = res.latestVersion || '';
-      } else {
-        checkState.value = 'up-to-date';
-      }
-    } else {
-      checkState.value = 'error';
-      updateError.value = res?.error || (isEn.value ? 'Update check failed' : 'Не удалось проверить обновления');
-    }
+    checkState.value = res?.success ? (res.hasUpdate ? 'update-available' : 'up-to-date') : 'error';
+    if (res?.hasUpdate) latestVersion.value = res.latestVersion || '';
+    else if (!res?.success) updateError.value = res?.error || 'Update check failed';
   } catch (err: any) {
     checkState.value = 'error';
-    updateError.value = err?.message || (isEn.value ? 'Update check failed' : 'Не удалось проверить обновления');
+    updateError.value = err?.message || 'Update check failed';
   } finally {
     isChecking.value = false;
   }
