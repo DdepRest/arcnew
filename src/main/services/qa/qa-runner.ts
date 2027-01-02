@@ -7,6 +7,7 @@ import { resolveQaCommand } from './qa-command-registry';
 import type { QaLibraryStore } from './qa-library-store';
 import { runQaProcess } from './qa-process-runner';
 import type { QaTargetManager } from './qa-target-manager';
+import type { Arc160GateBinding } from '../../../shared/qa/qa-acceptance-control';
 
 const COMMAND_SET = new Set<string>(QA_COMMAND_ACTIONS);
 
@@ -17,6 +18,8 @@ export interface QaRunnerDependencies {
   onRunCompleted?: (run: QaRunRecord) => void;
   onLog?: (message: string) => void;
   processRunner?: typeof runQaProcess;
+  hostInstanceId?: string | null;
+  acceptanceGateBinding?: Arc160GateBinding;
 }
 
 function aggregateRunStatus(cases: readonly QaCaseResult[], interrupted: boolean): QaStatus {
@@ -251,6 +254,31 @@ export class QaRunner {
           stepEvidenceMap.set(step.id, ev);
           this.deps.store.saveRun(run);
           this.deps.onRunUpdated?.(run);
+
+          if (typeof __ARC_QA_ACCEPTANCE__ !== 'undefined' && __ARC_QA_ACCEPTANCE__ && step.action === 'target.start' && ev.status === 'PASS') {
+            const activeTarget = this.deps.targetManager.getActiveTarget();
+            if (activeTarget) {
+              const { readGateBindingFromEnv, waitAtAcceptanceGate } = await import('./acceptance/acceptance-gate');
+              const binding = this.deps.acceptanceGateBinding ?? readGateBindingFromEnv() ?? undefined;
+              if (binding) {
+                const gateRes = await waitAtAcceptanceGate({
+                  runId: run.runId,
+                  stepId: step.id,
+                  hostInstanceId: this.deps.hostInstanceId ?? null,
+                  targetPid: activeTarget.pid,
+                  targetUserDataDir: activeTarget.userDataDir,
+                  runStatus: run.status,
+                  signal,
+                  bindingOverride: binding
+                });
+                if (!gateRes.ok) {
+                  const gateErr = 'error' in gateRes ? gateRes.error : 'GATE_ERROR';
+                  this.deps.onLog?.(`Acceptance gate ${gateRes.status}: ${gateErr}`);
+                  if (gateRes.status === 'ABORTED') break;
+                }
+              }
+            }
+          }
 
           if (ev.status === 'INTERRUPTED') break;
           if (ev.status === 'FAIL' && step.critical) {

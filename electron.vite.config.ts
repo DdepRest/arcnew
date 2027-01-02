@@ -13,6 +13,12 @@ const buildDefines = {
   '__APP_VERSION__': JSON.stringify(buildMetadata.version),
 };
 
+const isArcQaAcceptanceBuild = process.env.ARC_QA_ACCEPTANCE === '1';
+const mainBuildDefines = {
+  ...buildDefines,
+  '__ARC_QA_ACCEPTANCE__': JSON.stringify(isArcQaAcceptanceBuild),
+};
+
 function cspHtmlPlugin() {
   return {
     name: 'csp-html-transform',
@@ -30,7 +36,7 @@ function cspHtmlPlugin() {
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    define: buildDefines,
+    define: mainBuildDefines,
     resolve: {
       alias: {
         'sharp': resolve(__dirname, 'src/main/empty.ts')

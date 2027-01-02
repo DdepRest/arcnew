@@ -34,6 +34,7 @@ export async function startQaHostServer(options: StartQaHostServerOptions): Prom
   const runner = new QaRunner({
     store,
     targetManager,
+    hostInstanceId: lock.meta.instanceId,
     onRunUpdated: (run) => pipe?.broadcastEvent('run-updated', run),
     onRunCompleted: (run) => pipe?.broadcastEvent('run-completed', run),
     onLog: (message) => pipe?.broadcastEvent('log', { message })

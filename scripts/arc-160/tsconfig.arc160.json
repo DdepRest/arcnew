@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": [
+    "./*.ts",
+    "../../src/shared/qa/qa-acceptance-control.ts",
+    "../../src/shared/qa/qa-protocol.ts",
+    "../../src/shared/qa/qa-plan.schema.ts",
+    "../../src/shared/qa/qa-assertion.ts",
+    "../../src/shared/qa/qa.types.ts",
+    "../../src/main/services/qa/qa-paths.util.ts"
+  ]
+}

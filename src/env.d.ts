@@ -4,6 +4,7 @@ declare const __BUILD_COMMIT__: string;
 declare const __BUILD_COMMIT_FULL__: string;
 declare const __BUILD_COMMIT_SOURCE__: string;
 declare const __APP_VERSION__: string;
+declare const __ARC_QA_ACCEPTANCE__: boolean;
 
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'

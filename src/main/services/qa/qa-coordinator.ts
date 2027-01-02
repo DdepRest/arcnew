@@ -25,14 +25,73 @@ import { buildFullRegressionPlan } from './qa-regression-planner';
 import { collectQaWorkspaceContext, validateAndBindWorkspace, type QaWorkspaceBindingInternal } from './qa-workspace-context';
 
 class QaCoordinator {
+  private qaRootOverride: string | null = null;
   private paths: QaPaths | null = null;
   private boundWorkspace: QaWorkspaceBindingInternal | null = null;
   private clientInstance: QaHostClient | null = null;
   private storeInstance: QaLibraryStore | null = null;
   private mainEntryPath?: string;
 
+  public setQaRootOverride(root: string): QaResult<{ qaRoot: string }> {
+    if (typeof root !== 'string' || !root.trim() || root.includes('\0') || !path.isAbsolute(root)) {
+      return { ok: false, error: 'INVALID_QA_ROOT', message: 'QA root override must be an absolute path.' };
+    }
+    if (this.qaRootOverride !== null) {
+      return { ok: false, error: 'QA_ROOT_ALREADY_SET', message: 'QA root override cannot be set more than once.' };
+    }
+    if (this.paths !== null) {
+      return { ok: false, error: 'QA_PATHS_ALREADY_INITIALIZED', message: 'QA paths were already initialized before override.' };
+    }
+    if (this.storeInstance !== null || this.clientInstance !== null) {
+      return { ok: false, error: 'QA_COORDINATOR_ALREADY_INITIALIZED', message: 'QA store or client was already initialized before override.' };
+    }
+    const resolved = path.resolve(root);
+    this.qaRootOverride = resolved;
+    this.paths = getQaPaths(resolved);
+    return { ok: true, value: { qaRoot: this.paths.qaRoot } };
+  }
+
+  public async setBoundWorkspaceForAcceptance(workspaceDir: string): Promise<QaResult<QaBoundWorkspace>> {
+    if (typeof __ARC_QA_ACCEPTANCE__ === 'undefined' || !__ARC_QA_ACCEPTANCE__) {
+      return { ok: false, error: 'ACCEPTANCE_MODE_DISABLED', message: 'Acceptance workspace binding is unavailable in production builds.' };
+    }
+    if (this.boundWorkspace !== null) {
+      return { ok: false, error: 'ACCEPTANCE_WORKSPACE_ALREADY_BOUND', message: 'Acceptance workspace is already bound.' };
+    }
+    const acceptanceCfg = await import('./acceptance/acceptance-config');
+    if (!acceptanceCfg.isAcceptanceSessionActive()) {
+      return { ok: false, error: 'ACCEPTANCE_SESSION_NOT_ACTIVE', message: 'Acceptance session must be active before binding workspace.' };
+    }
+    const pathCheck = acceptanceCfg.validateAcceptanceWorkspacePath(workspaceDir);
+    if (!pathCheck.ok) {
+      return { ok: false, error: 'WORKSPACE_INVALID', message: (pathCheck as { ok: false; error: string }).error };
+    }
+    const validated = validateAndBindWorkspace(pathCheck.resolved);
+    if (!validated.ok || !validated.value) {
+      return { ok: false, error: validated.error, message: validated.message };
+    }
+    const marked = acceptanceCfg.markAcceptanceWorkspaceBound();
+    if (!marked.ok) {
+      return { ok: false, error: 'ACCEPTANCE_WORKSPACE_ALREADY_BOUND', message: (marked as { ok: false; error: string }).error };
+    }
+    this.boundWorkspace = validated.value;
+    return { ok: true, value: validated.value.workspace };
+  }
+
+  public getBoundWorkspaceStatusForAcceptance(): {
+    bound: boolean;
+    qaRoot: string;
+    workspace: QaBoundWorkspace | null;
+  } {
+    return {
+      bound: this.boundWorkspace !== null,
+      qaRoot: this.getPaths().qaRoot,
+      workspace: this.boundWorkspace ? this.boundWorkspace.workspace : null
+    };
+  }
+
   private getPaths(): QaPaths {
-    if (!this.paths) this.paths = getQaPaths();
+    if (!this.paths) this.paths = getQaPaths(this.qaRootOverride ?? undefined);
     return this.paths;
   }
 
