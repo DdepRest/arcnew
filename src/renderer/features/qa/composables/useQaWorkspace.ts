@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, toRaw } from 'vue';
 import type { QaTestPlanV1 } from '../../../../shared/qa/qa-plan.schema';
 import type {
   QaBoundWorkspace,
@@ -184,11 +184,14 @@ export function useQaWorkspace() {
     busy.value = true;
     try {
       const modelSettings = await getModelSettingsSnapshot();
+      const plainPlan = plannedTest.value
+        ? (JSON.parse(JSON.stringify(toRaw(plannedTest.value))) as QaTestPlanV1)
+        : undefined;
       const res = await window.api.qaStartRun({
         taskId: taskId.value.trim(),
         description: description.value.trim(),
         mode: mode.value,
-        plan: plannedTest.value ?? undefined,
+        plan: plainPlan,
         modelSettings
       });
       if (res.ok && res.value) {
@@ -198,6 +201,11 @@ export function useQaWorkspace() {
       } else {
         errorMessage.value = res.message ?? String(res.error);
       }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      errorMessage.value = detail
+        ? `Не удалось запустить проверку: ${detail}`
+        : 'Не удалось запустить проверку из-за ошибки передачи данных.';
     } finally {
       busy.value = false;
     }
