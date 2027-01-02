@@ -94,14 +94,40 @@ $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $SumsPath = Join-Path $DistDir "SHA256SUMS.txt"
 [System.IO.File]::WriteAllText($SumsPath, ($SumLines -join "`n") + "`n", $Utf8NoBom)
 
-$SizeMb = [Math]::Round(((Get-Item $SetupExePath).Length / 1MB), 2)
+$LatestYmlPath = Join-Path $DistDir "latest.yml"
+if (-not (Test-Path $LatestYmlPath)) {
+  throw "Expected updater manifest was not produced: $LatestYmlPath"
+}
+$SetupItem = Get-Item $SetupExePath
+$SetupBytes = [int64]$SetupItem.Length
+$Sha512Alg = [System.Security.Cryptography.SHA512]::Create()
+$SetupStream = [System.IO.File]::OpenRead($SetupExePath)
+try { $SetupSha512 = [Convert]::ToBase64String($Sha512Alg.ComputeHash($SetupStream)) } finally { $SetupStream.Dispose(); $Sha512Alg.Dispose() }
+$LatestText = Get-Content -Raw -Path $LatestYmlPath -Encoding UTF8
+if ($LatestText -notmatch "(?m)^version:\s*['""]?$([regex]::Escape($Version))['""]?\s*$") {
+  throw "latest.yml version does not match package.json version ($Version)."
+}
+if ($LatestText -notmatch "(?m)^path:\s*['""]?$([regex]::Escape($SetupExeName))['""]?\s*$") {
+  throw "latest.yml path does not match installer filename ($SetupExeName)."
+}
+if ($LatestText -notmatch "(?m)^\s*-\s*url:\s*['""]?$([regex]::Escape($SetupExeName))['""]?\s*$") {
+  throw "latest.yml files[].url does not match installer filename ($SetupExeName)."
+}
+if ($LatestText -notmatch "(?m)^sha512:\s*['""]?$([regex]::Escape($SetupSha512))['""]?\s*$") {
+  throw "latest.yml sha512 does not match actual SHA-512 of $SetupExeName."
+}
+if ($LatestText -match "(?m)^\s+size:\s*(\d+)\s*$" -and [int64]$Matches[1] -ne $SetupBytes) {
+  throw "latest.yml size ($($Matches[1])) does not match actual installer size ($SetupBytes)."
+}
+
+$SizeMb = [Math]::Round(($SetupBytes / 1MB), 2)
 Write-Host ""
 Write-Host "BUILD COMPLETE" -ForegroundColor Green
 Write-Host "  Installer : $SetupExePath ($SizeMb MB)"
 Write-Host "  SHA-256   : $SetupHash"
+Write-Host "  SHA-512   : $SetupSha512 (verified against latest.yml)"
 Write-Host "  Manifest  : $SumsPath"
-$LatestYmlPath = Join-Path $DistDir "latest.yml"
-if (Test-Path $LatestYmlPath) { Write-Host "  Updater   : $LatestYmlPath" }
+Write-Host "  Updater   : $LatestYmlPath (version, path, sha512, size verified)"
 
 if ($PublishDraft) {
   $TagName = "v$Version"

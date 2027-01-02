@@ -279,12 +279,16 @@ export class AutoUpdaterService {
     if (!this.deps.isPackaged()) {
       return { success: false, state: this.getState(), error: 'Автоустановка доступна только в установленной версии A.R.C.' };
     }
+    if (this.state.phase === 'installing') {
+      return { success: false, state: this.getState(), error: 'Запуск установщика уже выполняется.' };
+    }
     if (this.state.phase !== 'ready' || !this.cachedFilePath || !this.verifiedHashSpec) {
       return { success: false, state: this.getState(), error: 'Проверенный установщик ещё не готов к запуску.' };
     }
+    let resolved = '';
     try {
       const updatesDir = this.getUpdatesDir();
-      const resolved = path.resolve(this.cachedFilePath);
+      resolved = path.resolve(this.cachedFilePath);
       if (!resolved.startsWith(updatesDir + path.sep) || !fs.existsSync(resolved)) {
         throw new Error('Файл обновления не найден в защищённом каталоге.');
       }
@@ -292,13 +296,23 @@ export class AutoUpdaterService {
       if (!(await this.verifyDigest(resolved, this.verifiedHashSpec))) {
         throw new Error('Файл обновления был изменён. Повторите загрузку.');
       }
-      this.setState({ phase: 'installing', error: '' });
-      this.deps.spawnInstaller(resolved, buildNsisUpdateArgs(this.deps.getInstallDir(), true));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : sanitizeError(err) || 'Не удалось проверить установщик.';
+      this.setState({ phase: 'error', canAutoInstall: false, error: message });
+      return { success: false, state: this.getState(), error: message };
+    }
+
+    this.setState({ phase: 'installing', error: '' });
+    try {
+      // Only quit A.R.C. after the OS confirms installer process creation with a valid PID.
+      await this.deps.spawnInstaller(resolved, buildNsisUpdateArgs(this.deps.getInstallDir(), true));
       this.deps.quitApp();
       return { success: true, state: this.getState() };
     } catch (err) {
-      const message = err instanceof Error ? err.message : sanitizeError(err) || 'Не удалось запустить установщик.';
-      this.setState({ phase: 'error', canAutoInstall: false, error: message });
+      const rawMsg = err instanceof Error ? err.message : sanitizeError(err) || 'Не удалось запустить установщик.';
+      const message = `Не удалось запустить установщик: ${rawMsg}`;
+      this.setState({ phase: 'error', canAutoInstall: true, error: message });
+      console.warn(`[AutoUpdater] Installer spawn failed: ${sanitizeError(err)}`);
       return { success: false, state: this.getState(), error: message };
     }
   }

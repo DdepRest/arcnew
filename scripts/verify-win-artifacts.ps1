@@ -350,6 +350,32 @@ if ($nsisHash -eq $portableHash) {
   throw "NSIS and Portable artifacts have identical SHA-256 ($nsisHash); target collision detected."
 }
 
+$sha512Alg = [System.Security.Cryptography.SHA512]::Create()
+$nsisStream = [System.IO.File]::OpenRead($nsisPath)
+try { $nsisSha512 = [Convert]::ToBase64String($sha512Alg.ComputeHash($nsisStream)) } finally { $nsisStream.Dispose(); $sha512Alg.Dispose() }
+
+$latestYmlPath = Join-Path $absDistDir "latest.yml"
+$latestYmlVerified = $false
+if (Test-Path $latestYmlPath) {
+  $latestYmlText = Get-Content -Raw -Path $latestYmlPath -Encoding UTF8
+  if ($latestYmlText -notmatch "(?m)^version:\s*['""]?$([regex]::Escape($version))['""]?\s*$") {
+    throw "latest.yml version does not match package.json version ($version)."
+  }
+  if ($latestYmlText -notmatch "(?m)^path:\s*['""]?$([regex]::Escape($nsisName))['""]?\s*$") {
+    throw "latest.yml path does not match NSIS filename ($nsisName)."
+  }
+  if ($latestYmlText -notmatch "(?m)^\s*-\s*url:\s*['""]?$([regex]::Escape($nsisName))['""]?\s*$") {
+    throw "latest.yml files[].url does not match NSIS filename ($nsisName)."
+  }
+  if ($latestYmlText -notmatch "(?m)^sha512:\s*['""]?$([regex]::Escape($nsisSha512))['""]?\s*$") {
+    throw "latest.yml sha512 does not match actual SHA-512 of $nsisName."
+  }
+  if ($latestYmlText -match "(?m)^\s+size:\s*(\d+)\s*$" -and [int64]$Matches[1] -ne [int64]$nsisPe.Length) {
+    throw "latest.yml size ($($Matches[1])) does not match actual NSIS size ($($nsisPe.Length))."
+  }
+  $latestYmlVerified = $true
+}
+
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $sumsPath = Join-Path $absDistDir "SHA256SUMS.txt"
 $sumLines = @("$nsisHash  $nsisName", "$portableHash  $portableName")
@@ -375,8 +401,9 @@ $verificationReport = [ordered]@{
   productName          = $productName
   overallSigningStatus = $overallSigningStatus
   requireSigned        = [bool]$RequireSigned
+  latestYmlVerified    = $latestYmlVerified
   artifacts            = [ordered]@{
-    nsis     = [ordered]@{ file = $nsisName; sha256 = $nsisHash; size = $nsisPe.Length; machine = $nsisPe.MachineHex; versionInfo = $nsisVer; signature = $nsisSig }
+    nsis     = [ordered]@{ file = $nsisName; sha256 = $nsisHash; sha512 = $nsisSha512; size = $nsisPe.Length; machine = $nsisPe.MachineHex; versionInfo = $nsisVer; signature = $nsisSig }
     portable = [ordered]@{ file = $portableName; sha256 = $portableHash; size = $portablePe.Length; machine = $portablePe.MachineHex; versionInfo = $portableVer; signature = $portableSig }
     mainExe  = [ordered]@{ file = "win-unpacked/$mainExeName"; size = $mainPe.Length; machine = $mainPe.MachineHex; versionInfo = $mainVer; signature = $mainSig }
   }
@@ -389,8 +416,9 @@ Write-Host ("NSIS     : {0} | Size: {1} bytes ({2:N2} MB) | Machine: {3} | Overl
 Write-Host ("Portable : {0} | Size: {1} bytes ({2:N2} MB) | Machine: {3} | Overlay: {4} bytes | Sig: {5} | SHA256: {6}" -f $portableName, $portablePe.Length, ($portablePe.Length / 1MB), $portablePe.MachineHex, $portablePe.OverlayBytes, $portableSig.Classification, $portableHash)
 Write-Host ("Main EXE : win-unpacked/{0} | Size: {1} bytes ({2:N2} MB) | Machine: {3} | Product: {4} | Ver: {5} | Sig: {6}" -f $mainExeName, $mainPe.Length, ($mainPe.Length / 1MB), $mainPe.MachineHex, $mainVer.ProductName, $mainVer.ProductVersion, $mainSig.Classification)
 Write-Host ("Blockmap : {0} | Size: {1} bytes" -f $nsisBlockmapName, $blockmapLength)
+Write-Host ("Updater  : latest.yml verified = {0}" -f $latestYmlVerified)
 Write-Host ("Signing  : {0} (honest Authenticode status via Get-AuthenticodeSignature)" -f $overallSigningStatus)
-Write-Host "Verified guarantees: (1) PE headers, section bounds, and Main EXE VersionInfo are valid; (2) NSIS and Portable carry non-empty PE overlays; (3) SHA-256 digests are distinct; (4) Authenticode signature status is inspected honestly."
+Write-Host "Verified guarantees: (1) PE headers, section bounds, and Main EXE VersionInfo are valid; (2) NSIS and Portable carry non-empty PE overlays; (3) SHA-256 digests are distinct; (4) Authenticode signature status is inspected honestly; (5) latest.yml matches NSIS version/path/url/sha512/size when present."
 Write-Host "Note: Structural PE + Authenticode verification does not verify runtime launch; interactive launch/shortcut/uninstall QA is covered by Windows QA."
 
 if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT)) {

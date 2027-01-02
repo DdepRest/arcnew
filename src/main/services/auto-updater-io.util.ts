@@ -30,12 +30,80 @@ export interface AutoUpdaterDeps {
     signal: AbortSignal,
     onProgress: (downloadedBytes: number, totalBytes: number, bytesPerSecond: number) => void
   ) => Promise<number>;
-  spawnInstaller: (exePath: string, args: string[]) => void;
+  spawnInstaller: (exePath: string, args: string[]) => Promise<void>;
   quitApp: () => void;
   broadcastState: (state: AutoUpdateState) => void;
   notifyReadyToast: (version: string) => void;
   minInstallerBytes: number;
   platform: NodeJS.Platform;
+}
+
+export const ARC_INSTALLER_SPAWN_TIMEOUT_MS = 10000;
+
+/**
+ * Spawns the installer detached without a shell and resolves ONLY after Node emits
+ * `spawn` with a valid PID. Synchronous throws, `error` events (ENOENT/EACCES/EPERM),
+ * and spawn confirmation timeouts reject cleanly without throwing uncaught exceptions.
+ */
+export function spawnInstallerDetached(
+  exePath: string,
+  args: string[],
+  timeoutMs = ARC_INSTALLER_SPAWN_TIMEOUT_MS
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let child: ReturnType<typeof spawn> | null = null;
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (err) {
+        reject(err);
+      } else {
+        child?.unref();
+        resolve();
+      }
+    };
+
+    try {
+      child = spawn(exePath, args, {
+        detached: true,
+        stdio: 'ignore',
+        shell: false,
+        windowsHide: false
+      });
+    } catch (err) {
+      finish(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+
+    // Keep an error listener attached permanently so late async errors never crash the app.
+    child.on('error', (err) => {
+      if (!settled) {
+        finish(err instanceof Error ? err : new Error(String(err)));
+      } else {
+        console.warn(`[AutoUpdater] Installer child error after spawn: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+
+    child.once('spawn', () => {
+      if (typeof child?.pid !== 'number' || child.pid <= 0) {
+        finish(new Error('Установщик не получил идентификатор процесса (PID).'));
+        return;
+      }
+      finish();
+    });
+
+    timer = setTimeout(() => {
+      finish(new Error('Истекло время ожидания подтверждения запуска установщика.'));
+    }, timeoutMs);
+    timer.unref?.();
+  });
 }
 
 export function validateRedirectUrl(options: { href?: string; protocol?: string; hostname?: string }): void {
@@ -180,10 +248,7 @@ export function createDefaultAutoUpdaterDeps(): AutoUpdaterDeps {
 
       return downloadedBytes;
     },
-    spawnInstaller: (exePath: string, args: string[]) => {
-      const child = spawn(exePath, args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
-      child.unref();
-    },
+    spawnInstaller: (exePath: string, args: string[]) => spawnInstallerDetached(exePath, args),
     quitApp: () => { if (app && typeof app.quit === 'function') app.quit(); },
     broadcastState: defaultBroadcastState,
     notifyReadyToast: defaultNotifyReadyToast,
