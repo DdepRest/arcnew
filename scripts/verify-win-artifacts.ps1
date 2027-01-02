@@ -355,26 +355,15 @@ $nsisStream = [System.IO.File]::OpenRead($nsisPath)
 try { $nsisSha512 = [Convert]::ToBase64String($sha512Alg.ComputeHash($nsisStream)) } finally { $nsisStream.Dispose(); $sha512Alg.Dispose() }
 
 $latestYmlPath = Join-Path $absDistDir "latest.yml"
-$latestYmlVerified = $false
-if (Test-Path $latestYmlPath) {
-  $latestYmlText = Get-Content -Raw -Path $latestYmlPath -Encoding UTF8
-  if ($latestYmlText -notmatch "(?m)^version:\s*['""]?$([regex]::Escape($version))['""]?\s*$") {
-    throw "latest.yml version does not match package.json version ($version)."
-  }
-  if ($latestYmlText -notmatch "(?m)^path:\s*['""]?$([regex]::Escape($nsisName))['""]?\s*$") {
-    throw "latest.yml path does not match NSIS filename ($nsisName)."
-  }
-  if ($latestYmlText -notmatch "(?m)^\s*-\s*url:\s*['""]?$([regex]::Escape($nsisName))['""]?\s*$") {
-    throw "latest.yml files[].url does not match NSIS filename ($nsisName)."
-  }
-  if ($latestYmlText -notmatch "(?m)^sha512:\s*['""]?$([regex]::Escape($nsisSha512))['""]?\s*$") {
-    throw "latest.yml sha512 does not match actual SHA-512 of $nsisName."
-  }
-  if ($latestYmlText -match "(?m)^\s+size:\s*(\d+)\s*$" -and [int64]$Matches[1] -ne [int64]$nsisPe.Length) {
-    throw "latest.yml size ($($Matches[1])) does not match actual NSIS size ($($nsisPe.Length))."
-  }
-  $latestYmlVerified = $true
+if (-not (Test-Path $latestYmlPath)) {
+  throw "Missing required updater manifest: $latestYmlPath"
 }
+$verifyLatestScript = Join-Path $PSScriptRoot "verify-latest-yml.cjs"
+node $verifyLatestScript --manifest "$latestYmlPath" --exe "$nsisPath" --asset "$nsisName" --version "$version"
+if ($LASTEXITCODE -ne 0) {
+  throw "Strict latest.yml verification failed for $nsisName."
+}
+$latestYmlVerified = $true
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $sumsPath = Join-Path $absDistDir "SHA256SUMS.txt"

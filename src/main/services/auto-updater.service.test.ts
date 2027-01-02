@@ -184,7 +184,7 @@ describe('AutoUpdaterService', () => {
     expect(await updater.checkForUpdates()).toMatchObject({ success: true, hasUpdate: false, currentVersion: '1.0.13', latestVersion: '1.0.13' });
   });
 
-  it('build/installer.nsh overrides electron-builder RMDir /r $INSTDIR via customRemoveFiles preserving user dirs', () => {
+  it('build/installer.nsh verifies EXE/app.asar unlock BEFORE deleting any file and preserves user dirs', () => {
     const root = path.resolve(__dirname, '../../..');
     const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
     const ebUninstaller = fs.readFileSync(path.join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'uninstaller.nsh'), 'utf8');
@@ -197,9 +197,67 @@ describe('AutoUpdaterService', () => {
     for (const preserved of ['data', 'silero_env', 'python-embed', 'Voice', 'models', 'logs', 'backups', 'user_data', '.env']) {
       expect(nsh).toContain(`StrCmp $R2 "${preserved}"`);
     }
+
+    const customRemoveStart = nsh.indexOf('!macro customRemoveFiles');
+    const customRemoveBody = nsh.slice(customRemoveStart);
+    const waitPos = customRemoveBody.indexOf('Call un.arcWaitAndVerifyUnlocked');
+    const abortPos = customRemoveBody.indexOf('Abort ');
+    const cleanPos = customRemoveBody.indexOf('Call un.arcCleanRootDir');
+    expect(waitPos).toBeGreaterThan(-1);
+    expect(abortPos).toBeGreaterThan(waitPos);
+    expect(cleanPos).toBeGreaterThan(abortPos);
+    expect(nsh).toContain('FileOpen $R2 "$INSTDIR\\${APP_EXECUTABLE_FILENAME}" a');
+    expect(nsh).toContain('FileOpen $R3 "$INSTDIR\\resources\\app.asar" a');
+
     const codeOnly = nsh.split(/\r?\n/).filter((l) => !l.trim().startsWith(';')).join('\n');
     expect((codeOnly.match(/\bPush\s+\$/g) || []).length).toBe((codeOnly.match(/\bPop\s+\$/g) || []).length);
     expect((codeOnly.match(/\bFindFirst\b/g) || []).length).toBe((codeOnly.match(/\bFindClose\b/g) || []).length);
+    expect((codeOnly.match(/\bFileOpen\b/g) || []).length).toBe((codeOnly.match(/\bFileClose\b/g) || []).length);
     expect(nsh).toMatch(/^\s*RMDir\s+"\$INSTDIR"\s*$/m);
+  });
+
+  it('verify-latest-yml strictly enforces url, sha512, and size inside the matching files[] entry', () => {
+    const root = path.resolve(__dirname, '../../..');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { verifyLatestYmlText } = require(path.join(root, 'scripts', 'verify-latest-yml.cjs'));
+    const asset = 'ARC-Setup-1.0.13-x64.exe';
+    const sha512 = crypto.createHash('sha512').update(exeBuf).digest('base64');
+    const size = exeBuf.length;
+
+    const validYml = [
+      'version: 1.0.13',
+      'files:',
+      `  - url: ${asset}`,
+      `    sha512: ${sha512}`,
+      `    size: ${size}`,
+      `path: ${asset}`,
+      `sha512: ${sha512}`,
+      "releaseDate: '2027-01-02T00:00:00.000Z'"
+    ].join('\n');
+    expect(verifyLatestYmlText({ yamlText: validYml, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(true);
+
+    // Missing files[].size MUST fail
+    const noSize = validYml.replace(`    size: ${size}\n`, '');
+    expect(verifyLatestYmlText({ yamlText: noSize, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(false);
+
+    // Wrong files[].size MUST fail
+    const wrongSize = validYml.replace(`size: ${size}`, `size: ${size + 1}`);
+    expect(verifyLatestYmlText({ yamlText: wrongSize, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(false);
+
+    // Mismatched files[].sha512 MUST fail even if top-level sha512 matches
+    const wrongEntryHash = validYml.replace(`    sha512: ${sha512}`, '    sha512: AAAABBBBCCCC');
+    expect(verifyLatestYmlText({ yamlText: wrongEntryHash, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(false);
+
+    // Missing files[].sha512 MUST fail even if top-level sha512 matches
+    const noEntryHash = validYml.replace(`    sha512: ${sha512}\n`, '');
+    expect(verifyLatestYmlText({ yamlText: noEntryHash, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(false);
+
+    // Wrong url MUST fail
+    const wrongUrl = validYml.replace(`url: ${asset}`, 'url: ARC-Portable-1.0.13-x64.exe');
+    expect(verifyLatestYmlText({ yamlText: wrongUrl, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(false);
+
+    // Duplicate entry for same url MUST fail
+    const dup = validYml.replace(`path: ${asset}`, `  - url: ${asset}\n    sha512: ${sha512}\n    size: ${size}\npath: ${asset}`);
+    expect(verifyLatestYmlText({ yamlText: dup, expectedVersion: '1.0.13', expectedAssetName: asset, actualSize: size, actualSha512: sha512 }).ok).toBe(false);
   });
 });

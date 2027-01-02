@@ -193,6 +193,55 @@ arc_root_done:
   Pop $R2
   Pop $R1
 FunctionEnd
+; Waits for A.R.C. to finish async before-quit shutdown by probing exclusive
+; write-open access on the main executable and resources\app.asar without
+; renaming, moving, or deleting any file. Pushes 0 if unlocked, 1 if still busy.
+Function un.arcWaitAndVerifyUnlocked
+  Push $R1
+  Push $R2
+  Push $R3
+
+  StrCpy $R1 0
+
+arc_lock_retry:
+  ; Probe 1: main executable (fails with sharing violation while process is alive)
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 arc_probe_asar
+  ClearErrors
+  FileOpen $R2 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" a
+  IfErrors arc_lock_busy
+  FileClose $R2
+
+arc_probe_asar:
+  ; Probe 2: Electron app.asar (held open while Chromium/Node runtime is still exiting)
+  IfFileExists "$INSTDIR\resources\app.asar" 0 arc_lock_ok
+  ClearErrors
+  FileOpen $R3 "$INSTDIR\resources\app.asar" a
+  IfErrors arc_lock_busy
+  FileClose $R3
+  Goto arc_lock_ok
+
+arc_lock_busy:
+  IntOp $R1 $R1 + 1
+  IntCmp $R1 15 arc_lock_timeout arc_lock_sleep arc_lock_timeout
+
+arc_lock_sleep:
+  DetailPrint "A.R.C.: waiting for app shutdown ($R1/15)..."
+  Sleep 1000
+  Goto arc_lock_retry
+
+arc_lock_timeout:
+  StrCpy $R0 1
+  Goto arc_lock_done
+
+arc_lock_ok:
+  StrCpy $R0 0
+
+arc_lock_done:
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Push $R0
+FunctionEnd
 !endif
 
 ; Overrides electron-builder's default uninstaller block (which unconditionally
@@ -201,12 +250,16 @@ FunctionEnd
   SetOutPath $TEMP
   StrCmp "$INSTDIR" "" arc_rm_done
 
-  Call un.arcCleanRootDir
+  ; Phase 1 (non-destructive): wait for A.R.C. shutdown and verify core files
+  ; are unlocked BEFORE touching a single file in $INSTDIR.
+  Call un.arcWaitAndVerifyUnlocked
+  Pop $R0
+  StrCmp $R0 "0" arc_rm_unlocked
+  Abort "A.R.C. files are still locked after 15s shutdown wait. Previous installation was left untouched."
 
-  ${if} ${isUpdated}
-    IfFileExists "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 +2
-      Abort "Can't remove busy executable $INSTDIR\${APP_EXECUTABLE_FILENAME}. Close A.R.C. and retry."
-  ${endif}
+arc_rm_unlocked:
+  ; Phase 2 (selective cleanup): remove only core binaries, preserving user data.
+  Call un.arcCleanRootDir
 
   ; Non-recursive RMDir removes directories ONLY when completely empty.
   RMDir "$INSTDIR\resources\resources"
