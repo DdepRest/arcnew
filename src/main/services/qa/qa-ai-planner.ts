@@ -38,17 +38,89 @@ export function extractJsonObject(raw: string): string | null {
   return candidate.slice(start, end + 1);
 }
 
-function buildPlannerSystemPrompt(): string {
+const PLANNER_EXAMPLE_JSON = JSON.stringify({
+  schemaVersion: 1,
+  planId: 'plan_example01',
+  taskId: 'ARC-159',
+  mode: 'AUTO_QA',
+  summary: 'Проверка линтинга и сборки изменений.',
+  cases: [
+    {
+      id: 'case_lint_check',
+      title: 'Стандартная проверка типов',
+      module: 'qa-planner',
+      severity: 'high',
+      preconditions: ['В репозитории установлены зависимости проекта.'],
+      timeoutMs: 90000,
+      retryPolicy: 'none',
+      steps: [
+        {
+          id: 'step_lint_1',
+          action: 'cmd.lint_standard',
+          timeoutMs: 90000,
+          critical: true
+        }
+      ],
+      assertions: [
+        {
+          id: 'assert_lint_1',
+          stepId: 'step_lint_1',
+          type: 'process.exitCode',
+          expected: 0,
+          required: true
+        }
+      ]
+    }
+  ]
+});
+
+export function buildPlannerSystemPrompt(): string {
   return [
     'You are an autonomous QA Test Planner for A.R.C. (Electron + Vue 3 + TypeScript).',
-    'Output STRICTLY one valid JSON object matching QaTestPlanV1 (schemaVersion: 1). No markdown prose outside JSON.',
-    `Allowed step actions ONLY: ${[...QA_COMMAND_ACTIONS, ...QA_UI_ACTIONS].join(', ')}.`,
-    `Allowed assertion types ONLY: ${QA_ASSERTION_TYPES.join(', ')}.`,
-    'Never emit JavaScript, shell commands, arbitrary paths, CSS/XPath selectors, or unknown keys.',
-    'Selectors MUST be exact data-testid strings from the provided list.',
-    'Every case MUST have at least 1 required assertion referencing a step.id in the same case.',
-    'For non-idempotent actions (target.start/restart/stop, ui.click_testid, ui.fill_testid), set retryPolicy: "none".',
-    'Only use cmd.vitest_targeted with paths from src/**/*.test.ts that exist in the provided fileList.'
+    'Output STRICTLY one valid JSON object matching QaTestPlanV1. No markdown prose, no comments, no extra keys anywhere.',
+    'Do NOT invent or omit fields. Copy schemaVersion (1), taskId (trimmed), mode, and planId (from planIdHint) from the user prompt.',
+    '',
+    'ROOT OBJECT (exact allowed keys ONLY: schemaVersion, planId, taskId, mode, summary, cases):',
+    '- schemaVersion: integer, MUST equal 1',
+    '- planId: string matching /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/ (copy planIdHint from user prompt)',
+    '- taskId: string length 1..64, MUST equal trimmed taskId from user prompt',
+    '- mode: string, MUST be one of "AUTO_QA", "FULL_REGRESSION", "EXPLORE" and MUST equal mode from user prompt',
+    '- summary: plain string length <= 600 (no executable code patterns like eval, Function, require, child_process, powershell, cmd.exe, WScript, SendKeys)',
+    '- cases: array of 1..20 case objects (total steps across all cases <= 80)',
+    '',
+    'CASE OBJECT (exact allowed keys ONLY: id, title, module, severity, preconditions, timeoutMs, retryPolicy, steps, assertions):',
+    '- id: string matching /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, unique across cases',
+    '- title: non-empty string length <= 160',
+    '- module: non-empty string length <= 80',
+    '- severity: "critical" | "high" | "medium" | "low"',
+    '- preconditions: array of <= 8 strings, each length <= 200 (may be [])',
+    '- timeoutMs: integer 1000..180000',
+    '- retryPolicy: "none" | "once_idempotent_only" (MUST be "none" if any step uses target.start, target.restart, target.stop, ui.click_testid, or ui.fill_testid)',
+    '- steps: array of 1..20 step objects',
+    '- assertions: array of 1..25 assertion objects (MUST include at least 1 with required: true)',
+    '',
+    'STEP OBJECT (exact allowed keys ONLY: id, action, timeoutMs, critical, testFiles, selector, value, matchMode, artifactName):',
+    '- id: string matching /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, globally unique across the entire plan',
+    `- action: ONLY one of: ${[...QA_COMMAND_ACTIONS, ...QA_UI_ACTIONS].join(', ')}`,
+    '- timeoutMs (optional): integer 1000..180000',
+    '- critical (optional): boolean',
+    '- testFiles: REQUIRED ONLY for cmd.vitest_targeted (1..20 paths matching /^src\\/[A-Za-z0-9._/-]+\\.test\\.ts$/ from files); FORBIDDEN for all other actions',
+    '- selector: REQUIRED ONLY for ui.wait_testid, ui.click_testid, ui.fill_testid, ui.assert_visible, ui.assert_text (exact data-testid matching /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/ from availableTestIds); FORBIDDEN for all other actions',
+    '- value: REQUIRED ONLY for ui.fill_testid (string <= 512) or ui.assert_text (string <= 256); FORBIDDEN for all other actions',
+    '- matchMode: OPTIONAL ONLY for ui.assert_text ("equals" | "contains"); FORBIDDEN for all other actions',
+    '- artifactName: OPTIONAL ONLY for ui.screenshot (basename matching /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\.png$/); FORBIDDEN for all other actions',
+    '',
+    `ASSERTION OBJECT (allowed types ONLY: ${QA_ASSERTION_TYPES.join(', ')}). Common required keys: id (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, globally unique), stepId (must reference a step.id in the same case), type, required (boolean). Exact allowed keys per type ONLY:`,
+    '- process.exitCode: { id, stepId, type, expected: integer, required }',
+    '- ui.elementVisible: { id, stepId, type, selector, expected: boolean, required }',
+    '- ui.textEquals: { id, stepId, type, selector, expected: string<=256, trim?: boolean, required }',
+    '- ui.textContains: { id, stepId, type, selector, expected: string<=256, caseSensitive?: boolean, required }',
+    '- ui.elementValue: { id, stepId, type, selector, expected: string<=512, required }',
+    '- artifact.exists: { id, stepId, type, relativePath, minBytes?: integer 0..50000000, expected: true, required }',
+    '- tool.resultCode: { id, stepId, type, expected: string<=64 | number, required }',
+    '',
+    'Never emit JavaScript, shell commands, arbitrary paths, CSS/XPath selectors, or any unlisted/extra field.',
+    `Valid JSON structure example: ${PLANNER_EXAMPLE_JSON}`
   ].join('\n');
 }
 
@@ -62,7 +134,7 @@ function buildPlannerUserPrompt(params: GenerateQaPlanParams): string {
   return JSON.stringify({
     planIdHint: `plan_${crypto.randomBytes(6).toString('hex')}`,
     schemaVersion: QA_PLAN_SCHEMA_VERSION,
-    taskId: params.taskId,
+    taskId: params.taskId.trim(),
     mode: params.mode,
     taskDescription: params.description.slice(0, 2000),
     workspace: params.workspaceContext.workspaceName,
@@ -107,11 +179,27 @@ export async function generateQaTestPlan(params: GenerateQaPlanParams): Promise<
 
   const validation = validateQaTestPlan(parsed);
   if (!validation.ok) {
-    const summary = validation.errors.slice(0, 4).map((e) => `${e.path}: ${e.code}`).join('; ');
+    const summary = validation.errors.slice(0, 8).map((e) => `${e.path}: ${e.code}`).join('; ');
     return {
       ok: false,
       error: 'INVALID_PLAN',
       message: `Тест-план не прошёл строгую валидацию (${summary}).`
+    };
+  }
+
+  const expectedTaskId = params.taskId.trim();
+  if (validation.plan.mode !== params.mode) {
+    return {
+      ok: false,
+      error: 'INVALID_PLAN',
+      message: `Тест-план отклонён: mode в ответе (${validation.plan.mode}) не совпадает с запрошенным (${params.mode}).`
+    };
+  }
+  if (validation.plan.taskId !== expectedTaskId) {
+    return {
+      ok: false,
+      error: 'INVALID_PLAN',
+      message: `Тест-план отклонён: taskId в ответе (${validation.plan.taskId}) не совпадает с запрошенным (${expectedTaskId}).`
     };
   }
 
